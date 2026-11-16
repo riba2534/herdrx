@@ -124,6 +124,7 @@ func TestStartSessionValidatesEveryField(t *testing.T) {
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "-x" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "xcc\n" }},
+		{"invalid_agent", func(b map[string]any) { b["agent"] = "gemini" }},
 		{"invalid_label", func(b map[string]any) { b["label"] = strings.Repeat("名", 65) }},
 		{"invalid_label", func(b map[string]any) { b["label"] = "two\nlines" }},
 		{"invalid_target", func(b map[string]any) { b["target"] = map[string]any{"kind": "pane"} }},
@@ -174,6 +175,34 @@ func TestStartSessionLauncherRules(t *testing.T) {
 	f.api.launcherLists = launcherCache{}
 	if result := f.start(t, sessionBody("request-0006", "yolo", newWorkspace), 200); result["launcher"] != "yolo" {
 		t.Fatalf("retry = %v", result)
+	}
+}
+
+func TestStartSessionStartsCodexWithItsCommandAlone(t *testing.T) {
+	f := newSessionFixture(t)
+	f.endpoint.processInfo = foregroundInfo(41, "bash")
+	body := sessionBody("request-codex-1", "codex-mobile", newWorkspace)
+	body["agent"] = "codex"
+	result := f.start(t, body, 200)
+	if result["agent"] != "codex" || result["launcher"] != "codex-mobile" || result["session_id"] != "" || result["pane_id"] != "w9:p1" {
+		t.Fatalf("result = %v", result)
+	}
+	sends := f.endpoint.callsOf("pane.send_input")
+	if len(sends) != 1 || sends[0].params["text"] != "codex-mobile" {
+		t.Fatalf("sends = %+v", sends)
+	}
+	// The command is not a Claude alias: it is not checked against the discovered list.
+	if f.endpoint.discoveries.Load() != 0 {
+		t.Fatal("a Codex command was checked against the Claude launchers")
+	}
+	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"agent":"codex"`) {
+		t.Fatalf("audit = %+v %v", entries, err)
+	}
+	// The same id for another agent is another request.
+	body["agent"] = "claude"
+	if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+		t.Fatalf("mismatch = %v", mismatch)
 	}
 }
 

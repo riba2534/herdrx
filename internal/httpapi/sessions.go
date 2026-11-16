@@ -34,6 +34,8 @@ import (
 //
 // request_id 在 10 分钟内（每用户 + 主机）只执行一次，重复请求拿到第一次的结果，并发的重复
 // 请求等第一次结束；内容不同的重复请求被拒绝。确定什么都没创建的失败不记账，同一个 id 可以再试。
+//
+// agent 为 codex 时启动器是用户填的命令名，不查 Claude 的发现列表，输入的一行只有这个名字。
 
 var sessionRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
@@ -54,6 +56,7 @@ type startSessionInput struct {
 	RequestID string `json:"request_id"`
 	CWD       string `json:"cwd"`
 	Launcher  string `json:"launcher"`
+	Agent     string `json:"agent"` // 空值是旧前端，按 claude 处理
 	Target    struct {
 		Kind        string `json:"kind"`
 		WorkspaceID string `json:"workspace_id"`
@@ -63,16 +66,22 @@ type startSessionInput struct {
 
 // fingerprint 是请求里决定「建什么、启动什么」的部分。字段都不含控制字符，NUL 分隔没有歧义。
 func (input startSessionInput) fingerprint() string {
-	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label}, "\x00")
+	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent}, "\x00")
 }
+
+// sessionAgents 是可以新建的 Agent 和它在提示里的名字。
+var sessionAgents = map[string]string{"": "Claude", "claude": "Claude", "codex": "Codex"}
+
+func (input startSessionInput) claude() bool { return input.Agent == "" || input.Agent == "claude" }
 
 // StartSessionResult in web/src/types.ts.
 type startSessionResult struct {
 	WorkspaceID string `json:"workspace_id"`
 	TabID       string `json:"tab_id"`
 	PaneID      string `json:"pane_id"`
-	SessionID   string `json:"session_id"`
+	SessionID   string `json:"session_id"` // 只有 Claude 有
 	Launcher    string `json:"launcher"`
+	Agent       string `json:"agent,omitempty"`
 }
 
 // sessionReply 是记下来的完整响应，重复的 request_id 原样拿到它。
@@ -164,6 +173,8 @@ func validateStartSession(input startSessionInput) *sessionReply {
 		return sessionError(http.StatusBadRequest, "invalid_cwd", "目录须是远程主机上以 / 开头的绝对路径，不超过 4096 字节，且不能包含换行或控制字符")
 	case !launchers.ValidName(input.Launcher):
 		return sessionError(http.StatusBadRequest, "invalid_launcher", "启动器名称无效，请重新选择启动器")
+	case sessionAgents[input.Agent] == "":
+		return sessionError(http.StatusBadRequest, "invalid_agent", "不支持新建这种 Agent，请刷新页面后重新选择")
 	case utf8.RuneCountInString(input.Label) > sessionLabelMaxRune || hasControl(input.Label):
 		return sessionError(http.StatusBadRequest, "invalid_label", "名称不能超过 64 个字符，也不能包含换行或控制字符")
 	}
@@ -246,7 +257,7 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 		return sessionError(http.StatusBadGateway, "herdr_unavailable", "无法连接远程主机上的 Herdr，什么都没有创建："+hostruntime.DescribeError(err).Error()), false
 	}
 	defer endpoint.Close()
-	if input.Launcher != "claude" && !launcherAllowed(input.Launcher, a.discoverLaunchers(ctx, host, endpoint, validationUsable)) {
+	if input.claude() && input.Launcher != "claude" && !launcherAllowed(input.Launcher, a.discoverLaunchers(ctx, host, endpoint, validationUsable)) {
 		return sessionError(http.StatusConflict, "launcher_unknown", "远程主机上没有找到这个启动器，什么都没有创建。请刷新启动器列表后重新选择"), false
 	}
 	method := "workspace.create"
@@ -281,6 +292,9 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 	}
 	_ = json.Unmarshal(raw, &created)
 	result := startSessionResult{WorkspaceID: created.Tab.WorkspaceID, TabID: created.Tab.ID, PaneID: created.RootPane.ID, Launcher: input.Launcher}
+	if !input.claude() {
+		result.Agent = input.Agent
+	}
 	if result.WorkspaceID == "" {
 		result.WorkspaceID = created.Workspace.ID
 	}
@@ -293,8 +307,11 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 		a.auditSessionStart(ctx, request, host, input, result.PaneID, outcome)
 		return reply, true
 	}
-	result.SessionID = uuid.NewV4().String()
-	line := input.Launcher + " --session-id " + result.SessionID
+	line := input.Launcher
+	if input.claude() {
+		result.SessionID = uuid.NewV4().String()
+		line += " --session-id " + result.SessionID
+	}
 	_, sendErr := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": result.PaneID, "text": line, "keys": []string{"Enter"}})
 	if sendErr != nil {
 		a.auditSessionStart(ctx, request, host, input, result.PaneID, "input_failed")
@@ -320,6 +337,9 @@ const sessionAuditTimeout = 2 * time.Second
 // 授权已撤销时 pane 照样可能已建好，所以审计不随它们取消，只受自己的短超时约束。
 func (a *API) auditSessionStart(ctx context.Context, request *http.Request, host store.Host, input startSessionInput, paneID, outcome string) {
 	details := map[string]any{"launcher": input.Launcher, "cwd": input.CWD, "result": outcome}
+	if !input.claude() {
+		details["agent"] = input.Agent
+	}
 	if paneID != "" {
 		details["pane_id"] = paneID
 	}
@@ -370,12 +390,12 @@ func verifyNewPane(ctx context.Context, endpoint herdr.Endpoint, input startSess
 		if actual == "" {
 			actual = physical
 		}
-		return "cwd_mismatch", paneReply(http.StatusConflict, "cwd_mismatch", "终端实际在 "+actual+" 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 Claude", result, map[string]string{"actual_cwd": actual})
+		return "cwd_mismatch", paneReply(http.StatusConflict, "cwd_mismatch", "终端实际在 "+actual+" 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 "+sessionAgents[input.Agent], result, map[string]string{"actual_cwd": actual})
 	}
 	switch {
 	case !sessionShells[foreground]:
 		return "shell_mismatch", paneReply(http.StatusConflict, "shell_mismatch", "新终端里正在运行 "+foreground+"，不是 shell，没有输入启动命令。新终端已保留，请到终端里查看", result, map[string]string{"foreground": foreground})
-	case input.Launcher != "claude" && foreground != "zsh":
+	case input.claude() && input.Launcher != "claude" && foreground != "zsh":
 		return "shell_mismatch", paneReply(http.StatusConflict, "shell_mismatch", "新终端里正在运行 "+foreground+"，不是 zsh，启动器来自 zsh 的 alias，没有输入启动命令。新终端已保留，请到终端里查看", result, map[string]string{"foreground": foreground})
 	}
 	return "", nil
