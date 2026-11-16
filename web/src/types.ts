@@ -214,6 +214,15 @@ export type LaunchersResult = {
 // workbench picks so the transcript binding is exact.
 export type StartSessionTarget = { kind: 'workspace' } | { kind: 'tab'; workspace_id: string }
 export type SessionAgent = 'claude' | 'codex'
+
+// GET /api/hosts/{id}/agents: which agent commands the host's login shell finds.
+export type HostAgent = { kind: string; name: string; command: string; installed: boolean }
+export type HostAgentsResult = {
+  agents: HostAgent[]
+  /** false when this host cannot check (an older Tailcat CLI, no shell, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'shell_unavailable' | 'timeout' | 'read_failed'
+}
 export type StartSessionInput = {
   /** Client-generated id; repeating it within 10 minutes returns the first result. */
   request_id: string
@@ -221,8 +230,8 @@ export type StartSessionInput = {
   cwd: string
   /** A discovered launcher name, or "claude"; for another agent, the command that starts it. */
   launcher: string
-  /** Omitted for Claude. */
-  agent?: SessionAgent
+  /** Omitted for Claude; otherwise a kind from the agents list. */
+  agent?: string
   target: StartSessionTarget
   /** Optional Herdr label for the new workspace or tab. */
   label?: string
@@ -235,5 +244,5 @@ export type StartSessionResult = {
   session_id: string
   launcher: string
   /** Set when the agent is not Claude. */
-  agent?: SessionAgent
+  agent?: string
 }

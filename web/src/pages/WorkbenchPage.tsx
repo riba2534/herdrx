@@ -11,8 +11,9 @@ import { TerminalPane, type PaneSurfaceHandle } from '../components/TerminalPane
 import { PaneViewToggle } from '../components/PaneViewToggle'
 import { ModeSwitch } from '../components/workbench-ui/ModeSwitch'
 import { ConsoleSurface, consoleShowsChat } from '../components/workbench-ui/ConsoleSurface'
-import { NewSessionDialog, type SessionLocation } from '../components/workbench-ui/NewSessionDialog'
+import { launcherStorageKey, NewSessionDialog, type SessionLocation } from '../components/workbench-ui/NewSessionDialog'
 import { queueFirstMessage, useFirstMessages } from '../components/workbench-ui/firstMessage'
+import { createClientID } from '../lib/workbench'
 import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, prefixModeBarItems, type PrefixAction } from '../lib/keymap'
 import { ratioFromPointer, resizeModeBarItems, RESIZE_DIRECTIONS, splitHandleStyle, splitPathFromId, type LayoutSplit } from '../lib/layoutSplit'
 import { Composer } from '../components/Composer'
@@ -37,7 +38,7 @@ import { readWorkbenchSession, useWorkbenchSessionPersistence } from '../lib/wor
 import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspaceBranchText, workspaceGroupHasChildren, workspaceGroupKey, workspaceRepoKey } from '../lib/workspaceGroups'
 import { useWorkspaceBranches } from '../lib/useWorkspaceBranches'
 import { terminalThemes } from '../lib/themes'
-import type { Agent, Host, Layout, Pane, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
+import type { Agent, HostAgentsResult, Host, HostAgent, Layout, Pane, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
 
 
 type ContextTarget =
@@ -45,6 +46,7 @@ type ContextTarget =
   | { kind: 'workspace'; workspace: Workspace }
   | { kind: 'tab'; tab: Tab }
   | { kind: 'pane'; pane: Pane; sourcePaneID?: string }
+  | { kind: 'new' }
 
 type PromptState = {
   title: string
@@ -168,6 +170,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const notificationHint = iosWithoutNotification ? '请先添加到主屏幕后再开启通知' : notificationPermission === 'granted' ? '页面关闭后仍可接收等待确认 / 已完成推送' : '需要浏览器授权'
   const notificationButtonLabel = iosWithoutNotification ? '请先添加到主屏幕后再开启通知' : notificationPermission === 'granted' ? '已启用' : '启用'
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: ContextTarget } | null>(null)
+  const [hostAgents, setHostAgents] = useState<{ hostID: string; result: HostAgentsResult } | null>(null)
+  const agentsRequest = useRef('')
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [promptBusy, setPromptBusy] = useState(false)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
@@ -713,6 +717,36 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setContextMenu({ x: event.clientX, y: event.clientY, target })
   }
 
+  // 和 Herdr App 的「＋」一样：终端、启动 Agent、新建工作区与 Worktree。
+  const openNewMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    setContextMenu({ x: rect.left, y: rect.bottom + 4, target: { kind: 'new' } })
+    // 安装状态按主机在本页缓存：每次探测都要在远程主机上跑一次 shell。
+    if (hostAgents?.hostID === hostID || agentsRequest.current === hostID) return
+    agentsRequest.current = hostID
+    void api.hostAgents(hostID)
+      .then((result) => setHostAgents({ hostID, result }))
+      .catch(() => setHostAgents({ hostID, result: { agents: [], supported: false, reason: 'read_failed' } }))
+      .finally(() => { if (agentsRequest.current === hostID) agentsRequest.current = '' })
+  }
+
+  const startAgent = async (agent: HostAgent) => {
+    const pane = snapshot?.panes.find((item) => item.pane_id === paneID)
+    const cwd = pane?.cwd || pane?.foreground_cwd || ''
+    if (!cwd.startsWith('/')) throw new Error('当前终端没有可用的目录。请用「新建 Agent」填写目录后启动。')
+    let launcher = agent.command
+    try { launcher = localStorage.getItem(launcherStorageKey(hostID, agent.kind)) || launcher } catch { /* storage unavailable */ }
+    const requestID = createClientID()
+    const result = await api.startSession(hostID, {
+      request_id: requestID,
+      cwd,
+      launcher,
+      agent: agent.kind === 'claude' ? undefined : agent.kind,
+      target: workspaceID ? { kind: 'tab', workspace_id: workspaceID } : { kind: 'workspace' },
+    })
+    sessionStarted(result, '', requestID)
+  }
+
   const openWorkspaceContextMenu = (event: ReactMouseEvent, workspace: Workspace) => {
     openContextMenu(event, { kind: 'workspace', workspace })
     const state = gitWorkspaces[workspace.workspace_id]
@@ -785,7 +819,43 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     })
   }
 
+  const newMenuItems = (): ContextMenuItem[] => {
+    const ready = connection === 'ready'
+    const items: ContextMenuItem[] = [
+      { id: 'new-tab', label: '终端', hint: 'Ctrl+B C', icon: <SquareTerminal size={15}/>, disabled: !ready || !workspaceID, onSelect: () => runAction(createTab) },
+    ]
+    const result = hostAgents?.hostID === hostID ? hostAgents.result : null
+    const heading = '启动 Agent'
+    if (!result) {
+      items.push({ id: 'agents-loading', heading, label: '正在检测已安装的 Agent…', icon: <RefreshCw size={15}/>, disabled: true, onSelect: () => {} })
+    } else {
+      // 检测不到时只给出 Claude Code 和 Codex，能否启动以终端里的结果为准。
+      const known = result.supported ? result.agents : result.agents.filter((agent) => agent.kind === 'claude' || agent.kind === 'codex')
+      const installed = result.supported ? known.filter((agent) => agent.installed) : known
+      const missing = result.supported ? known.filter((agent) => !agent.installed).slice(0, 2) : []
+      installed.forEach((agent, index) => items.push({
+        id: `agent-${agent.kind}`, label: agent.name, icon: <Bot size={15}/>, disabled: !ready,
+        hint: index < 9 ? String(index + 1) : undefined, accessKey: index < 9 ? String(index + 1) : undefined,
+        onSelect: () => runAction(() => startAgent(agent)),
+      }))
+      missing.forEach((agent) => items.push({ id: `agent-${agent.kind}`, label: agent.name, hint: '未安装', icon: <Bot size={15}/>, disabled: true, tooltip: `远程主机的登录 shell 里找不到 ${agent.command} 命令`, onSelect: () => {} }))
+      if (!result.supported) items.push({ id: 'agents-unknown', label: '未检测安装状态', icon: <Bot size={15}/>, disabled: true, tooltip: agentsUnavailableText(result.reason), onSelect: () => {} })
+      if (items.length > 1) items[1].heading = heading
+      else items.push({ id: 'agents-none', heading, label: '没有找到已安装的 Agent', icon: <Bot size={15}/>, disabled: true, onSelect: () => {} })
+    }
+    const isGit = Boolean(activeWorkspace && (activeWorkspace.worktree || activeWorkspace.branch || gitWorkspaces[activeWorkspace.workspace_id]))
+    const canWorktree = ready && isGit && !activeWorkspace?.worktree?.is_linked_worktree
+    const worktreeTooltip = canWorktree ? undefined : '当前工作区不是 Git 仓库的主检出'
+    items.push(
+      { id: 'new-workspace', label: '新建工作区', icon: <Plus size={15}/>, separatorBefore: true, disabled: !ready || workspaceBusy, onSelect: () => void createWorkspace() },
+      { id: 'new-worktree', label: '新建 Worktree…', icon: <GitBranchPlus size={15}/>, disabled: !canWorktree, tooltip: worktreeTooltip, onSelect: () => openPrompt({ title: '新建 Worktree', label: '分支名', value: '', placeholder: 'feature/my-change', submitLabel: '创建', onSubmit: async (branch) => { selectCreatedLocation(await client.call('worktree.create', { workspace_id: workspaceID, branch, focus: false })) } }) },
+      { id: 'open-worktree', label: '打开 Worktree…', icon: <FolderOpen size={15}/>, disabled: !canWorktree, tooltip: worktreeTooltip, onSelect: () => openPrompt({ title: '打开 Worktree', label: '检出路径', value: '', placeholder: '/absolute/path/to/worktree', submitLabel: '打开', onSubmit: async (path) => { selectCreatedLocation(await client.call('worktree.open', { workspace_id: workspaceID, path, focus: false })) } }) },
+    )
+    return items
+  }
+
   const contextItems = (target: ContextTarget): ContextMenuItem[] => {
+    if (target.kind === 'new') return newMenuItems()
     if (target.kind === 'sidebar') {
       return [
         { id: 'new-workspace', label: '新建工作区', icon: <Plus size={15}/>, disabled: connection !== 'ready', onSelect: () => void createWorkspace() },
@@ -947,7 +1017,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setNewSessionOpen(false)
     goToLocation(result)
     queueFirstMessage(hostID, result.pane_id, firstMessage, requestID)
-    const name = result.agent === 'codex' ? 'Codex' : 'Claude'
+    const name = result.agent ? hostAgents?.result.agents.find((item) => item.kind === result.agent)?.name || result.agent : 'Claude'
     setNotice({ tone: 'ok', text: firstMessage.trim() ? `已新建会话，${name} 正在启动；就绪后会自动发送首条消息。` : `已新建会话，${name} 正在启动。` })
   }
 
@@ -1083,7 +1153,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
     <main className="workbench-main">
       {!mobile && <header className="tabbar">
-        <div className={`tabs-scroller${tabOverflow.left ? ' tabs-overflow-left' : ''}${tabOverflow.right ? ' tabs-overflow-right' : ''}`}><div className="tabs" ref={tabsRef}>{tabs.map((tab) => <div className={tab.tab_id === tabID ? 'tab tab-active' : 'tab'} key={tab.tab_id} onContextMenu={(event) => openContextMenu(event, { kind: 'tab', tab })}><button className="tab-select" aria-pressed={tab.tab_id === tabID} data-tooltip={tab.label} onClick={() => selectTab(tab)}><StatusDot status={tab.agent_status}/>{tab.label !== String(tab.number) && <small className="tab-number">{tab.number}</small>}<span>{tab.label}{layout?.zoomed && tab.tab_id === tabID ? ' Z' : ''}</span></button><button className="tab-close" aria-label={`关闭标签页 ${tab.label}`} data-tooltip="关闭标签页" onClick={() => void closeTab(tab)}><X size={12}/></button></div>)}<button className="tab-add" aria-label="新建标签页" data-tooltip="新建标签页" onClick={() => runAction(createTab)}><Plus size={14}/></button></div></div>
+        <div className={`tabs-scroller${tabOverflow.left ? ' tabs-overflow-left' : ''}${tabOverflow.right ? ' tabs-overflow-right' : ''}`}><div className="tabs" ref={tabsRef}>{tabs.map((tab) => <div className={tab.tab_id === tabID ? 'tab tab-active' : 'tab'} key={tab.tab_id} onContextMenu={(event) => openContextMenu(event, { kind: 'tab', tab })}><button className="tab-select" aria-pressed={tab.tab_id === tabID} data-tooltip={tab.label} onClick={() => selectTab(tab)}><StatusDot status={tab.agent_status}/>{tab.label !== String(tab.number) && <small className="tab-number">{tab.number}</small>}<span>{tab.label}{layout?.zoomed && tab.tab_id === tabID ? ' Z' : ''}</span></button><button className="tab-close" aria-label={`关闭标签页 ${tab.label}`} data-tooltip="关闭标签页" onClick={() => void closeTab(tab)}><X size={12}/></button></div>)}<button className="tab-add" aria-label="新建" aria-haspopup="menu" aria-expanded={contextMenu?.target.kind === 'new'} data-tooltip="新建终端、Agent 或工作区" onClick={openNewMenu}><Plus size={14}/></button></div></div>
         <span className="tabbar-summary" data-tooltip={activeWorkspace?.label}>{activeWorkspace?.label} · {terminalCountLabel(panes?.length || 0)}</span>
         {uiMode ? <Button className="tool-button tabbar-new-session" aria-label="新建 Agent" data-tooltip="在这台主机上新建 Agent" disabled={connection !== 'ready'} onClick={openNewSession}><MessageSquarePlus size={14}/>新建 Agent</Button> : <>
           {coarse && <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" data-tooltip="Esc、Ctrl、方向键等辅助键" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => { keysDismissedRef.current = open; return !open })}><Keyboard size={16}/></Button>}
@@ -1298,4 +1368,11 @@ function persistCollapsedGroups(hostID: string, groups: Set<string>) {
   } catch {
     // ignore quota or private-mode failures
   }
+}
+
+function agentsUnavailableText(reason?: HostAgentsResult['reason']) {
+  if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent。'
+  if (reason === 'shell_unavailable') return '远程主机上没有可用的登录 shell。'
+  if (reason === 'timeout') return '检测超时（登录 shell 加载较慢）。'
+  return '检测失败。'
 }

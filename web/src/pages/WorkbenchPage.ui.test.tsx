@@ -39,6 +39,7 @@ vi.mock('../lib/api', () => ({
     panePrompt: vi.fn(),
     paneDialog: vi.fn(),
     launchers: vi.fn(),
+    hostAgents: vi.fn(),
     startSession: vi.fn(),
   },
   APIError: class APIError extends Error {
@@ -81,6 +82,14 @@ beforeEach(() => {
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
   vi.mocked(api.launchers).mockReset().mockResolvedValue({ supported: true, launchers: [{ name: 'xcc', bypass: true, fullscreen: true, teammate: true }] })
   vi.mocked(api.startSession).mockReset()
+  vi.mocked(api.hostAgents).mockReset().mockResolvedValue({ supported: true, agents: [
+    { kind: 'claude', name: 'Claude Code', command: 'claude', installed: true },
+    { kind: 'codex', name: 'Codex', command: 'codex', installed: true },
+    { kind: 'pi', name: 'Pi', command: 'pi', installed: false },
+    { kind: 'opencode', name: 'OpenCode', command: 'opencode', installed: true },
+    { kind: 'cursor', name: 'Cursor', command: 'agent', installed: false },
+    { kind: 'amp', name: 'Amp', command: 'amp', installed: false },
+  ] })
   snapshot = {
     version: 'test', protocol: 1, focused_workspace_id: 'w1', focused_tab_id: 't1', focused_pane_id: 'p1',
     workspaces: [{ workspace_id: 'w1', label: 'alpha', number: 1, active_tab_id: 't1', agent_status: 'idle', focused: true, pane_count: 2, tab_count: 1 }],
@@ -246,5 +255,65 @@ describe('Web UI mode', () => {
     publish({ ...snapshot, panes: snapshot.panes.map((item) => item.pane_id === 'p9' ? { ...item, revision: 2 } : item) })
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(api.panePrompt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('new menu', () => {
+  const openMenu = async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: '新建' }))
+    const menu = screen.getByRole('menu', { name: '新建菜单' })
+    await within(menu).findByRole('menuitem', { name: /Claude Code/ })
+    return menu
+  }
+
+  it('lists installed agents with number keys and the first two missing ones greyed out', async () => {
+    const menu = await openMenu()
+    const names = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
+    expect(names).toEqual(['终端Ctrl+B C', 'Claude Code1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
+    expect(within(menu).getByText('启动 Agent')).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: /Pi/ })).toBeDisabled()
+    // alpha 不是 Git 仓库。
+    expect(within(menu).getByRole('menuitem', { name: '新建 Worktree…' })).toBeDisabled()
+    expect(api.hostAgents).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts an agent in a new tab of the current workspace, in the current pane directory', async () => {
+    vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w1', tab_id: 't1', pane_id: 'p2', session_id: '', launcher: 'opencode', agent: 'opencode' })
+    const menu = await openMenu()
+    fireEvent.keyDown(menu, { key: '3' })
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.startSession).mock.calls[0][1]).toMatchObject({ cwd: '/srv/app', launcher: 'opencode', agent: 'opencode', target: { kind: 'tab', workspace_id: 'w1' } })
+    expect(await screen.findByText(/OpenCode 正在启动/)).toBeInTheDocument()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('starts Claude without an agent field and reuses the probe for the host', async () => {
+    vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w1', tab_id: 't1', pane_id: 'p2', session_id: 's', launcher: 'claude' })
+    const menu = await openMenu()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Claude Code/ }))
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.startSession).mock.calls[0][1].agent).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: '新建' }))
+    expect(within(screen.getByRole('menu', { name: '新建菜单' })).getByRole('menuitem', { name: /Codex/ })).toBeEnabled()
+    expect(api.hostAgents).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Claude Code and Codex when the host cannot check what is installed', async () => {
+    vi.mocked(api.hostAgents).mockResolvedValue({ supported: false, reason: 'unsupported_agent', agents: [
+      { kind: 'claude', name: 'Claude Code', command: 'claude', installed: false },
+      { kind: 'codex', name: 'Codex', command: 'codex', installed: false },
+      { kind: 'pi', name: 'Pi', command: 'pi', installed: false },
+    ] })
+    const menu = await openMenu()
+    expect(within(menu).getByRole('menuitem', { name: /Codex/ })).toBeEnabled()
+    expect(within(menu).queryByRole('menuitem', { name: /Pi/ })).not.toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toBeDisabled()
+  })
+
+  it('still opens a plain terminal tab', async () => {
+    const menu = await openMenu()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /终端/ }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
   })
 })

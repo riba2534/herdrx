@@ -16,7 +16,7 @@ const LAUNCHER_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
 const CONTROL = /[\u0000-\u001f\u007f]/
 const AGENT_NAMES: Record<SessionAgent, string> = { claude: 'Claude', codex: 'Codex' }
 // Claude 沿用原来的键；其他 Agent 的启动命令另存。
-export const launcherStorageKey = (hostID: string, agent: SessionAgent = 'claude') => agent === 'claude' ? `herdrx.launcher.v1.${hostID}` : `herdrx.command.v1.${agent}.${hostID}`
+export const launcherStorageKey = (hostID: string, agent: string = 'claude') => agent === 'claude' ? `herdrx.launcher.v1.${hostID}` : `herdrx.command.v1.${agent}.${hostID}`
 
 function storedLauncher(hostID: string, agent: SessionAgent = 'claude') {
   try { return localStorage.getItem(launcherStorageKey(hostID, agent)) || '' } catch { return '' }

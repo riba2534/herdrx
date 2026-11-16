@@ -24,6 +24,7 @@ const contextMenuLabels = {
   workspace: '工作区右键菜单',
   tab: '标签页右键菜单',
   pane: '终端右键菜单',
+  new: '新建菜单',
 } as const
 
 export function connectionLabel(state: string) {

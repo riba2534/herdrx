@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, StartSessionInput, StartSessionResult } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -150,6 +150,12 @@ export const api = {
     const headers = new Headers(init.headers)
     headers.set('X-CSRF-Token', csrfToken)
     return request<LaunchersResult>(`/api/hosts/${encodeURIComponent(hostID)}/launchers`, { ...init, headers })
+  },
+  // 同样在远程主机上跑一段 shell。
+  hostAgents: (hostID: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    headers.set('X-CSRF-Token', csrfToken)
+    return request<HostAgentsResult>(`/api/hosts/${encodeURIComponent(hostID)}/agents`, { ...init, headers })
   },
   startSession: (hostID: string, input: StartSessionInput) =>
     request<StartSessionResult>(`/api/hosts/${encodeURIComponent(hostID)}/sessions`, { method: 'POST', body: JSON.stringify(input) }),

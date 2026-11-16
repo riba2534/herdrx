@@ -34,6 +34,13 @@ const LAUNCHERS = { supported: true, launchers: [
   { name: 'cc', bypass: false, fullscreen: false, teammate: false },
   { name: 'xcc', bypass: true, fullscreen: true, teammate: true },
 ] }
+const AGENTS = { supported: true, agents: [
+  { kind: 'claude', name: 'Claude Code', command: 'claude', installed: true },
+  { kind: 'codex', name: 'Codex', command: 'codex', installed: true },
+  { kind: 'pi', name: 'Pi', command: 'pi', installed: false },
+  { kind: 'opencode', name: 'OpenCode', command: 'opencode', installed: true },
+  { kind: 'cursor', name: 'Cursor', command: 'agent', installed: false },
+] }
 const pane = (id, tab, patch = {}) => ({ workspace_id: 'w1', tab_id: tab, pane_id: id, terminal_id: `term-${id}`, revision: 1, agent_status: 'idle', cwd: '/workspace/example', ...patch })
 const layout = (workspace, tab, ids) => ({ workspace_id: workspace, tab_id: tab, area: { x: 0, y: 0, width: 160, height: 40 }, focused_pane_id: ids[0], splits: [], zoomed: false, panes: ids.map((id, index) => ({ pane_id: id, rect: { x: index * 80, y: 0, width: 80, height: 40 } })) })
 const initialSnapshot = () => ({
@@ -65,6 +72,11 @@ const server = createServer(async (req, res) => {
     state.launcherReads++
     return sendJSON(res, 200, state.launchers)
   }
+  if (path === `/api/hosts/${HOST}/agents`) {
+    if (req.headers['x-csrf-token'] !== 'ui-fixture') return sendJSON(res, 403, { code: 'csrf_failed', error: '缺少 CSRF 头' })
+    state.agentReads++
+    return sendJSON(res, 200, AGENTS)
+  }
   if (req.method === 'POST' && path === `/api/hosts/${HOST}/sessions`) return sendJSON(res, 200, await state.onSession(await readBody(req)))
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: null })
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/transcript$/.test(path)) {
@@ -93,6 +105,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS } =
     snapshot: initialSnapshot(),
     launchers,
     launcherReads: 0,
+    agentReads: 0,
     onPrompt: async (paneID, body) => { prompts.push({ pane: paneID, ...body }); return { delivered: 'sent' } },
     onSession: async (body) => {
       sessions.push(body)
@@ -277,6 +290,25 @@ async function desktop(browser, name) {
     await expectFits(page, `${name} desktop dark dialog`)
     await screenshot(page, `${name}-desktop-1280-new-session-dark`)
   })
+
+  // 标签栏「＋」：和 Herdr App 一样列出终端、已安装的 Agent（编号）、未安装的灰显，以及工作区操作。
+  for (const appearance of ['light', 'dark']) {
+    await withFixture(browser, { viewport }, { appearance }, async ({ page, sessions }) => {
+      await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
+      await page.getByRole('button', { name: '新建', exact: true }).click()
+      const menu = page.getByRole('menu', { name: '新建菜单' })
+      await expect(menu.getByRole('menuitem', { name: /OpenCode/ })).toContainText('3')
+      await expect(menu.getByRole('menuitem')).toHaveText(['终端Ctrl+B C', 'Claude Code1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
+      await expect(menu.getByRole('menuitem', { name: /Pi/ })).toBeDisabled()
+      assert.equal(state.agentReads, 1, 'agents must be read once, with the CSRF header')
+      await screenshot(page, `${name}-desktop-1280-new-menu-${appearance}`)
+      await page.keyboard.press('2')
+      await expect(menu).toBeHidden()
+      await expect.poll(() => sessions.length).toBe(1)
+      assert.deepEqual({ ...sessions[0], request_id: 'id' }, { request_id: 'id', cwd: '/workspace/example', launcher: 'codex', agent: 'codex', target: { kind: 'tab', workspace_id: 'w1' } })
+      await expect(page.getByText(/Codex 正在启动/)).toBeVisible()
+    })
+  }
 }
 
 async function phone(browser, name) {
