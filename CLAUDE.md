@@ -27,7 +27,7 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 
 - **Web UI 模式**：结构化控制台。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框；其他 pane 显示只读画面和一行命令输入。第一版只为 Claude Code 做对话视图，其他 Agent 在 Web Shell 里使用。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
 - **Web Shell 模式**：完整的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动、图片粘贴），能力不得因 Web UI 回退。
-- 「新建 Agent」可选 Claude Code 或 Codex。Codex 在新 pane 的交互 shell 输入用户填写的命令名，不带会话编号，不查启动器列表。Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
+- 标签栏「＋」菜单对齐 Herdr App：终端、按远程登录 shell 检测到的已安装 Agent（只回传种类名）、新建工作区与 Worktree。「新建 Agent」可选 Claude Code 或 Codex。Codex 在新 pane 的交互 shell 输入用户填写的命令名，不带会话编号，不查启动器列表。Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
 - 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键；结果不确定不重按。Herdr 对计划审批报 idle，判断“需要你”不能只看 Herdr 状态。
 
 ## PWA 客户端要求
