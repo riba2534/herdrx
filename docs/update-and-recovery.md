@@ -66,7 +66,7 @@ herdrx rollback                       # 回到已验证的兼容版本
 
 Chat 视图读取 Tailcat 主机上的会话记录依赖受控端只读命令 `herdrx-transcript`，最低版本为 v0.1.0-rc.3。旧版受控端会拒绝这个命令，Chat 提示更新远程主机上的 herdrx CLI 后重试；更新并执行 `herdrx service restart` 后重新打开 Chat 即可，不需要重新绑定。该命令只读固定的 Agent 日志目录，不接受路径参数，不影响远程 Herdr 和任务。
 
-Web UI「新建 Claude 会话」在 Tailcat 主机上列出启动器依赖受控端只读命令 `herdrx-launchers`，最低版本为 v0.1.0-rc.4；旧版本可手动填写启动器名字。本机和 SSH 主机不需要更新受控端。
+Web UI「新建 Agent」在 Tailcat 主机上列出 Claude 启动器依赖受控端只读命令 `herdrx-launchers`，最低版本为 v0.1.0-rc.4；旧版本可手动填写启动器名字。本机和 SSH 主机不需要更新受控端。
 
 ## 配对恢复
 
