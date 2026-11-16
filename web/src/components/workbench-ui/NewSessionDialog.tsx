@@ -5,7 +5,7 @@ import { Modal } from '../Modal'
 import { Button } from '../ui'
 import { APIError, api } from '../../lib/api'
 import { createClientID } from '../../lib/workbench'
-import type { Launcher, LaunchersResult, Snapshot, StartSessionResult } from '../../types'
+import type { Launcher, LaunchersResult, SessionAgent, Snapshot, StartSessionResult } from '../../types'
 import { rovingIndex, Segmented } from './Segmented'
 import './workbench-ui.css'
 
@@ -14,14 +14,16 @@ export type SessionLocation = { workspace_id: string; tab_id: string; pane_id: s
 const LAUNCHER_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/
-export const launcherStorageKey = (hostID: string) => `herdrx.launcher.v1.${hostID}`
+const AGENT_NAMES: Record<SessionAgent, string> = { claude: 'Claude', codex: 'Codex' }
+// Claude 沿用原来的键；其他 Agent 的启动命令另存。
+export const launcherStorageKey = (hostID: string, agent: SessionAgent = 'claude') => agent === 'claude' ? `herdrx.launcher.v1.${hostID}` : `herdrx.command.v1.${agent}.${hostID}`
 
-function storedLauncher(hostID: string) {
-  try { return localStorage.getItem(launcherStorageKey(hostID)) || '' } catch { return '' }
+function storedLauncher(hostID: string, agent: SessionAgent = 'claude') {
+  try { return localStorage.getItem(launcherStorageKey(hostID, agent)) || '' } catch { return '' }
 }
 
-function rememberLauncher(hostID: string, name: string) {
-  try { localStorage.setItem(launcherStorageKey(hostID), name) } catch { /* storage unavailable */ }
+function rememberLauncher(hostID: string, name: string, agent: SessionAgent) {
+  try { localStorage.setItem(launcherStorageKey(hostID, agent), name) } catch { /* storage unavailable */ }
 }
 
 /** 默认启动器：这台主机上次用过的；没有时优先免授权的那个。 */
@@ -58,12 +60,12 @@ type LaunchersState = { phase: 'loading' } | { phase: 'ready'; result: Launchers
 type FieldErrors = Partial<Record<'cwd' | 'launcher' | 'label', string>>
 type Failure = { text: string; location?: SessionLocation; actualCwd?: string }
 
-function validate(cwd: string, launcher: string, label: string): FieldErrors {
+function validate(cwd: string, launcher: string, label: string, agent: SessionAgent): FieldErrors {
   const errors: FieldErrors = {}
   if (!cwd.startsWith('/')) errors.cwd = '请填写远程主机上的绝对路径，以 / 开头。'
   else if (CONTROL.test(cwd)) errors.cwd = '目录不能包含换行或控制字符。'
   else if (new TextEncoder().encode(cwd).length > 4096) errors.cwd = '目录太长，最多 4096 字节。'
-  if (!LAUNCHER_NAME.test(launcher)) errors.launcher = '启动器只能包含字母、数字、点、下划线和连字符，最多 64 个字符。'
+  if (!LAUNCHER_NAME.test(launcher)) errors.launcher = `${agent === 'claude' ? '启动器' : '启动命令'}只能包含字母、数字、点、下划线和连字符，最多 64 个字符。`
   if ([...label].length > 64) errors.label = '标签最多 64 个字符。'
   else if (CONTROL.test(label)) errors.label = '标签不能包含换行或控制字符。'
   return errors
@@ -82,7 +84,8 @@ function locationOf(details: FailureDetails): SessionLocation | undefined {
   return details.workspace_id && details.tab_id && details.pane_id ? { workspace_id: details.workspace_id, tab_id: details.tab_id, pane_id: details.pane_id } : undefined
 }
 
-function failureFor(error: unknown, launcher: string): Failure & { fresh: boolean } {
+function failureFor(error: unknown, launcher: string, agent: SessionAgent): Failure & { fresh: boolean } {
+  const name = AGENT_NAMES[agent]
   if (!(error instanceof APIError)) return { fresh: false, text: '网络中断，不确定会话是否已经创建。请先看一眼侧栏的工作区列表；确认没有新会话后再点「新建会话」，会沿用同一个请求编号，不会重复创建。' }
   const fresh = REJECTED.has(error.code)
   switch (error.code) {
@@ -95,14 +98,14 @@ function failureFor(error: unknown, launcher: string): Failure & { fresh: boolea
     case 'invalid_request_id': return { fresh, text: '请求编号无效，请关闭本窗口后重新打开再试。' }
     case 'herdr_unavailable': return { fresh, text: '远程主机上的 Herdr 没有响应。请确认 Herdr 正在运行后再点「新建会话」。' }
     case 'start_failed':
-      return { fresh, location: locationOf(detailsOf(error)), text: '已经新建了终端，但没能在里面启动 Claude。可以在 Shell 中查看这个终端，确认启动命令后手动运行；终端不会被关闭。' }
+      return { fresh, location: locationOf(detailsOf(error)), text: `已经新建了终端，但没能在里面启动 ${name}。可以在 Shell 中查看这个终端，确认启动命令后手动运行；终端不会被关闭。` }
     case 'cwd_mismatch': {
       const details = detailsOf(error)
-      return { fresh, location: locationOf(details), actualCwd: details.actual_cwd, text: `终端实际在 ${details.actual_cwd || '另一个目录'} 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 Claude。` }
+      return { fresh, location: locationOf(details), actualCwd: details.actual_cwd, text: `终端实际在 ${details.actual_cwd || '另一个目录'} 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 ${name}。` }
     }
     case 'shell_mismatch': {
       const details = detailsOf(error)
-      return { fresh, location: locationOf(details), text: `新终端里正在运行 ${details.foreground || '其他程序'}，不是 zsh，没有输入启动命令。新终端已保留。` }
+      return { fresh, location: locationOf(details), text: `新终端里正在运行 ${details.foreground || '其他程序'}，不是 ${agent === 'claude' ? 'zsh' : 'shell'}，没有输入启动命令。新终端已保留。` }
     }
     case 'request_mismatch': return { fresh, text: '换了新的请求编号重新提交后仍然对不上。请关闭本窗口后重新打开再试。' }
     default: return { fresh, text: error.message || '新建会话失败，请稍后重试。' }
@@ -196,8 +199,8 @@ function LauncherList({ launchers, value, onChange }: { launchers: Launcher[]; v
 }
 
 /**
- * 新建 Claude 会话：在远程主机的某个目录新建工作区（或在当前工作区新建标签），用选定的
- * 启动器启动 Claude。启动器只显示名字和三个开关，alias 正文从不离开远程主机。
+ * 新建 Agent：在远程主机的某个目录新建工作区（或在当前工作区新建标签），用选定的
+ * 启动器启动 Claude，或用填写的命令名启动 Codex。启动器只显示名字和三个开关，alias 正文从不离开远程主机。
  *
  * `request_id` 跟着表单内容走：字段没改时的重试沿用同一个（服务端 10 分钟内去重，网络中断后
  * 重试不会重复建会话）；目录、启动器、位置、标签任何一项改了就换新编号；服务端明确拒绝、什么都
@@ -224,6 +227,9 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
   const [launchers, setLaunchers] = useState<LaunchersState>({ phase: 'loading' })
   const [reload, setReload] = useState(0)
   const [launcher, setLauncher] = useState('')
+  const [agent, setAgent] = useState<SessionAgent>('claude')
+  const claude = agent === 'claude'
+  const [command, setCommand] = useState(() => storedLauncher(hostID, 'codex') || 'codex')
   const [label, setLabel] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -250,10 +256,10 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (busy || launchers.phase === 'loading') return
-    const name = launcher.trim()
+    if (busy || (claude && launchers.phase === 'loading')) return
+    const name = (claude ? launcher : command).trim()
     const directory = cwd.trim()
-    const next = validate(directory, name, label.trim())
+    const next = validate(directory, name, label.trim(), agent)
     setErrors(next)
     const invalid = (['cwd', 'launcher', 'label'] as const).find((field) => next[field])
     if (invalid) {
@@ -263,6 +269,7 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
     const input = {
       cwd: directory,
       launcher: name,
+      agent: claude ? undefined : agent,
       target: effectiveTarget === 'tab' ? { kind: 'tab' as const, workspace_id: workspaceID } : { kind: 'workspace' as const },
       label: label.trim() || undefined,
     }
@@ -275,10 +282,10 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
       const requestID = request.current.id
       try {
         const result = await api.startSession(hostID, { request_id: requestID, ...input })
-        rememberLauncher(hostID, result.launcher || name)
-        onStarted(result, message, requestID)
+        rememberLauncher(hostID, result.launcher || name, agent)
+        onStarted(result, claude ? message : '', requestID)
       } catch (error) {
-        const failed = failureFor(error, name)
+        const failed = failureFor(error, name, agent)
         if (failed.fresh) request.current = null
         if (attempt === 0 && error instanceof APIError && error.code === 'request_mismatch') continue
         setFailure(failed)
@@ -290,13 +297,21 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
 
   const clearError = (field: keyof FieldErrors) => setErrors((current) => ({ ...current, [field]: undefined }))
   const chooseLauncher = (name: string) => { setLauncher(name); clearError('launcher') }
+  const chooseAgent = (value: SessionAgent) => { setAgent(value); clearError('launcher'); setFailure(null) }
   const hint = launcherHint(launchers)
-  return <Modal title="新建 Claude 会话" className="console-dialog" busy={busy} closeLabel="关闭新建会话" onClose={onClose}>
+  return <Modal title="新建 Agent" className="console-dialog" busy={busy} closeLabel="关闭新建会话" onClose={onClose}>
     <Form className="console-form" onSubmit={(event) => void submit(event)}>
+      <div className="console-field">
+        <span className="console-label">Agent</span>
+        <Segmented label="Agent 类型" value={agent} onChange={chooseAgent} className="console-segmented" options={[
+          { value: 'claude', label: 'Claude Code' },
+          { value: 'codex', label: 'Codex' },
+        ]}/>
+      </div>
       <div className="console-field">
         <label className="console-label" htmlFor={ids.cwd}>目录</label>
         <CwdField id={ids.cwd} value={cwd} suggestions={suggestions} error={errors.cwd} onChange={(value) => { setCwd(value); clearError('cwd') }}/>
-        <span className="console-help">远程主机上的绝对路径，Claude 在这里启动。</span>
+        <span className="console-help">远程主机上的绝对路径，{AGENT_NAMES[agent]} 在这里启动。</span>
       </div>
       <div className="console-field">
         <span className="console-label">位置</span>
@@ -305,7 +320,7 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
           { value: 'tab', label: '当前工作区里新建标签', hint: workspace ? `在“${workspace.label}”里新建标签` : '当前没有选中工作区', disabled: !workspace },
         ]}/>
       </div>
-      <div className="console-field">
+      {claude ? <div className="console-field">
         <span className="console-label-row">
           {list.length ? <span className="console-label">启动器</span> : <label className="console-label" htmlFor={ids.launcher}>启动器</label>}
           {launchers.phase !== 'loading' && !list.length && <button type="button" className="console-link" onClick={() => setReload((value) => value + 1)}><RefreshCw size={12} aria-hidden="true"/>重新读取</button>}
@@ -317,17 +332,22 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
             : <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={launcher} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => chooseLauncher(event.target.value)}/>}
         {errors.launcher && <span className="field-error" id={`${ids.launcher}-error`} role="alert">{errors.launcher}</span>}
         {hint && !list.length && <span className="console-help" id={`${ids.launcher}-hint`}>{hint}</span>}
-      </div>
+      </div> : <div className="console-field">
+        <label className="console-label" htmlFor={ids.launcher}>启动命令</label>
+        <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={command} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => { setCommand(event.target.value); clearError('launcher') }}/>
+        {errors.launcher && <span className="field-error" id={`${ids.launcher}-error`} role="alert">{errors.launcher}</span>}
+        <span className="console-help" id={`${ids.launcher}-hint`}>工作台在新终端里输入这个命令名来启动 Codex。远程主机上启动 Codex 的命令不叫 codex 时（自己的脚本或 alias），改成那个名字。</span>
+      </div>}
       <div className="console-field">
         <label className="console-label" htmlFor={ids.label}>标签<small>可选</small></label>
         <input id={ids.label} className={`input console-input${errors.label ? ' input-error' : ''}`} value={label} maxLength={128} placeholder={effectiveTarget === 'tab' ? '新标签的名称' : '新工作区的名称'} autoComplete="off" aria-invalid={Boolean(errors.label)} aria-describedby={errors.label ? `${ids.label}-error` : undefined} onChange={(event) => { setLabel(event.target.value); clearError('label') }}/>
         {errors.label && <span className="field-error" id={`${ids.label}-error`} role="alert">{errors.label}</span>}
       </div>
-      <div className="console-field">
+      {claude && <div className="console-field">
         <label className="console-label" htmlFor={ids.message}>首条消息<small>可选</small></label>
         <textarea id={ids.message} className="input console-input console-textarea" rows={3} value={message} placeholder="Claude 就绪后自动发送一次" onChange={(event) => setMessage(event.target.value)}/>
         <span className="console-help">先弹出信任目录等对话框时，会等你答完再发；发送结果不确定时不会重发。</span>
-      </div>
+      </div>}
       {failure && <div className="console-alert" role="alert">
         <span>{failure.text}</span>
         {(failure.actualCwd || failure.location) && <span className="console-alert-actions">
@@ -337,7 +357,7 @@ export function NewSessionDialog({ hostID, snapshot, workspaceID, defaultCwd, on
       </div>}
       <div className="console-actions">
         <Button type="button" className="console-button" disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" className="console-button console-button-primary" pending={busy} disabled={launchers.phase === 'loading'}>{busy ? '正在新建…' : '新建会话'}</Button>
+        <Button type="submit" className="console-button console-button-primary" pending={busy} disabled={claude && launchers.phase === 'loading'}>{busy ? '正在新建…' : '新建会话'}</Button>
       </div>
     </Form>
   </Modal>

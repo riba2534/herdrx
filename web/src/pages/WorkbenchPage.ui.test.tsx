@@ -102,7 +102,7 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('button', { name: '本地输入框' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
     // 标签栏和侧栏工作区区域各有一个入口。
-    expect(screen.getAllByRole('button', { name: '新建 Claude 会话' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '新建 Agent' })).toHaveLength(2)
   })
 
   it('gives the phone top bar the mode switch and a new-session button instead of the terminal tools', async () => {
@@ -110,7 +110,7 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     const topbar = await screen.findByRole('banner', { name: '工作台导航' })
     expect(within(topbar).getByRole('radiogroup', { name: '工作台模式' })).toBeInTheDocument()
-    expect(within(topbar).getByRole('button', { name: '新建 Claude 会话' })).toBeInTheDocument()
+    expect(within(topbar).getByRole('button', { name: '新建 Agent' })).toBeInTheDocument()
     for (const name of ['终端辅助键', '终端工具']) expect(within(topbar).queryByRole('button', { name })).not.toBeInTheDocument()
     expect(within(topbar).queryByRole('switch', { name: '对话视图' })).not.toBeInTheDocument()
     // 手机沿用自己的 pane 切换条，控制台不再画一份。
@@ -218,12 +218,12 @@ describe('Web UI mode', () => {
   it('starts a Claude session, moves to its pane once it appears, and sends the first message once', async () => {
     vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w2', tab_id: 't2', pane_id: 'p9', session_id: 's', launcher: 'xcc' })
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click((await screen.findAllByRole('button', { name: '新建 Claude 会话' }))[0])
-    const dialog = await screen.findByRole('dialog', { name: '新建 Claude 会话' })
+    fireEvent.click((await screen.findAllByRole('button', { name: '新建 Agent' }))[0])
+    const dialog = await screen.findByRole('dialog', { name: '新建 Agent' })
     await within(dialog).findByRole('radio', { name: /xcc/ })
     fireEvent.change(within(dialog).getByLabelText('首条消息可选'), { target: { value: '先读 README' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '新建会话' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建 Claude 会话' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建 Agent' })).not.toBeInTheDocument())
     const requestID = vi.mocked(api.startSession).mock.calls[0][1].request_id
 
     // 接口结果先到，快照随后才带上新 pane（此时还是 Shell，Claude 未就绪）。

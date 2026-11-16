@@ -96,6 +96,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS } =
     onPrompt: async (paneID, body) => { prompts.push({ pane: paneID, ...body }); return { delivered: 'sent' } },
     onSession: async (body) => {
       sessions.push(body)
+      if (body.agent) return { workspace_id: 'w2', tab_id: 't2', pane_id: 'p9', session_id: '', launcher: body.launcher, agent: body.agent }
       return { workspace_id: 'w2', tab_id: 't2', pane_id: 'p9', session_id: SESSION, launcher: body.launcher }
     },
   }
@@ -233,9 +234,9 @@ async function desktop(browser, name) {
     await expect(modeRadio(page, 'ui')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
 
-    // 新建 Claude 会话：列出启动器与开关，提交一次，就绪后首条消息只发一次。
-    await page.getByRole('button', { name: '新建 Claude 会话' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '新建 Claude 会话' })
+    // 新建 Agent：列出启动器与开关，提交一次，就绪后首条消息只发一次。
+    await page.getByRole('button', { name: '新建 Agent' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
     const xcc = dialog.getByRole('radio', { name: /xcc/ })
     await expect(xcc).toHaveAttribute('aria-checked', 'true')
     for (const tag of ['免授权', '全屏', '队友']) await expect(xcc).toContainText(tag)
@@ -271,8 +272,8 @@ async function desktop(browser, name) {
     await page.getByRole('navigation', { name: '选择终端' }).getByRole('button', { name: /构建/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
     await screenshot(page, `${name}-desktop-1280-ui-dark-screen`)
-    await page.getByRole('button', { name: '新建 Claude 会话' }).first().click()
-    await expect(page.getByRole('dialog', { name: '新建 Claude 会话' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
+    await page.getByRole('button', { name: '新建 Agent' }).first().click()
+    await expect(page.getByRole('dialog', { name: '新建 Agent' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
     await expectFits(page, `${name} desktop dark dialog`)
     await screenshot(page, `${name}-desktop-1280-new-session-dark`)
   })
@@ -294,16 +295,16 @@ async function phone(browser, name) {
       await expect(page.getByRole('button', { name: '在 Shell 中打开' })).toBeVisible()
       await expectFits(page, `${name} phone ${appearance} screen`)
       await screenshot(page, `${name}-phone-390-ui-${appearance}-screen`)
-      await topbar.getByRole('button', { name: '新建 Claude 会话' }).click()
-      await expect(page.getByRole('dialog', { name: '新建 Claude 会话' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
+      await topbar.getByRole('button', { name: '新建 Agent' }).click()
+      await expect(page.getByRole('dialog', { name: '新建 Agent' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
       await expectFits(page, `${name} phone ${appearance} dialog`)
       await screenshot(page, `${name}-phone-390-new-session-${appearance}`)
     })
   }
   // 旧受控端列不出启动器：退回可编辑的 claude，并说明怎么升级。
   await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] } }, async ({ page, sessions }) => {
-    await page.getByRole('banner', { name: '工作台导航' }).getByRole('button', { name: '新建 Claude 会话' }).click()
-    const dialog = page.getByRole('dialog', { name: '新建 Claude 会话' })
+    await page.getByRole('banner', { name: '工作台导航' }).getByRole('button', { name: '新建 Agent' }).click()
+    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
     await expect(dialog.getByRole('textbox', { name: '启动器' })).toHaveValue('claude')
     await expect(dialog.getByText(/herdrx update/)).toBeVisible()
     await expectFits(page, `${name} phone fallback dialog`)
@@ -311,6 +312,20 @@ async function phone(browser, name) {
     await dialog.getByRole('button', { name: '新建会话', exact: true }).click()
     await expect(dialog).toBeHidden()
     assert.equal(sessions[0].launcher, 'claude')
+  })
+  // Codex：没有启动器列表和首条消息，按填写的命令名启动。
+  await withFixture(browser, options, {}, async ({ page, sessions }) => {
+    await page.getByRole('banner', { name: '工作台导航' }).getByRole('button', { name: '新建 Agent' }).click()
+    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
+    await dialog.getByRole('radio', { name: 'Codex' }).click()
+    await expect(dialog.getByRole('textbox', { name: '启动命令' })).toHaveValue('codex')
+    await expect(dialog.getByLabel('首条消息')).toHaveCount(0)
+    await expectFits(page, `${name} phone codex dialog`)
+    await screenshot(page, `${name}-phone-390-new-agent-codex`)
+    await dialog.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    assert.deepEqual({ ...sessions[0], request_id: 'id' }, { request_id: 'id', cwd: '/workspace/example', launcher: 'codex', agent: 'codex', target: { kind: 'workspace' } })
+    await expect(page.getByText('已新建会话，Codex 正在启动。')).toBeVisible()
   })
 }
 

@@ -142,9 +142,9 @@ export function ConsoleSurface({ hostID, client, panes, paneID, onSelectPane, co
     content = <div className="console-empty">
       <MessageSquarePlus size={28} aria-hidden="true"/>
       <h2>这里还没有会话</h2>
-      <p>在这台主机上新建一个 Claude 会话；需要管理终端时切换到 Shell 模式。</p>
+      <p>在这台主机上新建一个 Agent（Claude 或 Codex）；需要管理终端时切换到 Shell 模式。</p>
       <div className="console-empty-actions">
-        <Button className="console-button console-button-primary" onClick={onNewSession}><MessageSquarePlus size={15} aria-hidden="true"/>新建 Claude 会话</Button>
+        <Button className="console-button console-button-primary" onClick={onNewSession}><MessageSquarePlus size={15} aria-hidden="true"/>新建 Agent</Button>
         <Button className="console-button" onClick={onShell}><SquareTerminal size={15} aria-hidden="true"/>切换到 Shell 模式</Button>
       </div>
     </div>

@@ -213,13 +213,16 @@ export type LaunchersResult = {
 // in cwd and start Claude there through one launcher, with a session id the
 // workbench picks so the transcript binding is exact.
 export type StartSessionTarget = { kind: 'workspace' } | { kind: 'tab'; workspace_id: string }
+export type SessionAgent = 'claude' | 'codex'
 export type StartSessionInput = {
   /** Client-generated id; repeating it within 10 minutes returns the first result. */
   request_id: string
   /** Absolute path on the remote host. */
   cwd: string
-  /** A discovered launcher name, or "claude". */
+  /** A discovered launcher name, or "claude"; for another agent, the command that starts it. */
   launcher: string
+  /** Omitted for Claude. */
+  agent?: SessionAgent
   target: StartSessionTarget
   /** Optional Herdr label for the new workspace or tab. */
   label?: string
@@ -228,7 +231,9 @@ export type StartSessionResult = {
   workspace_id: string
   tab_id: string
   pane_id: string
-  /** The Claude session id passed as --session-id. */
+  /** The Claude session id passed as --session-id; empty for another agent. */
   session_id: string
   launcher: string
+  /** Set when the agent is not Claude. */
+  agent?: SessionAgent
 }

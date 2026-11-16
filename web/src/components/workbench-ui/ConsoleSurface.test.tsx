@@ -104,7 +104,7 @@ describe('ConsoleSurface', () => {
 
   it('offers a new Claude session and Shell mode when there is no pane', () => {
     const { onNewSession, onShell } = show({ panes: [], paneID: '' })
-    fireEvent.click(screen.getByRole('button', { name: '新建 Claude 会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '新建 Agent' }))
     expect(onNewSession).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '切换到 Shell 模式' }))
     expect(onShell).toHaveBeenCalled()
