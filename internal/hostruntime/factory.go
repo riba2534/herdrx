@@ -367,6 +367,19 @@ func (h *sharedHandle) Launchers(ctx context.Context) (launchers.Result, error) 
 	return value, err
 }
 
+// Agents forwards the optional installed-agent probe the same way.
+func (h *sharedHandle) Agents(ctx context.Context) (launchers.AgentsResult, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.AgentsEndpoint)
+	if !ok {
+		return launchers.AgentsUnsupported(launchers.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.Agents(ctx)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
 func (h *sharedHandle) StageImage(ctx context.Context, ext string, r io.Reader) (string, error) {
 	value, err := h.entry.endpoint.StageImage(ctx, ext, r)
 	if ctx.Err() == nil && isTransportError(err) {

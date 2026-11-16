@@ -31,6 +31,25 @@ func Run(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, &Error{Reason: ReasonShellUnavailable}
 	}
+	return runShell(ctx, zsh, Loader, ScriptVariable+"="+Script)
+}
+
+// RunAgents executes AgentsScript the same way in the user's login shell
+// ($SHELL, sh without it): interactive, so the startup files that put agents
+// on PATH are read, as they are for the shell of a new pane.
+func RunAgents(ctx context.Context) ([]byte, error) {
+	shell, err := exec.LookPath(os.Getenv("SHELL"))
+	if err != nil {
+		if shell, err = exec.LookPath("sh"); err != nil {
+			return nil, &Error{Reason: ReasonShellUnavailable}
+		}
+	}
+	return runShell(ctx, shell, AgentsScript)
+}
+
+// runShell is the bounded probe behind Run and RunAgents: shell -ic script,
+// with extra added to the environment.
+func runShell(ctx context.Context, shell, script string, extra ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	reader, writer, err := os.Pipe()
@@ -38,8 +57,8 @@ func Run(ctx context.Context) ([]byte, error) {
 		return nil, &Error{Reason: ReasonReadFailed}
 	}
 	defer reader.Close()
-	command := exec.Command(zsh, "-ic", Loader)
-	command.Env = probeEnvironment(os.Environ())
+	command := exec.Command(shell, "-ic", script)
+	command.Env = probeEnvironment(os.Environ(), extra...)
 	command.ExtraFiles = []*os.File{writer}
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = command.Start()
@@ -91,12 +110,12 @@ func Run(ctx context.Context) ([]byte, error) {
 	return read.data, nil
 }
 
-func probeEnvironment(environment []string) []string {
-	out := make([]string, 0, len(environment)+2)
+func probeEnvironment(environment []string, extra ...string) []string {
+	out := make([]string, 0, len(environment)+1+len(extra))
 	for _, entry := range environment {
 		if !strings.HasPrefix(entry, "TERM=") && !strings.HasPrefix(entry, ScriptVariable+"=") {
 			out = append(out, entry)
 		}
 	}
-	return append(out, "TERM=dumb", ScriptVariable+"="+Script)
+	return append(append(out, "TERM=dumb"), extra...)
 }

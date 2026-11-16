@@ -124,7 +124,8 @@ func TestStartSessionValidatesEveryField(t *testing.T) {
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "-x" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "xcc\n" }},
-		{"invalid_agent", func(b map[string]any) { b["agent"] = "gemini" }},
+		{"invalid_agent", func(b map[string]any) { b["agent"] = "nope" }},
+		{"invalid_agent", func(b map[string]any) { b["agent"] = "Codex" }},
 		{"invalid_label", func(b map[string]any) { b["label"] = strings.Repeat("名", 65) }},
 		{"invalid_label", func(b map[string]any) { b["label"] = "two\nlines" }},
 		{"invalid_target", func(b map[string]any) { b["target"] = map[string]any{"kind": "pane"} }},
@@ -203,6 +204,12 @@ func TestStartSessionStartsCodexWithItsCommandAlone(t *testing.T) {
 	body["agent"] = "claude"
 	if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" || len(f.endpoint.callsOf("workspace.create")) != 1 {
 		t.Fatalf("mismatch = %v", mismatch)
+	}
+	// Every known agent starts the same way.
+	body = sessionBody("request-opencode-1", "opencode", map[string]any{"kind": "tab", "workspace_id": "w1"})
+	body["agent"] = "opencode"
+	if result := f.start(t, body, 200); result["agent"] != "opencode" || f.endpoint.callsOf("pane.send_input")[1].params["text"] != "opencode" {
+		t.Fatalf("result = %v", result)
 	}
 }
 

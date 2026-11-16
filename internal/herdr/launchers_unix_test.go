@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -157,4 +158,39 @@ func TestLaunchersOverEachTransportReturnNamesAndFlagsOnly(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAgentsOverEachTransport(t *testing.T) {
+	_, bin := launcherstest.IsolateAgents(t, "sh")
+	// The basic SSH wrapper itself needs sh and sleep.
+	tools := t.TempDir()
+	for _, tool := range []string{"sh", "sleep"} {
+		path, err := exec.LookPath("/bin/" + tool)
+		if err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+		if err := os.Symlink(path, filepath.Join(tools, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":"+tools)
+	endpoints := map[string]AgentsEndpoint{
+		"local":   &LocalEndpoint{},
+		"ssh":     dialLauncherEndpoint(t, "ssh"),
+		"tailcat": dialLauncherEndpoint(t, "tailcat"),
+	}
+	for name, endpoint := range endpoints {
+		t.Run(name, func(t *testing.T) {
+			result, err := endpoint.Agents(context.Background())
+			if err != nil || !result.Supported || len(result.Agents) != len(launchers.KnownAgents) {
+				t.Fatalf("result %+v err %v", result, err)
+			}
+			for _, agent := range result.Agents {
+				// The SSH wrapper adds /usr/local/bin, so it may know more.
+				if launcherstest.InstalledAgents[agent.Kind] && !agent.Installed {
+					t.Fatalf("%s is not reported", agent.Kind)
+				}
+			}
+		})
+	}
 }

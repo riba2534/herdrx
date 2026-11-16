@@ -21,6 +21,10 @@ func (e *launcherTestEndpoint) Launchers(context.Context) (launchers.Result, err
 	return e.result, e.err
 }
 
+func (e *launcherTestEndpoint) Agents(context.Context) (launchers.AgentsResult, error) {
+	return launchers.AgentsFound(map[string]bool{"codex": true}), e.err
+}
+
 func openShared(t *testing.T, endpoint herdr.Endpoint) (*Factory, herdr.Endpoint) {
 	t.Helper()
 	f := &Factory{dial: func(context.Context, store.Host) (herdr.Endpoint, error) { return endpoint, nil }}
@@ -60,6 +64,27 @@ func TestSharedHandleWithoutDiscoveryIsUnsupported(t *testing.T) {
 	_, handle := openShared(t, new(testEndpoint))
 	got, err := handle.(herdr.LauncherEndpoint).Launchers(context.Background())
 	if err != nil || got.Supported || got.Reason != launchers.ReasonUnsupportedAgent || got.Launchers == nil {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+}
+
+func TestSharedHandleForwardsAgents(t *testing.T) {
+	endpoint := new(launcherTestEndpoint)
+	_, handle := openShared(t, endpoint)
+	discover, ok := handle.(herdr.AgentsEndpoint)
+	if !ok {
+		t.Fatal("shared handle hides the agent probe")
+	}
+	got, err := discover.Agents(context.Background())
+	if err != nil || !reflect.DeepEqual(got, launchers.AgentsFound(map[string]bool{"codex": true})) {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+	endpoint.err = io.EOF
+	if _, err := discover.Agents(context.Background()); err != io.EOF || endpoint.closes.Load() != 1 {
+		t.Fatalf("err %v closes %d", err, endpoint.closes.Load())
+	}
+	_, plain := openShared(t, new(testEndpoint))
+	if got, err := plain.(herdr.AgentsEndpoint).Agents(context.Background()); err != nil || got.Supported || got.Reason != launchers.ReasonUnsupportedAgent {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }

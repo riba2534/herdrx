@@ -35,7 +35,7 @@ import (
 // request_id 在 10 分钟内（每用户 + 主机）只执行一次，重复请求拿到第一次的结果，并发的重复
 // 请求等第一次结束；内容不同的重复请求被拒绝。确定什么都没创建的失败不记账，同一个 id 可以再试。
 //
-// agent 为 codex 时启动器是用户填的命令名，不查 Claude 的发现列表，输入的一行只有这个名字。
+// agent 不是 claude 时启动器是启动它的命令名，不查 Claude 的发现列表，输入的一行只有这个名字。
 
 var sessionRequestID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
@@ -69,8 +69,18 @@ func (input startSessionInput) fingerprint() string {
 	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent}, "\x00")
 }
 
-// sessionAgents 是可以新建的 Agent 和它在提示里的名字。
-var sessionAgents = map[string]string{"": "Claude", "claude": "Claude", "codex": "Codex"}
+// sessionAgentName 是 Agent 在提示里的名字；不能新建的返回空。
+func sessionAgentName(kind string) string {
+	if kind == "" || kind == "claude" {
+		return "Claude"
+	}
+	for _, agent := range launchers.KnownAgents {
+		if agent.Kind == kind {
+			return agent.Name
+		}
+	}
+	return ""
+}
 
 func (input startSessionInput) claude() bool { return input.Agent == "" || input.Agent == "claude" }
 
@@ -173,7 +183,7 @@ func validateStartSession(input startSessionInput) *sessionReply {
 		return sessionError(http.StatusBadRequest, "invalid_cwd", "目录须是远程主机上以 / 开头的绝对路径，不超过 4096 字节，且不能包含换行或控制字符")
 	case !launchers.ValidName(input.Launcher):
 		return sessionError(http.StatusBadRequest, "invalid_launcher", "启动器名称无效，请重新选择启动器")
-	case sessionAgents[input.Agent] == "":
+	case sessionAgentName(input.Agent) == "":
 		return sessionError(http.StatusBadRequest, "invalid_agent", "不支持新建这种 Agent，请刷新页面后重新选择")
 	case utf8.RuneCountInString(input.Label) > sessionLabelMaxRune || hasControl(input.Label):
 		return sessionError(http.StatusBadRequest, "invalid_label", "名称不能超过 64 个字符，也不能包含换行或控制字符")
@@ -390,7 +400,7 @@ func verifyNewPane(ctx context.Context, endpoint herdr.Endpoint, input startSess
 		if actual == "" {
 			actual = physical
 		}
-		return "cwd_mismatch", paneReply(http.StatusConflict, "cwd_mismatch", "终端实际在 "+actual+" 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 "+sessionAgents[input.Agent], result, map[string]string{"actual_cwd": actual})
+		return "cwd_mismatch", paneReply(http.StatusConflict, "cwd_mismatch", "终端实际在 "+actual+" 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 "+sessionAgentName(input.Agent), result, map[string]string{"actual_cwd": actual})
 	}
 	switch {
 	case !sessionShells[foreground]:

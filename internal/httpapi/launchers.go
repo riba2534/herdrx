@@ -122,3 +122,30 @@ func (a *API) hostLaunchers(writer http.ResponseWriter, request *http.Request) {
 	defer endpoint.Close()
 	writeJSON(writer, http.StatusOK, a.discoverLaunchers(request.Context(), host, endpoint, listUsable))
 }
+
+// hostAgents 列出这台主机能启动的 Agent。它在远程主机上启动用户的登录 shell，和 hostLaunchers
+// 一样要求 CSRF 头。不缓存：结果按主机存在浏览器里，菜单自己限制读取频率。
+func (a *API) hostAgents(writer http.ResponseWriter, request *http.Request) {
+	host, err := a.ownedHost(request)
+	if err != nil {
+		writeError(writer, http.StatusNotFound, "host_not_found", "主机不存在或无权访问")
+		return
+	}
+	connectCtx, cancel := context.WithTimeout(request.Context(), a.config.HostDialTimeout)
+	endpoint, err := a.hosts.Open(connectCtx, host)
+	cancel()
+	if err != nil {
+		writeHostConnectionError(writer, err)
+		return
+	}
+	defer endpoint.Close()
+	result := launchers.AgentsUnsupported(launchers.ReasonUnsupportedAgent)
+	if discover, ok := endpoint.(herdr.AgentsEndpoint); ok {
+		fetchCtx, cancel := context.WithTimeout(request.Context(), launcherFetchTimeout)
+		defer cancel()
+		if result, err = discover.Agents(fetchCtx); err != nil {
+			result = launchers.AgentsUnsupported(launchers.ReasonReadFailed)
+		}
+	}
+	writeJSON(writer, http.StatusOK, result)
+}

@@ -26,6 +26,7 @@ func TestParseCommandAllowlist(t *testing.T) {
 		"herdrx-terminal-geometry 1234",
 		"herdrx-transcript",
 		"herdrx-launchers",
+		"herdrx-agents",
 	}
 	for _, command := range allowed {
 		if _, err := parseCommand(command); err != nil {

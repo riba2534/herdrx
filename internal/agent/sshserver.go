@@ -195,6 +195,8 @@ func (s *SSHServer) handleSession(newChannel ssh.NewChannel, isPairedAtAuth bool
 			}
 		case "launchers":
 			status = ServeLaunchers(context.Background(), channel)
+		case "agents":
+			status = ServeAgents(context.Background(), channel)
 		default:
 			command, err := executableCommand(spec, latest.HerdrBin)
 			if err != nil {

@@ -57,6 +57,9 @@ func ParseCommand(raw string) (CommandSpec, error) {
 	if raw == LaunchersCommand {
 		return CommandSpec{Internal: "launchers"}, nil
 	}
+	if raw == AgentsCommand {
+		return CommandSpec{Internal: "agents"}, nil
+	}
 	if len(fields) == 2 && fields[0] == "herdrx-terminal-geometry" {
 		pid, err := strconv.Atoi(fields[1])
 		if err != nil || pid <= 1 || pid > 1<<30 || strconv.Itoa(pid) != fields[1] {
