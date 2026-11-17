@@ -126,9 +126,10 @@ func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endp
 		if err := json.Unmarshal(secret, &tailcatSecret); err != nil {
 			return nil, fmt.Errorf("decode tailcat credential: %w", err)
 		}
-		targetAddr := tailcatSecret.DialFormalAddr
+		// Revalidated per dial so a relay published by name follows its DNS.
+		targetAddr := tailcatSecret.FormalTailcatAddr
 		if targetAddr == "" {
-			targetAddr = tailcatSecret.FormalTailcatAddr
+			targetAddr = tailcatSecret.DialFormalAddr
 		}
 		if targetAddr == "" {
 			targetAddr = host.TailcatAddr
