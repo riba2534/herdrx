@@ -56,7 +56,8 @@ HTTP 错误码仅保留真正的传输 / 权限失败：404 `host_not_found` / `
 
 ### 3.1 无 `session` 时只列候选
 
-无 `session` 参数且没有命中的 Herdr 证据（§3.2.1）时，服务端返回 `candidates`，`messages: []`。候选集合已被
+无 `session` 参数且没有命中的 Herdr 证据（§3.2.1）时，服务端返回 `candidates`，`messages: []`；
+证据报了会话 id 却不在候选里时另标 `reason: 'session_pending'`（§3.2.1）。候选集合已被
 **当前 pane 的默认或用户显式选定的读取源**与**精确 cwd**两个条件限定，每个候选只含
 `{id, agent, session_id, updated_at}`：
 
@@ -96,11 +97,17 @@ HTTP 错误码仅保留真正的传输 / 权限失败：404 `host_not_found` / `
 - 命中：直接读取该候选，返回 `binding: 'verified'`，另带 `session`（该候选的不透明 id，之后续读
   用它）和完整 `candidates`（供「重选」）。未命中、证据缺失、或文件在列候选与读取之间消失：
   保持「只列候选」。
+- 等待：来源正确、`kind: id` 且 `value` 非空却没有命中时，照样只列候选，另标
+  `reason: 'session_pending'`（候选为空时也用它，而不是 `no_session_candidates`）。多半是 Agent 还没写
+  第一条记录：Claude Code 收到第一条消息之前不写会话文件。客户端继续轮询，写下后按证据认领。
+  `kind: path` 不打开文件就分不清「还没写」和「在别处」，不标等待；`unrecognized_format` 这类更具体的
+  原因不被覆盖。
 
 边界：
 
 - 证据只用于**挑选**候选，候选资格（cwd 精确相等、文件名与深度规则）不因证据放宽；证据指向候选
-  集合之外的会话（另一个 cwd、另一个根）一律不算命中。
+  集合之外的会话（另一个 cwd、另一个根）一律不算命中。`kind: id` 指向另一个 cwd 的会话时同样标
+  `session_pending`：服务端分不清它和还没写的会话，但不会读它。
 - codex 与 traex 共用 rollout 格式：主根（codex 是 `~/.codex/sessions`，traex 是
   `~/.trae/cli/sessions`）的候选没有命中、且证据来源正确时，再列另一个 rollout 根的候选，同样先按
   cwd 核对，再按证据挑选。命中的候选 id 里记着它属于哪个根，续读不再回到另一个根。
@@ -137,7 +144,7 @@ Claude 的日志目录名编码规则是「每个非字母数字字符替换为�
 | 情形 | 形状 |
 |---|---|
 | 不支持（agent / transport / cwd / 日志根 / 内部错误） | `supported:false` + `reason` + `messages:[]` |
-| supported，无 `session` | `supported:true` + `candidates` + `messages:[]`；候选为空时 `reason:'no_session_candidates'` |
+| supported，无 `session` | `supported:true` + `candidates` + `messages:[]`；候选为空时 `reason:'no_session_candidates'`；Herdr 上报的会话 id 不在候选里时 `reason:'session_pending'`（候选照常返回） |
 | supported，`session` 失效 | `supported:true` + `reason:'session_unavailable'` + 重新给出的 `candidates` + `messages:[]` + `reset:true` |
 | supported，已绑定 | `supported:true` + `messages` + `agent` + `session_id` + `binding:'selected'` + 游标 |
 | supported，无 `session`，Herdr 证据命中 | 同上，但 `binding:'verified'`，另带 `session`（候选 id）与 `candidates` |
@@ -276,6 +283,7 @@ replace 检查点或裁剪副本追加为第二轮对话。未知非 `ignorable`
 | `unsupported_transport` | 当前接入方式暂不支持读取会话记录，已保留完整终端视图 |
 | `cwd_unavailable` / `log_root_unavailable` | 暂时无法定位这个终端的会话记录；已开始自动重试 |
 | `no_session_candidates` | 尚未找到这个终端的会话记录（Agent 刚启动时可能还没写盘） |
+| `session_pending` | Herdr 已上报这个终端正在写的会话，还没有记录；写下第一条记录后自动打开，可直接在下方输入；有候选时可改为从列表选择 |
 | `session_unavailable` | 该会话记录已失效，请重新选择 |
 | `skipped > 0` | 顶部弱化提示：有 N 条记录格式无法识别，可能未完整显示 |
 
@@ -395,8 +403,10 @@ pane 处于 working / blocked 时最新一轮不折叠。打开会话仍然滚�
    node 下执行的参考实现，端到端只用合成产物。压缩产物超过 8 MiB 时返回
    `read_limit_exceeded`（长会话在首版不可读）；只有旧代际（如 v2）产物时按
    `unrecognized_format` 报告，不按版本名区分。
-7. **Herdr `agent_session` 证据未与真实集成端到端验证**——字段形状取自 Herdr v0.9.1 源码
-   （`src/api/schema/panes.rs`、`src/agent_resume.rs`），测试只用合成 snapshot；`kind: path` 的
+7. **Herdr `agent_session` 证据只对 Claude 做过真实集成验证**——字段形状取自 Herdr v0.9.1 源码
+   （`src/api/schema/panes.rs`、`src/agent_resume.rs`），自动化测试只用合成 snapshot。Claude 的
+   `kind: id` 已在 macOS 上用 Herdr v0.9.1 的 claude 集成手工核对：上报的 id 等于会话文件名，`/clear`
+   后换成新会话的 id，第一条消息之前没有会话文件（§3.2.1 的等待态）。其余 Agent 未实测；`kind: path` 的
    命中规则按任务约定实现，Herdr 当前只为 pi / omp 记录 path；traex 报成 codex、agy 的
    `herdr:antigravity_cli` 来源取自源码，没有对真实集成复核。
 8. **Claude 事件形状**（queued_command、api_error 的 retryAttempt/maxRetries、away_summary、
