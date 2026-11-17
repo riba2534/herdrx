@@ -138,6 +138,42 @@ describe('Web UI mode', () => {
     expect(within(await screen.findByRole('dialog', { name: '切换工作区或终端' })).getByRole('link', { name: 'Agent 总览' })).toHaveAttribute('href', '/agents')
   })
 
+  it('opens the sidebar drawer on a phone with a rightward swipe and closes it on a pick or a leftward swipe', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    const { container } = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('banner', { name: '工作台导航' })
+    const root = container.querySelector('.workbench')!
+    const swipe = (target: Element, from: number, to: number, dy = 0) => {
+      fireEvent.touchStart(target, { touches: [{ clientX: from, clientY: 300 }] })
+      fireEvent.touchEnd(target, { touches: [], changedTouches: [{ clientX: to, clientY: 300 + dy }] })
+    }
+    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+    swipe(root, 20, 120, 80)
+    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+    swipe(root, 20, 120)
+    const drawer = screen.getByRole('complementary', { name: '侧边栏' })
+    expect(within(drawer).getByRole('button', { name: /alpha/ })).toBeInTheDocument()
+    expect(within(drawer).getByRole('button', { name: /claude/ })).toBeInTheDocument()
+
+    swipe(drawer, 200, 60)
+    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+    swipe(root, 20, 120)
+    fireEvent.click(within(screen.getByRole('complementary', { name: '侧边栏' })).getByRole('button', { name: /alpha/ }))
+    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+  })
+
+  it('leaves swipes alone in Shell mode on a phone', async () => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    const { container } = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('banner', { name: '工作台导航' })
+    const root = container.querySelector('.workbench')!
+    fireEvent.touchStart(root, { touches: [{ clientX: 20, clientY: 300 }] })
+    fireEvent.touchEnd(root, { touches: [], changedTouches: [{ clientX: 120, clientY: 300 }] })
+    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+  })
+
   it('switches to Shell and back on the same pane without calling Herdr, and remembers the choice', async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: /构建/ }))

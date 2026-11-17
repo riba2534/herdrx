@@ -3,7 +3,7 @@ import { useConfirm } from '../components/useConfirm'
 import { Input, Form } from '../components/Form'
 import { Select, SelectOption } from '../components/Select'
 import { BrandIcon } from '../components/Brand'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { Button, StatusDot } from '../components/ui'
@@ -100,6 +100,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const workbenchRef = useRef<HTMLDivElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const mobileToolsTrigger = useRef<HTMLButtonElement>(null)
   const [inputFocusRequest, setInputFocusRequest] = useState(0)
   const [prefix, setPrefix] = useState(false)
@@ -1090,7 +1092,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {showBanner && <div className="connection-banner" role="status"><span>{connectionLabel(connection)}{message ? ` · ${message}` : ''}{retrySeconds ? ` · ${retrySeconds} 秒后重试` : ''}</span><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>}
     {showOverlay && <div className={`connection-overlay${connection === 'offline' ? ' connection-overlay-offline' : ''}`}><Server size={28}/><h2>{connection === 'connecting' ? '正在连接主机' : '主机暂时不可用'}</h2><p>{message || '正在建立安全连接…'}{retrySeconds ? ` ${retrySeconds} 秒后重试` : ''}</p><div className="connection-overlay-actions"><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>{herdrMayBeDown && host && <><p className="connection-overlay-hint">远程主机上的 Herdr 可能没有运行。</p><StartHerdrButton host={host} className="button-secondary" onStarted={(feedback) => { setNotice(feedback); client.retryNow() }}/>{uiMode && <Button className="button-secondary" onClick={openNewSession}><MessageSquarePlus size={15}/>新建 Agent</Button>}</>}</div>}
   </>
-  return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
+  return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} onTouchStart={mobile && uiMode && !drawerOpen ? (event) => { swipeStart.current = swipeOrigin(event) } : undefined} onTouchEnd={mobile && uiMode && !drawerOpen ? (event) => { if (swipeDistance(swipeStart.current, event) >= SWIPE_DISTANCE) setDrawerOpen(true); swipeStart.current = null } : undefined} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
     <h1 className="workbench-title">{host?.name || '工作台'}</h1>
     {mobile ? <header className={`mobile-topbar${uiMode ? '' : ' mobile-topbar-shell'}`} aria-label="工作台导航">
       <button className="mobile-location" aria-label="切换工作区或终端" aria-haspopup="dialog" onClick={() => setSwitcherOpen(true)}>
@@ -1129,7 +1131,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <AgentOverviewLink compact className="hostbar-agents"/>
     </header>}
     {mobile && (panes?.length || 0) > 1 && <nav className="mobile-pane-chips" aria-label="切换终端">{panes!.map((pane) => <button type="button" key={pane.pane_id} className={`mobile-pane-chip${pane.pane_id === paneID ? ' mobile-pane-chip-active' : ''}`} aria-pressed={pane.pane_id === paneID} onClick={() => { setPaneID(pane.pane_id); afterSelectLocation() }}><StatusDot status={pane.agent_status || 'unknown'}/>{paneDisplayName(pane)}</button>)}</nav>}
-    {!mobile && <aside className="workbench-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
+    {mobile && uiMode && drawerOpen && <div className="workbench-drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)}/>}
+    {(!mobile || (uiMode && drawerOpen)) && <aside className={`workbench-sidebar${mobile ? ' workbench-drawer' : ''}`} aria-label={mobile ? '侧边栏' : undefined} onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}
+      /* 手机抽屉：点了行或按钮就收起（Worktree 组的展开收起除外），左滑也收起。 */
+      onClick={mobile ? (event) => { const button = (event.target as HTMLElement).closest('button'); if (button && !button.classList.contains('workspace-group-toggle')) setDrawerOpen(false) } : undefined}
+      onTouchStart={mobile ? (event) => { swipeStart.current = swipeOrigin(event) } : undefined}
+      onTouchEnd={mobile ? (event) => { if (swipeDistance(swipeStart.current, event) <= -SWIPE_DISTANCE) setDrawerOpen(false); swipeStart.current = null } : undefined}>
       <SidebarSection title="工作区" action={<span className="sidebar-section-actions">
         {uiMode && <button className="workspace-create" aria-label="新建 Agent" data-tooltip="新建 Agent" disabled={connection !== 'ready'} onClick={openNewSession}><MessageSquarePlus size={14}/><span>Agent</span></button>}
         <button className="workspace-create" aria-label="新建工作区" disabled={workspaceBusy || connection !== 'ready'} onClick={() => void createWorkspace()}><Plus size={14}/><span>{workspaceBusy ? '创建中…' : '新建'}</span></button>
@@ -1245,6 +1252,28 @@ function workspaceSidebarItem(workspace: Workspace, options: {
 
 const SHELL_ONLY_PREFIX_ACTIONS = new Set<PrefixAction>(['zoom', 'resize-mode', 'swap-left', 'swap-down', 'swap-up', 'swap-right'])
 const SHELL_ONLY_PANE_ITEMS = new Set(['copy', 'paste', 'select-all', 'clear-selection', 'search', 'view-mode', 'view-terminal', 'view-chat', 'zoom', 'right-click'])
+
+const SWIPE_DISTANCE = 60
+
+// 起点在输入框、横向可滚动的内容（代码块、表格）或弹层里时不算滑动，留给它们自己处理。
+function swipeOrigin(event: ReactTouchEvent): { x: number; y: number } | null {
+  const touch = event.touches[0]
+  if (!touch || event.touches.length > 1) return null
+  for (let node = event.target as HTMLElement | null; node && node !== event.currentTarget; node = node.parentElement) {
+    if (node.matches('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [data-ui-overlay]')) return null
+    const overflowX = getComputedStyle(node).overflowX
+    if ((overflowX === 'auto' || overflowX === 'scroll') && node.scrollWidth > node.clientWidth) return null
+  }
+  return { x: touch.clientX, y: touch.clientY }
+}
+
+/** 横向位移（右为正）；以竖向为主的滑动返回 0。 */
+function swipeDistance(start: { x: number; y: number } | null, event: ReactTouchEvent) {
+  const touch = event.changedTouches[0]
+  if (!start || !touch) return 0
+  const dx = touch.clientX - start.x, dy = touch.clientY - start.y
+  return Math.abs(dy) * 2 <= Math.abs(dx) ? dx : 0
+}
 
 function SidebarSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return <section className="sidebar-section"><div className="sidebar-section-title"><span>{title}</span>{action}</div><div className="sidebar-list">{children}</div></section>

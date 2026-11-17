@@ -513,6 +513,9 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .keybar .key-active { color: var(--panel); border-color: var(--accent); background: var(--accent); }
 }
 /* 平板等桌面布局安装成 PWA 后，状态栏与 Home 指示条会压住顶栏和底部；安全区在普通桌面浏览器中为 0。 */
+.workbench-compact .workbench-drawer { position: fixed; z-index: 90; top: var(--workbench-offset-top, 0); left: 0; width: min(320px, 85vw); height: var(--workbench-height, 100dvh); display: grid; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); box-shadow: 0 0 24px rgba(0, 0, 0, .3); animation: workbench-drawer-in .18s ease-out; }
+.workbench-drawer-backdrop { position: fixed; z-index: 89; inset: 0; background: rgba(17, 24, 39, .48); }
+@keyframes workbench-drawer-in { from { transform: translateX(-100%); } }
 .workbench:not(.workbench-compact) { grid-template-rows: calc(var(--hostbar-height) + env(safe-area-inset-top)) minmax(0, 1fr); }
 .workbench:not(.workbench-compact) .hostbar { padding-top: env(safe-area-inset-top); padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
 .workbench:not(.workbench-compact) .workbench-sidebar { padding-left: env(safe-area-inset-left); padding-bottom: env(safe-area-inset-bottom); }
