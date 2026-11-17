@@ -66,6 +66,7 @@ const (
 	ChatReasonLogRootUnavailable   = "log_root_unavailable"
 	ChatReasonSessionUnavailable   = "session_unavailable"
 	ChatReasonNoSessionCandidates  = "no_session_candidates"
+	ChatReasonSessionPending       = "session_pending"
 	ChatReasonReadDenied           = "read_denied"
 	ChatReasonUnrecognizedFormat   = "unrecognized_format"
 	ChatReasonReadLimitExceeded    = "read_limit_exceeded"
@@ -436,7 +437,8 @@ func transcriptCandidates(ctx context.Context, files transcriptFS, codec transcr
 }
 
 // transcriptVerifiedOrCandidates 先列候选；Herdr 上报的会话引用指向其中一份文件时直接读取它
-// 并标记 verified，否则保持「只列候选」。证据只用来**挑选**候选：候选本身已经过 reader
+// 并标记 verified，否则保持「只列候选」（可信的 kind=id 证据没命中时另标 session_pending，
+// 不读任何文件）。证据只用来**挑选**候选：候选本身已经过 reader
 // 白名单与精确 cwd 核对，所以证据再离谱也只能落到这个 pane 自己的会话上。
 //
 // 两处扩展仍然只在候选里挑：Codex 的 hook 把 traex 也报成 codex，所以主根没命中时再列
@@ -475,6 +477,12 @@ func transcriptVerifiedOrCandidates(ctx context.Context, files transcriptFS, cod
 		// 而不是说「没有会话」。
 		if agent == agentlog.AgentAgy && !bound.Supported && bound.Reason == ChatReasonUnsupportedTransport {
 			return bound
+		}
+		// Herdr 报了会话 id 却不在候选里：多半是 Agent 还没写第一条记录。kind=path 不打开就分不清
+		// 是没写还是在别处，仍只列候选；unrecognized_format 这类更具体的原因不覆盖。
+		pending := page.Reason == "" || page.Reason == ChatReasonNoSessionCandidates
+		if page.Supported && pending && evidence.Kind == "id" && evidence.Value != "" && transcriptEvidenceFromHerdr(agent, evidence) {
+			page.Reason = ChatReasonSessionPending
 		}
 		return page
 	}

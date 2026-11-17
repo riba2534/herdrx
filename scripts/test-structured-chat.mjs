@@ -678,6 +678,32 @@ async function main() {
   assert.equal(foreignEvidence.body.binding, undefined, 'evidence outside the candidate set must not bind')
   assert.deepEqual(foreignEvidence.body.messages, [])
 
+  // Herdr 已上报新会话，Claude 还没写第一条记录：显示等待态而不是让用户从旧会话里挑，写下后自动打开。
+  const PENDING_SESSION_ID = 'ffffffff-6666-4666-8666-666666666666'
+  verifiedSnapshot.panes[0].agent_session.value = PENDING_SESSION_ID
+  await writeFile(snapshotPath, JSON.stringify(verifiedSnapshot))
+  const pendingPage = await api.get(`/api/hosts/${host.id}/panes/p1/transcript`)
+  assert.equal(pendingPage.body.reason, 'session_pending', `unwritten evidence must be pending: ${JSON.stringify(pendingPage.body)}`)
+  assert.equal(pendingPage.body.binding, undefined)
+  assert.ok(pendingPage.body.candidates.length > 0, 'a pending page still lists candidates')
+  assert.deepEqual(pendingPage.body.messages, [])
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
+  await page.goto(`${base}/h/${host.id}`)
+  const pendingSwitch = page.getByRole('switch', { name: '对话视图' }).first()
+  await expect(pendingSwitch).toBeVisible()
+  await pendingSwitch.click()
+  const pendingChat = page.getByRole('region', { name: '对话视图' }).first()
+  await expect(pendingChat.locator('.chat-pending')).toContainText('这个会话还没有记录')
+  await expect(pendingChat.locator('.chat-candidate')).toHaveCount(0)
+  await expect(pendingChat.getByRole('button', { name: '从列表选择会话记录' })).toBeVisible()
+  await expect(pendingChat.getByRole('textbox', { name: '对话输入内容' })).toBeEnabled()
+  await screenshot(page, '13-chat-session-pending')
+  await writeFile(join(sessionDir, `${PENDING_SESSION_ID}.jsonl`),
+    line({ type: 'user', uuid: uuid(3100), timestamp: at(50), cwd: CWD, message: { role: 'user', content: 'PENDING-FIRST 第一条消息' } }))
+  await expect(pendingChat.locator('.chat-head-verified')).toHaveText('已确认', { timeout: 10_000 })
+  await expect(pendingChat.locator('.chat-message-user').first()).toHaveText(/^PENDING-FIRST 第一条消息/)
+  await expect(pendingChat.locator('.chat-pending')).toHaveCount(0)
+
   // 17) 新读取器接入同一套 verified：traex 的 hook 报成 codex，证据在 traex 根的候选里挑；
   //     Pi 上报绝对路径，只按「固定根 + 候选相对路径」后缀挑候选，路径本身不被打开。
   const TRAEX_SESSION_ID = '11111111-2222-4333-8444-555555555555'
