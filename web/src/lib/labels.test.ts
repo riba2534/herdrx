@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agentDisplayName,
   agentNotificationTitle,
   agentStatusLabel,
   connectionLabel,
@@ -45,5 +46,26 @@ describe('workbench labels', () => {
     expect(contextMenuLabel('pane')).toBe('终端右键菜单')
     expect(paneDisplayName({ pane_id: 'p1', label: '前端' })).toBe('前端')
     expect(paneDisplayName({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
+  })
+
+  it('names a Claude pane after its session topic', () => {
+    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('部署工作台')
+    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: 'Claude Code' })).toBe('claude')
+    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '  ' })).toBe('claude')
+    expect(paneDisplayName({ pane_id: 'p1', label: '前端', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('前端')
+  })
+
+  it('names an agent by its Herdr name, then by its pane', () => {
+    const panes = [{ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' }]
+    expect(agentDisplayName({ pane_id: 'p1', agent: 'claude' }, panes)).toBe('部署工作台')
+    expect(agentDisplayName({ pane_id: 'p1', agent: 'claude', name: 'reviewer' }, panes)).toBe('reviewer')
+    expect(agentDisplayName({ pane_id: 'p2', agent: 'claude' }, panes)).toBe('claude')
+    expect(agentDisplayName({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
+  })
+
+  it('keeps the agent name ahead of the title for other panes', () => {
+    expect(paneDisplayName({ pane_id: 'p3', agent: 'codex', terminal_title_stripped: 'zsh' })).toBe('codex')
+    expect(paneDisplayName({ pane_id: 'p3', terminal_title_stripped: 'zsh' })).toBe('zsh')
+    expect(paneDisplayName({ pane_id: 'p3' })).toBe('p3')
   })
 })

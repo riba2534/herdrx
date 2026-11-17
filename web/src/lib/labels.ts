@@ -40,8 +40,21 @@ export function agentStatusLabel(status: string) {
   return agentStatusLabels[status as keyof typeof agentStatusLabels] || status
 }
 
-export function paneDisplayName(pane: { label?: string; agent?: string; terminal_title_stripped?: string; pane_id: string }) {
-  return pane.label || pane.agent || pane.terminal_title_stripped || pane.pane_id
+type PaneNameSource = { label?: string; agent?: string; terminal_title_stripped?: string; pane_id: string }
+
+export function paneDisplayName(pane: PaneNameSource) {
+  return pane.label || claudeSessionTitle(pane) || pane.agent || pane.terminal_title_stripped || pane.pane_id
+}
+
+// Claude Code titles its terminal with the session topic, and with its product name until it has one.
+function claudeSessionTitle(pane: PaneNameSource) {
+  const title = pane.agent === 'claude' ? pane.terminal_title_stripped?.trim() : ''
+  return title && title !== 'Claude Code' ? title : ''
+}
+
+export function agentDisplayName(agent: { name?: string; agent: string; pane_id: string }, panes: PaneNameSource[] = []) {
+  const pane = panes.find((item) => item.pane_id === agent.pane_id)
+  return agent.name || (pane ? paneDisplayName(pane) : agent.agent)
 }
 
 export function terminalCountLabel(count: number) {
