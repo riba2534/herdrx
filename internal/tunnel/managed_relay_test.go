@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/agiledragon/gomonkey/v2"
 	"tailscale.com/derp"
 	"tailscale.com/derp/derphttp"
 	"tailscale.com/net/netmon"
@@ -149,5 +153,33 @@ func TestWorkbenchCommandPinsPublicAddressWhenLocalDNSReturnsSyntheticIP(t *test
 		if _, err := workbenchRegionAt("https://workbench.example.com", -1, address); err == nil {
 			t.Errorf("accepted non-public command address %s", address)
 		}
+	}
+}
+
+func TestRegisteredWorkbenchRelayIsPublishedByName(t *testing.T) {
+	previous := DefaultSSRFValidator
+	DefaultSSRFValidator = NewSSRFValidator()
+	defer func() { DefaultSSRFValidator = previous }()
+	DefaultSSRFValidator.lookupIP = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+	}
+	served := `{"RegionID":901,"Nodes":[{"Name":"herdrx","HostName":"workbench.example.com","IPv4":"8.8.8.8","IPv6":"none","DERPPort":443,"STUNPort":-1}]}`
+	patches := gomonkey.ApplyMethodFunc(reflect.TypeOf(&http.Transport{}), "RoundTrip", func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(served)), Request: req}, nil
+	})
+	defer patches.Reset()
+	probed := ""
+	patches.ApplyFunc(ProbeDERPRegionWithKey, func(_ context.Context, region *tailcfg.DERPRegion, _ key.NodePrivate) []DERPProbe {
+		probed = region.Nodes[0].IPv4
+		return []DERPProbe{{Reachable: true}}
+	})
+	bootstrap := RelayBootstrap{Workbench: "https://workbench.example.com", Token: strings.Repeat("x", 43), Address: "8.8.8.8"}
+	region, err := RegisterWorkbenchRelay(context.Background(), bootstrap, nil, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := region.Nodes[0]
+	if probed != "8.8.8.8" || node.IPv4 != "" || node.IPv6 != "none" || node.HostName != "workbench.example.com" || node.DERPPort != 443 || node.CertName != "" {
+		t.Fatalf("probe=%q published relay keeps a fixed address or lost its origin: %+v", probed, node)
 	}
 }

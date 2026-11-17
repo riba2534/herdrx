@@ -90,8 +90,8 @@ func publicWorkbenchIP(ip netip.Addr) bool {
 		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
 }
 
-// RegisterWorkbenchRelay pins DNS for the HTTPS request as well as the DERP
-// dial, and never follows redirects or forwards the ticket to another origin.
+// RegisterWorkbenchRelay pins DNS for the HTTPS request and the handshake
+// probe, and never follows redirects or forwards the ticket to another origin.
 func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes []key.NodePublic, probeKey key.NodePrivate) (*tailcfg.DERPRegion, error) {
 	if ProxyEnvSet() {
 		return nil, errors.New("workbench relay discovery does not support proxy environment variables")
@@ -151,6 +151,14 @@ func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes
 	}
 	for _, probe := range ProbeDERPRegionWithKey(ctx, region, probeKey) {
 		if probe.Reachable {
+			// Published by name so both ends follow the workbench's DNS after an IP change.
+			for _, node := range region.Nodes {
+				for _, ip := range []*string{&node.IPv4, &node.IPv6} {
+					if *ip != "none" {
+						*ip = ""
+					}
+				}
+			}
 			return region, nil
 		}
 	}
