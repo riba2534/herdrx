@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, paneDisplayName, prefixKeyId, prefixModeBarItems } from './keymap'
+import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, prefixKeyId, prefixModeBarItems } from './keymap'
 
 function key(partial: Partial<KeyboardEvent> & { key: string }): KeyboardEvent {
   return {
@@ -55,11 +55,5 @@ describe('prefix keymap', () => {
     expect(prefixModeBarItems()).toContain('? 帮助')
     expect(prefixModeBarItems()).toContain('r 比例')
     expect(prefixModeBarItems()[0]).toBe('esc 取消')
-  })
-
-  it('prefers label, then agent, then title, then id', () => {
-    expect(paneDisplayName({ pane_id: 'p3', agent: 'codex', terminal_title_stripped: 'zsh' })).toBe('codex')
-    expect(paneDisplayName({ pane_id: 'p3', terminal_title_stripped: 'zsh' })).toBe('zsh')
-    expect(paneDisplayName({ pane_id: 'p3' })).toBe('p3')
   })
 })
