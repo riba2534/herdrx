@@ -226,7 +226,7 @@ describe('workbench session restore', () => {
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     render(<WorkbenchPage hostID="host"/>)
     await waitFor(() => expect(screen.getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true'))
-    expect(screen.getByRole('button', { name: /agent1/ })).not.toHaveAttribute('aria-current')
+    expect(screen.queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
     expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta')
     await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({
       host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', client_class: 'desktop',
@@ -301,7 +301,7 @@ describe('workbench session restore', () => {
     let finish!: (value: { session: typeof savedW2 }) => void
     vi.mocked(api.workbenchSession).mockReturnValue(new Promise((resolve) => { finish = resolve }))
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await waitFor(() => expect(document.querySelector('.workspace-row')).toBeTruthy())
     expect(document.querySelector('.workspace-row[aria-current="true"]')).toBeNull()
     expect(api.saveWorkbenchSession).not.toHaveBeenCalled()
     finish({ session: savedW2 })
@@ -352,6 +352,7 @@ describe('workbench sidebar context menus', () => {
   })
 
   it('targets the right-clicked Agent pane, not the previously selected pane', async () => {
+    snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
     render(<WorkbenchPage hostID="host"/>)
     const agent = await screen.findByRole('button', { name: /agent2/ })
     expect(fireEvent.contextMenu(agent.querySelector('strong')!)).toBe(false)
@@ -360,7 +361,27 @@ describe('workbench sidebar context menus', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名终端' }))
     fireEvent.change(screen.getByRole('textbox', { name: '名称' }), { target: { value: 'renamed-agent' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w2:p1', label: 'renamed-agent' }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w1:p2', label: 'renamed-agent' }))
+  })
+
+  it('lists only the current workspace\'s Agents, labelled by tab', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
+    expect(within(sidebar).getByRole('button', { name: /agent1/ })).toHaveTextContent(/agent1\s*1/)
+    expect(within(sidebar).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
+    fireEvent.click(within(sidebar).getByRole('button', { name: /beta/ }))
+    expect(await within(sidebar).findByRole('button', { name: /agent2/ })).toBeInTheDocument()
+    expect(within(sidebar).queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
+  })
+
+  it('orders the switcher from workspace down to Agent', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
+    const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
+    const titles = within(switcher).getAllByRole('heading', { level: 3 }).map((item) => item.textContent)
+    expect(titles.slice(0, 4)).toEqual(['工作区', '标签页', '终端', 'Agent'])
+    expect(within(switcher).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
   })
 })
 
@@ -504,13 +525,14 @@ describe('workbench tab and mobile status', () => {
     ]
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
-    const logTab = screen.getByText('日志').closest('.tab')!
+    const tabbar = document.querySelector('.tabbar') as HTMLElement
+    const logTab = within(tabbar).getByText('日志').closest('.tab')!
     const logSelect = logTab.querySelector('.tab-select')!
     expect(logSelect).toHaveAttribute('aria-pressed', 'false')
     expect(fireEvent.contextMenu(logTab)).toBe(false)
     expect(screen.getByRole('menu', { name: '标签页右键菜单' })).toBeInTheDocument()
     expect(logSelect).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(tabbar).getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows mobile connection and pane chips when multiple panes exist', async () => {
@@ -590,6 +612,7 @@ describe('workbench prefix keymap and focus', () => {
   })
 
   it('keeps the Agent row as the selected pane after a sidebar click', async () => {
+    snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
     const agent2 = await screen.findByRole('button', { name: /agent2/ })

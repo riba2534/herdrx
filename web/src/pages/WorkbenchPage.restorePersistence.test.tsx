@@ -43,10 +43,10 @@ it('keeps saving manual selections after a slow restore response arrives', async
   let restored!: (value: { session: { host_id: string; workspace_id: string; tab_id: string; pane_id: string } }) => void
   vi.mocked(api.workbenchSession).mockImplementationOnce(() => new Promise((resolve) => { restored = resolve }))
   render(<WorkbenchPage hostID="host"/>)
-  fireEvent.click(await screen.findByRole('button', { name: /agent1/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Workspace 1/ }))
   await act(async () => restored({ session: { host_id: 'host', workspace_id: 'w2', tab_id: 't2', pane_id: 'p2' } }))
   await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'w1' })))
-  expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
-  fireEvent.click(screen.getByRole('button', { name: /agent2/ }))
+  expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('Workspace 1')
+  fireEvent.click(screen.getByRole('button', { name: /Workspace 2/ }))
   await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'w2' })))
 })
