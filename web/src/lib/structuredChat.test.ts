@@ -802,7 +802,7 @@ describe('waiting for a new session to be claimed', () => {
   }
 
   it('keeps polling only for reasons that can clear up on their own', async () => {
-    for (const reason of ['no_session_candidates', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'] as const) {
+    for (const reason of ['no_session_candidates', 'session_pending', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'] as const) {
       expect(await pollsWithin(() => page({ reason, candidates: [] })), reason).toBe(16)
     }
     // 列出了候选但还没认领（原因为空）：新会话写下记录后服务端会按证据认领。
@@ -873,6 +873,36 @@ describe('waiting for a new session to be claimed', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(calls).toHaveLength(listed)
     expect(session.getSnapshot().state.session).toBeUndefined()
+    session.stop()
+  })
+
+  it('lets the user stop waiting for a pending session and pick from the list', async () => {
+    const { calls, fetchPage } = recorder((call) => call.manual
+      ? page({ candidates: [candidate('old')] })
+      : page({ reason: 'session_pending', candidates: [candidate('old')] }))
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 2000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state).toMatchObject({ status: 'idle', reason: 'session_pending', session: undefined })
+    session.reselect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.at(-1)).toMatchObject({ manual: true })
+    expect(session.getSnapshot().state.reason).toBeUndefined()
+    const listed = calls.length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(calls).toHaveLength(listed)
+    session.stop()
+  })
+
+  it('ignores reselect while unbound for any other reason', async () => {
+    const { calls, fetchPage } = recorder(() => page({ reason: 'no_session_candidates', candidates: [] }))
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 2000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.reselect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].manual).toBeUndefined()
     session.stop()
   })
 })

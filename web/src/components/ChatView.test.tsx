@@ -600,6 +600,28 @@ describe('degraded states', () => {
     expect(document.querySelectorAll('.chat-message')).toHaveLength(0)
   })
 
+  it('waits for the session Herdr reported instead of asking to pick an old one', async () => {
+    const mock = transcriptServer((url) => url.includes('manual=1') ? candidatesPage : { ...candidatesPage, reason: 'session_pending' })
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('这个会话还没有记录')).toBeVisible()
+    expect(screen.getByText(/Herdr 已上报这个终端正在写的会话/)).toBeVisible()
+    expect(screen.getByText(/写下第一条记录后自动打开/)).toBeVisible()
+    expect(document.querySelectorAll('.chat-candidate')).toHaveLength(0)
+    expect(screen.getByRole('textbox', { name: '对话输入内容' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '从列表选择会话记录' }))
+    await waitFor(() => expect(String(mock.mock.calls.at(-1)?.[0])).toContain('manual=1'))
+    expect(await screen.findByRole('button', { name: /aaaa1111/ })).toBeVisible()
+    expect(screen.queryByText('这个会话还没有记录')).toBeNull()
+  })
+
+  it('offers no manual pick while waiting when there is nothing to pick', async () => {
+    transcriptServer(sequence({ supported: true, agent: 'claude', reason: 'session_pending', candidates: [], messages: [] }))
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('这个会话还没有记录')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '从列表选择会话记录' })).toBeNull()
+  })
+
   it('reports a read limit instead of pretending the log is empty or corrupt', async () => {
     transcriptServer(sequence({ supported: false, reason: 'read_limit_exceeded', messages: [] }))
     render(<ChatView {...props()}/>)

@@ -247,6 +247,7 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
   const name = paneDisplayName(pane)
   const bound = state.session !== undefined
   const verified = state.binding === 'verified'
+  const pending = !bound && state.reason === 'session_pending'
   // 读取源只来自用户在本 pane 的显式选择，绝不从窗口标题、进程名或候选文件名推断。
   const dshSelected = state.source === 'dsh'
   // 只有"没识别出程序"或"识别出的程序不支持"时才提供 DSH 入口；已知的 claude / codex 不给。
@@ -276,7 +277,7 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
     </header>
     {(!consoleVariant || !bound) && <p className="chat-notice" role="note">
       <MessageSquare size={13} aria-hidden="true"/>
-      <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : bound ? '所选会话只用于读取，输入不会写入它。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
+      <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : pending ? '会话由 Herdr 上报，写下第一条记录后自动打开。' : bound ?'所选会话只用于读取，输入不会写入它。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
     </p>}
 
     <div className="chat-log-wrap">
@@ -308,7 +309,12 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
           {!error && state.reason === 'session_unavailable' && <div className="chat-state" role="alert">
             <TriangleAlert size={22} aria-hidden="true"/><strong>该会话记录已失效</strong><span>{reasonText('session_unavailable', pane.agent)}</span>
           </div>}
-          {!error && !bound && state.status !== 'unavailable' && state.status !== 'loading' && <>
+          {!error && pending && state.status !== 'loading' && <div className="chat-state chat-pending" role="status">
+            <MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>{reasonText('session_pending', pane.agent)}</span>
+            {/* 手选会停止等待，没有候选时手选也无从选起。 */}
+            {candidates.length > 0 && <span className="chat-state-actions"><Button className="button-secondary chat-pending-reselect" onClick={() => session.reselect()}>从列表选择会话记录</Button></span>}
+          </div>}
+          {!error && !bound && !pending && state.status !== 'unavailable' && state.status !== 'loading' && <>
             <section className="chat-candidates" aria-label="会话记录候选">
               <h3>{dshSelected ? '选择 DSH 会话记录' : '选择此终端的会话记录'}</h3>
               <p className="chat-candidates-hint">{dshSelected
@@ -408,6 +414,8 @@ function reasonText(reason: ChatReason | undefined, agent?: string, source?: Cha
       return source === 'dsh'
         ? '在 DSH 的会话目录（默认 ~/.dsh/sessions）下没有找到与这个终端目录匹配的会话记录，可切回终端查看完整界面。'
         : '尚未找到这个终端的会话记录：新会话要等 Agent 收到第一条消息才会写下记录，写下后这里会自动打开；也可以切回终端查看完整界面。'
+    case 'session_pending':
+      return 'Herdr 已上报这个终端正在写的会话，但还没找到它的记录：新会话要等 Agent 收到第一条消息才会写下记录，写下后这里会自动打开；可以直接在下方输入。'
     case 'read_denied':
       return '读取会话记录被拒绝（路径越界或文件类型不被允许），可切回终端查看完整界面。'
     case 'unrecognized_format':

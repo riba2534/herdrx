@@ -443,12 +443,13 @@ export type StructuredChatSnapshot = {
 const DISCOVERY_FAST_WINDOW_MS = 60_000
 const DISCOVERY_SLOW_POLL_MS = 10_000
 /**
- * 只有可能自己消失的原因才继续等：还没有记录文件（no_session_candidates）、会话被轮转
- * （session_unavailable）、取不到 cwd 或日志根目录（Agent 刚启动、第一次写盘会建好）。
+ * 只有可能自己消失的原因才继续等：还没有记录文件（no_session_candidates）、Herdr 上报的会话
+ * 还没写下记录（session_pending）、会话被轮转（session_unavailable）、取不到 cwd 或日志根目录
+ * （Agent 刚启动、第一次写盘会建好）。
  * 不支持的接入方式 / 程序、读取被拒、格式不认识、超限、服务端内部错误都不会靠等待恢复，
  * 而每次读取服务端都会记一条审计，这些情形保持只读一次，由用户点「重试」。
  */
-const RECLAIMABLE_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['no_session_candidates', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'])
+const RECLAIMABLE_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['no_session_candidates', 'session_pending', 'session_unavailable','cwd_unavailable', 'log_root_unavailable'])
 
 export type StructuredChatSessionOptions = {
   hostID: string
@@ -594,9 +595,10 @@ export class StructuredChatSession {
     void this.load({ session: candidateID })
   }
 
-  /** 放弃当前选择，回到候选列表；本会话之后不再按 Herdr 证据自动绑定。 */
+  /** 放弃当前选择（或不再等 Herdr 上报的会话写下记录），回到候选列表；本会话之后不再按 Herdr 证据自动绑定。 */
   reselect() {
-    if (this.snapshotValue.state.session === undefined) return
+    const { session, reason } = this.snapshotValue.state
+    if (session === undefined && reason !== 'session_pending') return
     this.manual = true
     this.restartUnbound()
   }
