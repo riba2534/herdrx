@@ -112,8 +112,11 @@ func (f *agentsFixture) member(t *testing.T) (*http.Client, string, string) {
 
 type overviewResponse struct {
 	Agents []struct {
-		HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Title, Attention, CWD string
-		StateChangeSeq                                                                   int64
+		HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
+		StateChangeSeq                                                                          int64
+	}
+	Terminals []struct {
+		HostID, PaneID, WorkspaceLabel, Label, Title string
 	}
 	Hosts []struct {
 		HostID, Status, Error string
@@ -139,11 +142,19 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 			WorkspaceLabel string `json:"workspace_label"`
 			TabLabel       string `json:"tab_label"`
 			Agent          string `json:"agent"`
+			Label          string `json:"label"`
 			Title          string `json:"title"`
 			Attention      string `json:"attention"`
 			CWD            string `json:"cwd"`
 			StateChangeSeq int64  `json:"state_change_seq"`
 		} `json:"agents"`
+		Terminals []struct {
+			HostID         string `json:"host_id"`
+			PaneID         string `json:"pane_id"`
+			WorkspaceLabel string `json:"workspace_label"`
+			Label          string `json:"label"`
+			Title          string `json:"title"`
+		} `json:"terminals"`
 		Hosts []struct {
 			HostID string `json:"host_id"`
 			Status string `json:"status"`
@@ -154,15 +165,18 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 	if err := json.NewDecoder(response.Body).Decode(&raw); err != nil {
 		t.Fatal(err)
 	}
-	if raw.Agents == nil || raw.Hosts == nil || raw.AttentionCount == nil {
-		t.Fatalf("overview must always return agents, hosts and attention_count: %+v", raw)
+	if raw.Agents == nil || raw.Terminals == nil || raw.Hosts == nil || raw.AttentionCount == nil {
+		t.Fatalf("overview must always return agents, terminals, hosts and attention_count: %+v", raw)
 	}
 	var out overviewResponse
 	for _, agent := range raw.Agents {
 		out.Agents = append(out.Agents, struct {
-			HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Title, Attention, CWD string
-			StateChangeSeq                                                                   int64
-		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq})
+			HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
+			StateChangeSeq                                                                          int64
+		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Label, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq})
+	}
+	for _, terminal := range raw.Terminals {
+		out.Terminals = append(out.Terminals, struct{ HostID, PaneID, WorkspaceLabel, Label, Title string }{terminal.HostID, terminal.PaneID, terminal.WorkspaceLabel, terminal.Label, terminal.Title})
 	}
 	for _, host := range raw.Hosts {
 		out.Hosts = append(out.Hosts, struct{ HostID, Status, Error string }{host.HostID, host.Status, host.Error})
@@ -226,6 +240,26 @@ func TestAgentOverviewSortsAndComputesAttention(t *testing.T) {
 	}
 	if f.pool.calls != 0 {
 		t.Fatalf("overview called %d Herdr methods", f.pool.calls)
+	}
+}
+
+func TestAgentOverviewListsPaneLabelsAndPanesWithoutAgents(t *testing.T) {
+	f := newAgentsFixture(t)
+	f.addHost(t, f.owner, "host-a", "Alpha")
+	snapshot := agentSnapshot(herdr.Agent{Agent: "claude", AgentStatus: "idle", PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1"})
+	snapshot.Panes[0].Label = "评审"
+	snapshot.Panes = append(snapshot.Panes, herdr.Pane{ID: "w2:p2", WorkspaceID: "w2", TabID: "w2:t1", Label: "构建", TerminalTitleStripped: "make"})
+	f.pool.endpoints["host-a"] = agentsTestEndpoint{snapshot: snapshot}
+
+	got := f.overview(t, f.client)
+	if len(got.Agents) != 1 || len(got.Terminals) != 1 {
+		t.Fatalf("want one agent and one terminal, got %+v", got)
+	}
+	if got.Agents[0].Label != "评审" {
+		t.Fatalf("agent item lost the pane label: %+v", got.Agents[0])
+	}
+	if terminal := got.Terminals[0]; terminal.HostID != "host-a" || terminal.PaneID != "w2:p2" || terminal.WorkspaceLabel != "前端" || terminal.Label != "构建" || terminal.Title != "make" {
+		t.Fatalf("terminal fields not taken from the snapshot: %+v", terminal)
 	}
 }
 

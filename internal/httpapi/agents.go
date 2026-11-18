@@ -33,6 +33,7 @@ type agentOverviewItem struct {
 	TabLabel       string `json:"tab_label,omitempty"`
 	Agent          string `json:"agent"`
 	Name           string `json:"name,omitempty"`
+	Label          string `json:"label,omitempty"`
 	Title          string `json:"title,omitempty"`
 	AgentStatus    string `json:"agent_status"`
 	Attention      string `json:"attention"`
@@ -40,6 +41,21 @@ type agentOverviewItem struct {
 	CWD            string `json:"cwd,omitempty"`
 
 	workspaceNumber, tabNumber int
+}
+
+// agentOverviewTerminal is a pane without an Agent, listed so phones can open
+// plain terminals from the same overview.
+type agentOverviewTerminal struct {
+	HostID         string `json:"host_id"`
+	HostName       string `json:"host_name"`
+	PaneID         string `json:"pane_id"`
+	WorkspaceID    string `json:"workspace_id"`
+	TabID          string `json:"tab_id"`
+	WorkspaceLabel string `json:"workspace_label,omitempty"`
+	TabLabel       string `json:"tab_label,omitempty"`
+	Label          string `json:"label,omitempty"`
+	Title          string `json:"title,omitempty"`
+	CWD            string `json:"cwd,omitempty"`
 }
 
 type agentOverviewHost struct {
@@ -71,12 +87,13 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 	}
 	results := make([]agentOverviewHost, len(hosts))
 	agents := make([][]agentOverviewItem, len(hosts))
+	terminals := make([][]agentOverviewTerminal, len(hosts))
 	indexes := make(chan int)
 	var workers sync.WaitGroup
 	for range min(agentOverviewWorkers, len(hosts)) {
 		workers.Go(func() {
 			for index := range indexes {
-				results[index], agents[index] = a.collectHostAgents(ctx, userID, hosts[index], seen)
+				results[index], agents[index], terminals[index] = a.collectHostAgents(ctx, userID, hosts[index], seen)
 			}
 		})
 	}
@@ -91,23 +108,27 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 		items = append(items, hostAgents...)
 	}
 	sortAgentOverview(items)
+	terminalItems := []agentOverviewTerminal{}
+	for _, hostTerminals := range terminals {
+		terminalItems = append(terminalItems, hostTerminals...)
+	}
 	attention := 0
 	for _, item := range items {
 		if agentstate.NeedsAttention(item.Attention) {
 			attention++
 		}
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"agents": items, "hosts": results, "attention_count": attention})
+	writeJSON(writer, http.StatusOK, map[string]any{"agents": items, "terminals": terminalItems, "hosts": results, "attention_count": attention})
 }
 
-func (a *API) collectHostAgents(ctx context.Context, userID string, host store.Host, seen map[string]store.AgentSeen) (agentOverviewHost, []agentOverviewItem) {
+func (a *API) collectHostAgents(ctx context.Context, userID string, host store.Host, seen map[string]store.AgentSeen) (agentOverviewHost, []agentOverviewItem, []agentOverviewTerminal) {
 	result := agentOverviewHost{HostID: host.ID, HostName: host.Name, Status: "ok"}
 	ctx, cancel := context.WithTimeout(ctx, agentOverviewHostTimeout)
 	defer cancel()
 	endpoint, err := a.hosts.Open(ctx, host)
 	if err != nil {
 		result.Status, result.Error = "error", agentOverviewConnectError(ctx, err)
-		return result, nil
+		return result, nil, nil
 	}
 	snapshot, err := endpoint.Snapshot(ctx)
 	_ = endpoint.Close()
@@ -118,7 +139,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		} else {
 			result.Error = "无法读取 Herdr 状态，请打开主机确认 Herdr 正在运行"
 		}
-		return result, nil
+		return result, nil, nil
 	}
 	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
@@ -136,7 +157,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 			break
 		}
 	}
-	return result, hostAgentItems(host, snapshot, panes, seen)
+	return result, hostAgentItems(host, snapshot, panes, seen), hostTerminalItems(host, snapshot)
 }
 
 func agentOverviewConnectError(ctx context.Context, err error) string {
@@ -178,10 +199,38 @@ func hostAgentItems(host store.Host, snapshot herdr.Snapshot, panes map[string]h
 			HostID: host.ID, HostName: host.Name, PaneID: agent.PaneID,
 			WorkspaceID: agent.WorkspaceID, TabID: agent.TabID,
 			WorkspaceLabel: workspace.Label, TabLabel: tab.Label,
-			Agent: agent.Agent, Name: agent.Name, Title: pane.TerminalTitleStripped,
+			Agent: agent.Agent, Name: agent.Name, Label: pane.Label, Title: pane.TerminalTitleStripped,
 			AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, CWD: cwd,
 			Attention:       agentstate.Classify(agent.AgentStatus, agent.StateChangeSeq, seenSeq),
 			workspaceNumber: workspace.Number, tabNumber: tab.Number,
+		})
+	}
+	return items
+}
+
+func hostTerminalItems(host store.Host, snapshot herdr.Snapshot) []agentOverviewTerminal {
+	agentPanes := make(map[string]bool, len(snapshot.Agents))
+	for _, agent := range snapshot.Agents {
+		agentPanes[agent.PaneID] = true
+	}
+	workspaces := make(map[string]string, len(snapshot.Workspaces))
+	for _, workspace := range snapshot.Workspaces {
+		workspaces[workspace.ID] = workspace.Label
+	}
+	tabs := make(map[string]string, len(snapshot.Tabs))
+	for _, tab := range snapshot.Tabs {
+		tabs[tab.ID] = tab.Label
+	}
+	items := []agentOverviewTerminal{}
+	for _, pane := range snapshot.Panes {
+		if agentPanes[pane.ID] {
+			continue
+		}
+		items = append(items, agentOverviewTerminal{
+			HostID: host.ID, HostName: host.Name, PaneID: pane.ID,
+			WorkspaceID: pane.WorkspaceID, TabID: pane.TabID,
+			WorkspaceLabel: workspaces[pane.WorkspaceID], TabLabel: tabs[pane.TabID],
+			Label: pane.Label, Title: pane.TerminalTitleStripped, CWD: pane.CWD,
 		})
 	}
 	return items
