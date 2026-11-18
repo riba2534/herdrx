@@ -150,6 +150,26 @@ describe('NewSessionComposer', () => {
     await waitFor(() => expect(sentInput().launcher).toBe('xcc'))
   })
 
+  it('offers bypass only when the launcher does not already skip permissions', async () => {
+    vi.mocked(api.launchers).mockResolvedValue({ supported: false, reason: 'shell_unavailable', launchers: [] })
+    open()
+    await screen.findByLabelText('启动器')
+    fireEvent.click(screen.getByRole('checkbox', { name: /免授权/ }))
+    submit()
+    await waitFor(() => expect(sentInput()).toMatchObject({ launcher: 'claude', bypass_permissions: true }))
+  })
+
+  it('hides bypass for a bypass alias and leaves it out of the request', async () => {
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /免授权/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /xcc/ }))
+    expect(screen.queryByRole('checkbox', { name: /免授权/ })).not.toBeInTheDocument()
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput().bypass_permissions).toBeUndefined()
+  })
+
   it('trims the directory before validating and sending it', async () => {
     open()
     await screen.findByRole('radio', { name: /xcc/ })

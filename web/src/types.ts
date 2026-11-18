@@ -249,6 +249,8 @@ export type StartSessionInput = {
   target: StartSessionTarget
   /** Optional Herdr label for the new workspace or tab. */
   label?: string
+  /** Claude only: append --dangerously-skip-permissions. */
+  bypass_permissions?: boolean
 }
 export type StartSessionResult = {
   workspace_id: string

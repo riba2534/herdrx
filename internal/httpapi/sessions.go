@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +27,7 @@ import (
 // 核对新 pane，再输入一行 `<启动器> --session-id <uuid>` 并回车，然后立即返回，不等 Claude 就绪。
 //
 // 输入进 pane 的只有这一行：启动器名字过了正则；发现列表可用且非空时还必须在列表里（claude
-// 总可以）。uuid 由服务端生成；cwd 和 label 只作为 Herdr 参数传递，从不进入 shell。
+// 总可以）。uuid 和免授权参数由服务端拼接；cwd 和 label 只作为 Herdr 参数传递，从不进入 shell。
 // 输入前核对两件事，任一不符就什么都不输入：shell 实际所在的目录就是请求的目录（Herdr 在目录
 // 不存在时会悄悄改用主目录，免授权的 Claude 不能在那里启动），前台是 shell（启动器来自 zsh
 // alias 时必须是 zsh，.zshrc 自动进了 tmux 也算不符）。
@@ -61,12 +62,13 @@ type startSessionInput struct {
 		Kind        string `json:"kind"`
 		WorkspaceID string `json:"workspace_id"`
 	} `json:"target"`
-	Label string `json:"label"`
+	Label             string `json:"label"`
+	BypassPermissions bool   `json:"bypass_permissions"` // 只对 Claude：追加 --dangerously-skip-permissions
 }
 
 // fingerprint 是请求里决定「建什么、启动什么」的部分。字段都不含控制字符，NUL 分隔没有歧义。
 func (input startSessionInput) fingerprint() string {
-	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent}, "\x00")
+	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent, strconv.FormatBool(input.BypassPermissions)}, "\x00")
 }
 
 // sessionAgentName 是 Agent 在提示里的名字；不能新建的返回空。
@@ -185,6 +187,8 @@ func validateStartSession(input startSessionInput) *sessionReply {
 		return sessionError(http.StatusBadRequest, "invalid_launcher", "启动器名称无效，请重新选择启动器")
 	case sessionAgentName(input.Agent) == "":
 		return sessionError(http.StatusBadRequest, "invalid_agent", "不支持新建这种 Agent，请刷新页面后重新选择")
+	case input.BypassPermissions && !input.claude():
+		return sessionError(http.StatusBadRequest, "invalid_bypass", "只有 Claude 会话能以免授权模式启动，请关闭免授权后重试")
 	case utf8.RuneCountInString(input.Label) > sessionLabelMaxRune || hasControl(input.Label):
 		return sessionError(http.StatusBadRequest, "invalid_label", "名称不能超过 64 个字符，也不能包含换行或控制字符")
 	}
@@ -320,6 +324,9 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 	line := input.Launcher
 	if input.claude() {
 		result.SessionID = uuid.NewV4().String()
+		if input.BypassPermissions {
+			line += " --dangerously-skip-permissions"
+		}
 		line += " --session-id " + result.SessionID
 	}
 	_, sendErr := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": result.PaneID, "text": line, "keys": []string{"Enter"}})
@@ -349,6 +356,9 @@ func (a *API) auditSessionStart(ctx context.Context, request *http.Request, host
 	details := map[string]any{"launcher": input.Launcher, "cwd": input.CWD, "result": outcome}
 	if !input.claude() {
 		details["agent"] = input.Agent
+	}
+	if input.BypassPermissions {
+		details["bypass_permissions"] = true
 	}
 	if paneID != "" {
 		details["pane_id"] = paneID

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, ChevronLeft, RefreshCw, X } from 'lucide-react'
-import { Form } from '../Form'
+import { Form, Input } from '../Form'
 import { Select, SelectOption } from '../Select'
 import { Button } from '../ui'
 import { APIError, api } from '../../lib/api'
@@ -237,6 +237,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const claude = agent === 'claude'
   const [command, setCommand] = useState(() => storedLauncher(hostID, 'codex') || 'codex')
   const [label, setLabel] = useState('')
+  const [bypass, setBypass] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -258,6 +259,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   }, [hostID, reload])
 
   const list = launchers.phase === 'ready' ? launchers.result.launchers : []
+  // 启动器的 alias 已带免授权时不再追加。
+  const bypassBuiltIn = Boolean(list.find((item) => item.name === launcher)?.bypass)
   // 选中的工作区在别处被关掉了：退回新工作区，不向服务端提交一个已不存在的位置。
   const effectiveTarget = workspaces.some((item) => item.workspace_id === target) ? target : NEW_WORKSPACE
 
@@ -279,6 +282,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
       agent: claude ? undefined : agent,
       target: effectiveTarget ? { kind: 'tab' as const, workspace_id: effectiveTarget } : { kind: 'workspace' as const },
       label: label.trim() || undefined,
+      bypass_permissions: claude && bypass && !bypassBuiltIn ? true : undefined,
     }
     const body = JSON.stringify(input)
     setBusy(true)
@@ -354,6 +358,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
                 : <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={launcher} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => chooseLauncher(event.target.value)}/>}
             {errors.launcher && <span className="field-error" id={`${ids.launcher}-error`} role="alert">{errors.launcher}</span>}
             {hint && !list.length && <span className="console-help" id={`${ids.launcher}-hint`}>{hint}</span>}
+            {launchers.phase !== 'loading' && !bypassBuiltIn && <label className="setting-toggle"><Input type="checkbox" checked={bypass} onChange={(event) => setBypass(event.target.checked)}/><span><strong>免授权</strong><small>追加 --dangerously-skip-permissions：Claude 执行命令、修改文件前不再询问。</small></span></label>}
           </div> : <div className="console-field new-session-wide">
             <label className="console-label" htmlFor={ids.launcher}>启动命令</label>
             <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={command} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => { setCommand(event.target.value); clearError('launcher') }}/>

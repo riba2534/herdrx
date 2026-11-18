@@ -104,6 +104,34 @@ func TestStartSessionInAnExistingWorkspaceOpensATab(t *testing.T) {
 	}
 }
 
+func TestStartSessionBypassAddsTheFlagForClaudeOnly(t *testing.T) {
+	f := newSessionFixture(t)
+	body := sessionBody("request-bypass-1", "claude", newWorkspace)
+	body["bypass_permissions"] = true
+	result := f.start(t, body, 200)
+	sessionID, _ := result["session_id"].(string)
+	sends := f.endpoint.callsOf("pane.send_input")
+	if len(sends) != 1 || sends[0].params["text"] != "claude --dangerously-skip-permissions --session-id "+sessionID {
+		t.Fatalf("sends = %+v", sends)
+	}
+	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"bypass_permissions":true`) {
+		t.Fatalf("audit = %+v %v", entries, err)
+	}
+	// The same id without bypass is another request.
+	body["bypass_permissions"] = false
+	if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" {
+		t.Fatalf("mismatch = %v", mismatch)
+	}
+
+	codex := sessionBody("request-bypass-2", "codex", newWorkspace)
+	codex["agent"] = "codex"
+	codex["bypass_permissions"] = true
+	if rejected := f.start(t, codex, 400); rejected["code"] != "invalid_bypass" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+		t.Fatalf("codex = %v", rejected)
+	}
+}
+
 func TestStartSessionValidatesEveryField(t *testing.T) {
 	f := newSessionFixture(t)
 	cases := []struct {
