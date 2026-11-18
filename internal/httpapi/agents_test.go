@@ -224,7 +224,8 @@ func TestAgentOverviewSortsAndComputesAttention(t *testing.T) {
 	for _, agent := range got.Agents {
 		order = append(order, agent.HostID+"/"+agent.PaneID+"="+agent.Attention)
 	}
-	want := []string{"host-b/w2:p9=needs_you", "host-a/w1:p2=unseen_done", "host-a/w2:p1=working", "host-a/w1:p1=seen", "host-a/w1:p3=seen"}
+	// 都没观察到变化时间，同一主机内 Herdr 序号大的（最近变化）在前。
+	want := []string{"host-b/w2:p9=needs_you", "host-a/w1:p2=unseen_done", "host-a/w2:p1=working", "host-a/w1:p3=seen", "host-a/w1:p1=seen"}
 	if strings.Join(order, " ") != strings.Join(want, " ") {
 		t.Fatalf("order\n got %v\nwant %v", order, want)
 	}
@@ -240,6 +241,49 @@ func TestAgentOverviewSortsAndComputesAttention(t *testing.T) {
 	}
 	if f.pool.calls != 0 {
 		t.Fatalf("overview called %d Herdr methods", f.pool.calls)
+	}
+}
+
+func TestAgentActivityOrdersByLastChange(t *testing.T) {
+	var activity agentActivity
+	at := func(seconds int64) time.Time { return time.Unix(seconds, 0) }
+	pane := func(id string, seq int64) herdr.Agent { return herdr.Agent{PaneID: id, StateChangeSeq: seq} }
+	// 首次看到的 pane 没有时间：它最后一次变化早于工作台开始观察。
+	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 1), pane("w1:p2", 2)}, at(1)); !got["w1:p1"].IsZero() || !got["w1:p2"].IsZero() {
+		t.Fatalf("first sighting = %v", got)
+	}
+	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(2)); !got["w1:p1"].Equal(at(2)) || !got["w1:p2"].IsZero() {
+		t.Fatalf("after a change = %v", got)
+	}
+	// 另一台主机的同号 pane 互不影响。
+	activity.observe("host-b", []herdr.Agent{pane("w1:p1", 1)}, at(2))
+	if got := activity.observe("host-b", []herdr.Agent{pane("w1:p1", 4)}, at(3)); !got["w1:p1"].Equal(at(3)) {
+		t.Fatalf("host-b = %v", got)
+	}
+	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(4)); !got["w1:p1"].Equal(at(2)) {
+		t.Fatalf("an unchanged pane kept its time: %v", got)
+	}
+	// 关掉的 pane 被忘掉。
+	activity.observe("host-a", []herdr.Agent{pane("w1:p2", 2)}, at(5))
+	if len(activity.panes) != 2 {
+		t.Fatalf("panes = %v", activity.panes)
+	}
+
+	items := []agentOverviewItem{
+		{HostID: "host-a", HostName: "Alpha", PaneID: "w1:p2", Attention: "seen", StateChangeSeq: 2},
+		{HostID: "host-a", HostName: "Alpha", PaneID: "w1:p1", Attention: "seen", StateChangeSeq: 3, activeAt: at(2)},
+		{HostID: "host-b", HostName: "Beta", PaneID: "w1:p1", Attention: "seen", StateChangeSeq: 4, activeAt: at(3)},
+		{HostID: "host-a", HostName: "Alpha", PaneID: "w1:p5", Attention: "seen", StateChangeSeq: 9},
+		{HostID: "host-b", HostName: "Beta", PaneID: "w1:p7", Attention: "working", StateChangeSeq: 1},
+	}
+	sortAgentOverview(items)
+	var order []string
+	for _, item := range items {
+		order = append(order, item.HostID+"/"+item.PaneID)
+	}
+	want := []string{"host-b/w1:p7", "host-b/w1:p1", "host-a/w1:p1", "host-a/w1:p5", "host-a/w1:p2"}
+	if strings.Join(order, " ") != strings.Join(want, " ") {
+		t.Fatalf("order\n got %v\nwant %v", order, want)
 	}
 }
 

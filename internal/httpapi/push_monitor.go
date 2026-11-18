@@ -238,6 +238,8 @@ func (a *API) collectPushHost(ctx context.Context, job pushHostJob, state *pushP
 		return nil
 	}
 	now := state.now()
+	// Polling for push also timestamps activity while no overview is open.
+	a.agentActivity.observe(job.host.ID, snapshot.Agents, time.Now())
 	// Labels are only needed when something is sent, which most polls do not.
 	var describer func(herdr.Agent) (string, string)
 	describe := func(agent herdr.Agent) (string, string) {

@@ -40,6 +40,7 @@ type agentOverviewItem struct {
 	StateChangeSeq int64  `json:"state_change_seq"`
 	CWD            string `json:"cwd,omitempty"`
 
+	activeAt                   time.Time
 	workspaceNumber, tabNumber int
 }
 
@@ -85,6 +86,7 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusInternalServerError, "database_error", "无法读取已读标记，请稍后重试")
 		return
 	}
+	now := time.Now()
 	results := make([]agentOverviewHost, len(hosts))
 	agents := make([][]agentOverviewItem, len(hosts))
 	terminals := make([][]agentOverviewTerminal, len(hosts))
@@ -93,7 +95,7 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 	for range min(agentOverviewWorkers, len(hosts)) {
 		workers.Go(func() {
 			for index := range indexes {
-				results[index], agents[index], terminals[index] = a.collectHostAgents(ctx, userID, hosts[index], seen)
+				results[index], agents[index], terminals[index] = a.collectHostAgents(ctx, userID, hosts[index], seen, now)
 			}
 		})
 	}
@@ -121,7 +123,7 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusOK, map[string]any{"agents": items, "terminals": terminalItems, "hosts": results, "attention_count": attention})
 }
 
-func (a *API) collectHostAgents(ctx context.Context, userID string, host store.Host, seen map[string]store.AgentSeen) (agentOverviewHost, []agentOverviewItem, []agentOverviewTerminal) {
+func (a *API) collectHostAgents(ctx context.Context, userID string, host store.Host, seen map[string]store.AgentSeen, now time.Time) (agentOverviewHost, []agentOverviewItem, []agentOverviewTerminal) {
 	result := agentOverviewHost{HostID: host.ID, HostName: host.Name, Status: "ok"}
 	ctx, cancel := context.WithTimeout(ctx, agentOverviewHostTimeout)
 	defer cancel()
@@ -157,7 +159,12 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 			break
 		}
 	}
-	return result, hostAgentItems(host, snapshot, panes, seen), hostTerminalItems(host, snapshot)
+	items := hostAgentItems(host, snapshot, panes, seen)
+	activeAt := a.agentActivity.observe(host.ID, snapshot.Agents, now)
+	for index := range items {
+		items[index].activeAt = activeAt[items[index].PaneID]
+	}
+	return result, items, hostTerminalItems(host, snapshot)
 }
 
 func agentOverviewConnectError(ctx context.Context, err error) string {
@@ -236,19 +243,70 @@ func hostTerminalItems(host store.Host, snapshot herdr.Snapshot) []agentOverview
 	return items
 }
 
-// sortAgentOverview orders by attention rank, then host name, then the
-// workspace and tab order Herdr shows.
+// sortAgentOverview orders by attention rank, then by last activity. Herdr's
+// state_change_seq only orders the panes of one host, so across hosts the
+// time this server saw the change decides; panes whose last change happened
+// before the server started share the zero time and fall back to host order.
 func sortAgentOverview(items []agentOverviewItem) {
 	slices.SortStableFunc(items, func(left, right agentOverviewItem) int {
 		return cmp.Or(
 			cmp.Compare(agentstate.Rank(left.Attention), agentstate.Rank(right.Attention)),
+			right.activeAt.Compare(left.activeAt),
 			cmp.Compare(left.HostName, right.HostName),
 			cmp.Compare(left.HostID, right.HostID),
+			cmp.Compare(right.StateChangeSeq, left.StateChangeSeq),
 			cmp.Compare(left.workspaceNumber, right.workspaceNumber),
 			cmp.Compare(left.tabNumber, right.tabNumber),
 			cmp.Compare(left.PaneID, right.PaneID),
 		)
 	})
+}
+
+// agentActivity remembers when this server saw each pane's state_change_seq
+// change. Herdr reports no timestamps, so this is the only clock comparable
+// across hosts. It lives in memory: a restart only loses the cross-host order.
+type agentActivity struct {
+	mu    sync.Mutex
+	panes map[agentActivityKey]agentActivityEntry
+}
+
+type agentActivityKey struct{ hostID, paneID string }
+
+type agentActivityEntry struct {
+	seq int64
+	at  time.Time // Zero when the pane was first seen: its last change predates us.
+}
+
+const agentActivityLimit = 65536
+
+// observe records the host's current agents, forgets its panes that are gone
+// and returns each live pane's last activity time.
+func (a *agentActivity) observe(hostID string, agents []herdr.Agent, now time.Time) map[string]time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.panes == nil {
+		a.panes = make(map[agentActivityKey]agentActivityEntry)
+	}
+	live := make(map[string]time.Time, len(agents))
+	for _, agent := range agents {
+		key := agentActivityKey{hostID, agent.PaneID}
+		entry, ok := a.panes[key]
+		if ok && entry.seq != agent.StateChangeSeq {
+			entry = agentActivityEntry{seq: agent.StateChangeSeq, at: now}
+		} else if !ok {
+			entry = agentActivityEntry{seq: agent.StateChangeSeq}
+		}
+		if ok || len(a.panes) < agentActivityLimit {
+			a.panes[key] = entry
+		}
+		live[agent.PaneID] = entry.at
+	}
+	for key := range a.panes {
+		if _, ok := live[key.paneID]; key.hostID == hostID && !ok {
+			delete(a.panes, key)
+		}
+	}
+	return live
 }
 
 // markAgentSeen records a Web read marker only; Herdr is never contacted.
