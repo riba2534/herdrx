@@ -470,6 +470,19 @@ describe('Composer chat variant', () => {
     expect(prompt).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps Return as a newline on a phone and sends with the button', async () => {
+    const prompt = mockPrompt()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" compact/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    expect(box).toHaveAttribute('enterkeyhint', 'enter')
+    fireEvent.change(box, { target: { value: '第一行' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(prompt).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '第一行', submit: true })
+  })
+
   it('keeps the chat draft and never sends while the host is disconnected', () => {
     const prompt = mockPrompt()
     render(<Composer hostID="host" paneID="p1" {...props} variant="chat" sendDisabled/>)

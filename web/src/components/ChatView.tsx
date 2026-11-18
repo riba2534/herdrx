@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type WheelEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type WheelEvent } from 'react'
 import { Clock3, MessageSquare, RefreshCw, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { ChatMediaComposer } from './media/ChatMediaComposer'
 import { VoiceInput } from './media/VoiceInput'
 import { Button, StatusDot } from './ui'
+import type { ContextMenuItem } from './ContextMenu'
 import { api } from '../lib/api'
 import { readComposerDraft, readComposerSend, writeComposerDraft } from '../lib/composerDrafts'
 import { voiceTransport } from '../lib/voiceClient'
@@ -41,6 +42,8 @@ export type ChatViewProps = {
    */
   onPasteImages?: (files: File[]) => void
   onFocus?: () => void
+  /** console 变体：由工作台画标题栏，会话记录的操作（重选、默认源、刷新）作为菜单项交给它。 */
+  renderHeader?: (items: ContextMenuItem[]) => ReactNode
 }
 
 /**
@@ -62,7 +65,7 @@ export type ChatViewProps = {
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus }: ChatViewProps) {
+export function ChatView({ hostID, pane, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -260,8 +263,19 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
   const terminalHint = consoleVariant ? '切到 Shell 模式查看这个终端（任务不中断）' : '切换回终端视图（终端不中断）'
   const fallbackLabel = consoleVariant ? '在 Shell 中打开' : '切回终端'
 
+  const headerItems = (): ContextMenuItem[] => {
+    const items: ContextMenuItem[] = []
+    if (bound) items.push(
+      { id: 'session-record', heading: '会话记录', label: `${shortSessionID(state.sessionID || '')}${state.agent ? ` · ${state.agent}` : ''}`, hint: verified ? '已确认' : dshSelected ? 'DSH' : undefined, tooltip: verified ? 'Herdr 的 Agent 集成上报了这个终端正在写的会话，已自动打开' : undefined, disabled: true, onSelect: () => {} },
+      { id: 'reselect', label: '重新选择会话记录', icon: <MessageSquare size={15}/>, onSelect: () => session.reselect() },
+    )
+    if (dshSelected) items.push({ id: 'clear-source', label: '恢复默认读取源', icon: <MessageSquare size={15}/>, onSelect: () => session.clearReadSource() })
+    items.push({ id: 'refresh', label: '刷新会话记录', icon: <RefreshCw size={15}/>, onSelect: () => session.refresh() })
+    return items
+  }
+
   return <section className="chat-view" data-variant={variant} role="region" aria-label="对话视图" onPointerDown={onFocus}>
-    <header className="chat-head">
+    {consoleVariant && renderHeader ? renderHeader(headerItems()) : <header className="chat-head">
       <span className="chat-head-title">
         <StatusDot status={status}/><strong>{name}</strong><small>{agentStatusLabel(status)}</small>
       </span>
@@ -274,7 +288,7 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
         <Button className="tool-button" aria-label="刷新会话记录" data-tooltip="立即重新读取会话记录" onClick={() => session.refresh()}><RefreshCw size={14}/></Button>
         <Button className="tool-button" aria-label={terminalLabel} data-tooltip={terminalHint} onClick={onSwitchToTerminal}><SquareTerminal size={14}/></Button>
       </span>
-    </header>
+    </header>}
     {(!consoleVariant || !bound) && <p className="chat-notice" role="note">
       <MessageSquare size={13} aria-hidden="true"/>
       <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : pending ? '会话由 Herdr 上报，写下第一条记录后自动打开。' : bound ?'所选会话只用于读取，输入不会写入它。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
@@ -365,7 +379,7 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
           visible={!cardActive}
           compact={compact}
           sendDisabled={!connected}
-          placeholder={!connected ? '主机未连接，暂不能发送' : '输入消息，Enter 发送到当前终端'}
+          placeholder={!connected ? '主机未连接，暂不能发送' : compact ? '输入消息' : '输入消息，Enter 发送到当前终端'}
           onDirectInput={() => {}}
           onLocalInput={() => {}}
           stageImage={stageImage}

@@ -19,12 +19,22 @@ export const agentStatusLabels = {
   unknown: '未知',
 } as const
 
+export const agentAttentionLabels = {
+  needs_you: '需要你',
+  unseen_done: '完成未看',
+  working: '工作中',
+  seen: '已看',
+  unknown: '状态未知',
+} as const
+
 const contextMenuLabels = {
   sidebar: '侧栏右键菜单',
   workspace: '工作区右键菜单',
   tab: '标签页右键菜单',
   pane: '终端右键菜单',
   new: '新建菜单',
+  session: '会话操作',
+  'session-group': '工作区操作',
 } as const
 
 export function connectionLabel(state: string) {
@@ -50,6 +60,15 @@ export function paneDisplayName(pane: PaneNameSource) {
 function claudeSessionTitle(pane: PaneNameSource) {
   const title = pane.agent === 'claude' ? pane.terminal_title_stripped?.trim() : ''
   return title && title !== 'Claude Code' ? title : ''
+}
+
+// A rename in herdrx sets the pane label, so it wins over the name the Agent reports.
+export function sessionTitle(pane: PaneNameSource, agentName?: string) {
+  return pane.label || agentName || paneDisplayName(pane)
+}
+
+export function overviewTitle(item: { label?: string; name?: string; agent?: string; title?: string; pane_id: string }) {
+  return sessionTitle({ label: item.label, agent: item.agent, terminal_title_stripped: item.title, pane_id: item.pane_id }, item.name)
 }
 
 export function agentDisplayName(agent: { name?: string; agent: string; pane_id: string }, panes: PaneNameSource[] = []) {

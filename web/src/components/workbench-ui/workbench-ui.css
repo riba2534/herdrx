@@ -1,4 +1,4 @@
-/* Web UI 模式（控制台）：主区、新建会话对话框与模式开关。
+/* Web UI 模式（控制台）：会话侧栏、主区、新建会话页面与模式开关。
    控制台部分只读 console-theme.css 的 --console-* token；模式开关位于两种模式共用的工作台顶栏，
    跟随顶栏的配色。布局思路参考 Cindy 的阅读宽度与 46px 内容顶栏，代码为本项目重写。 */
 
@@ -26,7 +26,7 @@
 /* 主区：沿用工作台的位置，内容按阅读宽度居中。 */
 /* 主区里沿用的工作台组件（画面视图、答题卡片、连接遮罩、按钮与输入框）读的是工作台配色变量，
    在这一层整体换成控制台的。 */
-.console-surface {
+.console-surface, .new-session {
   --panel: var(--console-card); --panel-strong: var(--console-raised); --surface-raised: var(--console-raised); --text: var(--console-text); --muted: var(--console-text-2); --border: var(--console-line); --accent: var(--console-info); --accent-soft: var(--console-info-bg);
   --ui-text: var(--console-text); --ui-muted: var(--console-text-2); --ui-raised: var(--console-raised); --ui-selected: var(--console-raised); --ui-input: var(--console-surface); --ui-control-border: var(--console-line);
   --ui-accent: var(--console-text); --ui-accent-ink: var(--console-card); --ui-accent-hover: var(--console-text-2);
@@ -34,14 +34,9 @@
   position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
   background: var(--console-surface); color: var(--console-text); font-size: var(--console-font-body); line-height: var(--console-line-body);
 }
-.workbench-compact .console-surface { flex: 1; padding-bottom: env(safe-area-inset-bottom); font-size: var(--console-font-mobile-body); }
+.workbench-compact .console-surface, .workbench-compact .new-session { flex: 1; padding-bottom: env(safe-area-inset-bottom); font-size: var(--console-font-mobile-body); }
 .workbench-keyboard .console-surface { padding-bottom: 0; }
-.console-pane-picker { flex: 0 0 auto; display: flex; align-items: center; gap: var(--console-space-2); min-width: 0; height: 46px; padding: 0 var(--console-space-4); border-bottom: 1px solid var(--console-line); overflow-x: auto; scrollbar-width: none; }
-.console-pane-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; max-width: 240px; height: 28px; padding: 0 12px 0 8px; border: 1px solid var(--console-line); border-radius: var(--console-radius-pill); background: var(--console-card); color: var(--console-text-2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; transition: background-color var(--console-motion-fast), color var(--console-motion-fast); }
-.console-pane-chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.console-pane-chip:hover { color: var(--console-text); }
-.console-pane-chip[aria-pressed="true"] { background: var(--console-raised); border-color: var(--console-text-3); color: var(--console-text); font-weight: 500; }
-.console-pane-chip:focus-visible, .console-link:focus-visible, .console-launcher:focus-visible { outline: 2px solid var(--console-info); outline-offset: 1px; }
+.console-link:focus-visible, .console-launcher:focus-visible { outline: 2px solid var(--console-info); outline-offset: 1px; }
 .console-banner { flex: 0 0 auto; display: flex; align-items: center; flex-wrap: wrap; gap: var(--console-space-2); width: min(calc(100% - 2 * var(--console-space-4)), var(--console-reading-width)); margin: var(--console-space-3) auto 0; padding: var(--console-space-2) var(--console-space-3); border-radius: var(--console-radius-md); background: var(--console-info-bg); color: var(--console-text); font-size: 13px; }
 .console-banner > span { flex: 1 1 200px; min-width: 0; }
 .console-main { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -81,25 +76,65 @@
 .button.console-button:disabled { opacity: .6; }
 .button.console-button:focus-visible { outline: 2px solid var(--console-info); outline-offset: 2px; }
 
-/* 新建会话对话框。 */
-.ui-modal.console-dialog { --modal-width: 560px; padding: var(--console-space-5); border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-card); color: var(--console-text); box-shadow: var(--console-overlay-shadow); font-size: 14px; }
-.ui-modal.console-dialog .modal-header { align-items: center; margin-bottom: var(--console-space-4); }
-.ui-modal.console-dialog .modal-header h2 { margin: 0; color: var(--console-text); font-size: 18px; font-weight: 600; }
-.ui-modal.console-dialog .icon-button { color: var(--console-text-2); border-radius: var(--console-radius-pill); }
-.ui-modal.console-dialog .icon-button:hover { background: var(--console-raised); color: var(--console-text); }
+/* 新建会话页面：大输入框在上、选项在下，对齐 Claude 桌面端的起始页；手机上选项移到输入框上方。 */
+.new-session { overflow-y: auto; }
+.new-session-head, .new-session-form { width: min(calc(100% - 2 * var(--console-space-4)), var(--console-reading-width)); margin: 0 auto; }
+.new-session-head { display: flex; align-items: center; gap: var(--console-space-2); padding: clamp(24px, 10vh, 96px) 0 var(--console-space-4); }
+.new-session-head h2 { flex: 1; margin: 0; color: var(--console-text); font-size: 22px; font-weight: 600; }
+.new-session-form { display: grid; gap: var(--console-space-3); padding-bottom: var(--console-space-6); }
+.new-session-box { display: grid; gap: var(--console-space-4); padding: var(--console-space-4); border: 1px solid var(--console-line); border-radius: 16px; background: var(--console-card); box-shadow: 0 1px 2px rgba(0, 0, 0, .04); }
+.new-session-box:focus-within { border-color: var(--console-text-3); }
+.new-session-message { width: 100%; min-height: 96px; padding: 0; border: 0; outline: 0; resize: vertical; background: transparent; color: var(--console-text); font: inherit; font-size: 15px; line-height: 1.55; }
+.new-session-message::placeholder { color: var(--console-placeholder); opacity: 1; }
+.new-session-message:disabled { resize: none; opacity: .6; }
+.new-session-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--console-space-3) var(--console-space-4); padding-top: var(--console-space-4); border-top: 1px solid var(--console-line); }
+.new-session-wide { grid-column: 1 / -1; }
+.new-session-submit { display: flex; align-items: center; justify-content: space-between; gap: var(--console-space-3); }
+.new-session-submit .console-button-primary { flex: 0 0 auto; border-radius: var(--console-radius-pill); }
 .console-form { display: grid; gap: var(--console-space-4); min-width: 0; }
 .console-field { display: grid; gap: 6px; min-width: 0; }
 .console-label { color: var(--console-text); font-size: 13px; font-weight: 500; }
 .console-label small { margin-left: 6px; color: var(--console-text-3); font-size: var(--console-font-meta); font-weight: 400; }
 .console-label-row { display: flex; align-items: center; justify-content: space-between; gap: var(--console-space-2); }
 .console-help { color: var(--console-text-2); font-size: var(--console-font-meta); line-height: 1.5; }
-.console-dialog .field-error { color: var(--console-danger); font-size: var(--console-font-meta); }
-.ui-modal.console-dialog .input.console-input { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-surface); color: var(--console-text); font: inherit; font-size: 14px; }
-.ui-modal.console-dialog .input.console-input:hover { border-color: var(--console-text-3); }
-.ui-modal.console-dialog .input.console-input:focus { border-color: var(--console-text-2); outline: 2px solid var(--console-info); outline-offset: 1px; }
-.ui-modal.console-dialog .input.console-input::placeholder { color: var(--console-placeholder); opacity: 1; }
-.ui-modal.console-dialog .input.console-input.input-error { border-color: var(--console-danger); }
-.ui-modal.console-dialog .console-textarea { min-height: 76px; resize: vertical; line-height: 1.5; }
+.new-session .input.console-input { width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-surface); color: var(--console-text); font: inherit; font-size: 14px; }
+.new-session .input.console-input:hover { border-color: var(--console-text-3); }
+.new-session .input.console-input:focus { border-color: var(--console-text-2); outline: 2px solid var(--console-info); outline-offset: 1px; }
+.new-session .input.console-input::placeholder { color: var(--console-placeholder); opacity: 1; }
+.new-session .input.console-input.input-error { border-color: var(--console-danger); }
+.new-session-compact .new-session-head { width: auto; margin: 0; padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); border-bottom: 1px solid var(--console-line); }
+.new-session-compact .new-session-head h2 { font-size: 17px; }
+.new-session-compact .new-session-form { width: auto; margin: 0; padding: var(--console-space-3) max(12px, env(safe-area-inset-right)) calc(var(--console-space-4) + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+.new-session-compact .new-session-box { display: flex; flex-direction: column; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.new-session-compact .new-session-options { order: -1; grid-template-columns: minmax(0, 1fr); padding: 0; border: 0; }
+.new-session-compact .new-session-message { min-height: 140px; padding: var(--console-space-3); border: 1px solid var(--console-line); border-radius: 14px; background: var(--console-card); font-size: var(--console-font-mobile-body); }
+.new-session-compact .new-session-submit { flex-direction: column; align-items: stretch; }
+.new-session-compact .new-session-submit .console-button-primary { min-height: var(--console-tap); justify-content: center; }
+.new-session-compact .input.console-input { min-height: var(--console-tap); font-size: 16px; }
+
+/* 会话标题栏：返回（手机）、点击改名的标题、视图工具、终端开关和 ⋮。 */
+.session-header { flex: 0 0 auto; min-width: 0; min-height: 46px; display: flex; align-items: center; gap: var(--console-space-1); padding: 0 var(--console-space-2) 0 var(--console-space-3); border-bottom: 1px solid var(--console-line); background: var(--console-surface); }
+.session-header-title { min-width: 0; flex: 1 1 auto; display: flex; align-items: center; gap: var(--console-space-2); padding: 4px 6px; border: 0; border-radius: var(--console-radius-sm); background: transparent; color: var(--console-text); font: inherit; text-align: left; }
+button.session-header-title:hover { background: var(--console-raised); }
+button.session-header-title:focus-visible, .session-header-back:focus-visible { outline: 2px solid var(--console-info); outline-offset: -2px; }
+.session-header-text { min-width: 0; display: grid; }
+.session-header-text strong, .session-header-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-header-text strong { font-size: 14px; font-weight: 600; }
+.session-header-text small { color: var(--console-text-2); font-size: 12px; }
+.session-header-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+.session-header-actions .tool-button { display: inline-flex; align-items: center; gap: 4px; }
+.session-header-terminal[aria-pressed="true"] { background: var(--console-raised); color: var(--console-text); }
+.session-header-back { flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--console-text); }
+.session-header-compact { min-height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); }
+.session-header-compact .session-header-title { min-height: 44px; padding: 0 4px; }
+.session-header-compact .session-header-text strong { font-size: 16px; }
+.session-header-compact .session-header-actions .tool-button { min-width: 44px; min-height: 44px; justify-content: center; }
+
+/* 就地打开的终端：占满对话的位置；名称已在会话标题栏里。 */
+.console-terminal { position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--terminal); }
+.console-terminal > .terminal-pane { flex: 1 1 auto; min-height: 0; }
+.console-terminal .pane-header-name { visibility: hidden; }
+
 .console-combo { position: relative; display: grid; gap: 6px; min-width: 0; }
 .console-combo .input.console-input { font-family: var(--console-font-mono); font-size: var(--console-font-code); }
 .console-combo-list { position: absolute; z-index: 2; top: 40px; left: 0; right: 0; max-height: 200px; margin: 0; padding: var(--console-space-1); overflow-y: auto; list-style: none; border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-card); box-shadow: var(--console-overlay-shadow); }
@@ -121,9 +156,46 @@
 .console-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--console-space-2); }
 
 @media (pointer: coarse) {
-  .console-pane-chip, .console-link, .button.console-button, .console-launcher { min-height: var(--console-tap); }
+  .console-link, .button.console-button, .console-launcher { min-height: var(--console-tap); }
 }
 @media (max-width: 767px) {
-  .ui-modal.console-dialog { padding: var(--console-space-4); }
   .console-launcher-tags .console-tag { padding: 1px 6px; }
+}
+
+/* Web UI 模式没有标签栏：主区只有一行；手机没有顶栏，会话标题栏自己处理安全区。 */
+.workbench-ui .workbench-main { grid-template-rows: minmax(0, 1fr); }
+.workbench-compact.workbench-ui { grid-template-rows: minmax(0, 1fr); }
+
+/* 会话侧栏：顶部「新建会话」，按工作区分组列出会话，没有 Agent 的终端在最后。配色跟随工作台。 */
+.session-sidebar { grid-template-rows: auto minmax(0, 1fr) 28px; }
+.session-sidebar-top { padding: 8px; }
+.session-new { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; }
+.session-new:hover:not(:disabled) { background: var(--panel-strong); }
+.session-new:disabled { opacity: .55; }
+.session-list { min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
+.session-group + .session-group { margin-top: 10px; }
+.session-group-head { min-height: 28px; display: flex; align-items: center; gap: 4px; padding: 0 0 0 6px; }
+.session-group-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 11px; }
+.session-group-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.session-group-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-row { position: relative; display: flex; align-items: center; border-radius: 6px; }
+.session-row:hover { background: var(--panel-strong); }
+.session-row-active, .session-row-active:hover { background: var(--accent-soft); }
+.session-row-main { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 8px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
+.session-row-icon { flex: 0 0 14px; color: var(--muted); }
+.session-row-text { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.session-row-text strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; }
+.session-row-active .session-row-text strong { font-weight: 500; }
+.session-row-text small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.session-more { flex: 0 0 26px; width: 26px; height: 26px; display: grid; place-items: center; margin-right: 3px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); opacity: 0; }
+.session-more:hover { background: var(--panel); color: var(--text); }
+.session-row:hover .session-more, .session-group-head:hover .session-more, .session-more:focus-visible, .session-more[aria-expanded="true"] { opacity: 1; }
+.session-row-main:focus-visible, .session-new:focus-visible, .session-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.session-sidebar .sidebar-footer { padding-left: 4px; }
+.session-shell { color: var(--text) !important; }
+@media (hover: none) { .session-more { opacity: 1; } }
+@media (pointer: coarse) {
+  .session-row-main, .session-new { min-height: 44px; }
+  .session-more { flex-basis: 44px; width: 44px; height: 44px; }
+  .session-sidebar { grid-template-rows: auto minmax(0, 1fr) 44px; }
 }

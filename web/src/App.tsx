@@ -11,8 +11,10 @@ import { setAppearanceScope } from './lib/appearance'
 import { api } from './lib/api'
 import { navigate } from './lib/navigation'
 import { usePWA } from './lib/pwa'
+import { readWorkbenchMode } from './lib/workbenchMode'
 import { readWorkbenchSession } from './lib/workbenchSessionPersistence'
 import {
+  compactWorkbench,
   hasWorkbenchVisit,
   markWorkbenchVisit,
   shouldRestoreWorkbenchSession,
@@ -95,7 +97,18 @@ function useRootWorkbenchRestore(enabled: boolean, path: string) {
         const { session } = await readWorkbenchSession()
         if (cancelled) return
         cacheWorkbenchSession(session ?? null)
-        if (shouldRestoreWorkbenchSession(session, {
+        // Phones in Web UI mode start on the task list; the host list stays one tap away from it.
+        if (compactWorkbench() && readWorkbenchMode() === 'ui') {
+          if (!hasWorkbenchVisit()) {
+            const { hosts } = await api.hosts()
+            if (cancelled) return
+            if (hosts?.length) {
+              markWorkbenchVisit()
+              navigate('/agents', { replace: true })
+              return
+            }
+          }
+        } else if (shouldRestoreWorkbenchSession(session, {
           path,
           deviceID: workbenchDeviceID(),
           clientClass: workbenchClientClass(),

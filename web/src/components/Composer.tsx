@@ -219,8 +219,8 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
       sendNow()
       return
     }
-    // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。
-    if (chat && !event.shiftKey && !event.altKey) {
+    // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。手机的回车只换行，用发送按钮发出。
+    if (chat && !compact && !event.shiftKey && !event.altKey) {
       event.preventDefault()
       sendNow()
     }
@@ -253,12 +253,12 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
       aria-label={chat ? '对话输入内容' : '本地输入内容'}
       rows={compact ? 1 : 2}
       value={value}
-      placeholder={placeholder || (canEdit ? compact ? (chat ? '输入消息，Enter 发送' : directInput ? '点此切回本地输入' : '本地输入，可换行') : chat ? '输入消息，Enter 发送，Shift+Enter 换行' : '在本地编辑，发送后整段进入当前终端' : '请先选择一个终端再编辑')}
+      placeholder={placeholder || (canEdit ? compact ? (chat ? '输入消息' : directInput ? '点此切回本地输入' : '本地输入，可换行') : chat ? '输入消息，Enter 发送，Shift+Enter 换行' : '在本地编辑，发送后整段进入当前终端' : '请先选择一个终端再编辑')}
       autoComplete="off"
       autoCorrect="off"
       autoCapitalize="off"
       spellCheck={false}
-      enterKeyHint={chat ? 'send' : 'enter'}
+      enterKeyHint={chat && !compact ? 'send' : 'enter'}
       disabled={!canEdit}
       onChange={(event) => change(event.target.value)}
       onFocus={onLocalInput}

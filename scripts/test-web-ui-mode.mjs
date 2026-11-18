@@ -4,13 +4,17 @@
 // workbench WebSocket the way the Go server does; it never connects to a real
 // Herdr host, pane, PTY or Claude.
 //
-// Pins: the workbench opens in Web UI mode, a Claude pane shows the console
-// chat view and another pane the read-only screen with a command line and
-// "在 Shell 中打开"; switching modes keeps the selected pane, sends no Herdr
-// call and survives a reload; the new-session dialog lists launchers with
-// their flags (or falls back to an editable `claude`), starts the session once
-// and the first message is sent exactly once after Claude turns idle; desktop
-// 1280 and phone 390 widths have no horizontal overflow and single-line buttons.
+// Pins: the workbench opens in Web UI mode with sessions grouped by workspace
+// in the sidebar and no tab bar; a Claude pane shows the console chat view and
+// another pane the read-only screen with a command line and "在 Shell 中打开";
+// the title bar opens the session's terminal in place; switching modes keeps
+// the selected pane, sends no Herdr call and survives a reload; the new-session
+// page lists launchers with their flags (or falls back to an editable
+// `claude`), starts the session once and the first message is sent exactly once
+// after Claude turns idle; Shell keeps the tab bar's new menu; a phone starts on
+// the task list, opens a session with a back button and a menu sheet, and
+// starts new sessions from the list; desktop 1280 and phone 390 widths have no
+// horizontal overflow and single-line buttons.
 //
 //   HERDRX_UI_MODE_ARTIFACTS=/tmp/ui-mode node scripts/test-web-ui-mode.mjs   # with screenshots
 import assert from 'node:assert/strict'
@@ -54,6 +58,19 @@ const initialSnapshot = () => ({
 const screenLines = ['\x1b[0m\x1b[38;5;2m✓\x1b[0m built in 2.1s', '\x1b[0m\x1b[1m\x1b[38;5;1merror\x1b[0m src/app.ts:12 type mismatch', '', '\x1b[0m\x1b[1m\x1b[38;5;4m$ \x1b[0m']
 const ansi = Array.from({ length: 24 }, (_, i) => `\x1b[${i + 1};1HShell terminal ${i}`).join('')
 
+// 手机任务列表读的总览：Agent pane 按状态分组，其余是普通终端。
+function overviewOf(snapshot) {
+  const agentPanes = new Set(snapshot.agents.map((agent) => agent.pane_id))
+  const place = (item) => {
+    const workspace = snapshot.workspaces.find((entry) => entry.workspace_id === item.workspace_id)
+    const tab = snapshot.tabs.find((entry) => entry.tab_id === item.tab_id)
+    return { host_id: HOST, host_name: host.name, pane_id: item.pane_id, workspace_id: item.workspace_id, tab_id: item.tab_id, workspace_label: workspace?.label, tab_label: tab?.label, label: item.label, cwd: item.cwd }
+  }
+  const agents = snapshot.agents.map((agent) => ({ ...place(snapshot.panes.find((item) => item.pane_id === agent.pane_id)), agent: agent.agent, name: agent.name, agent_status: agent.agent_status, attention: agent.agent_status === 'blocked' ? 'needs_you' : agent.agent_status === 'working' ? 'working' : 'seen', state_change_seq: 1 }))
+  const terminals = snapshot.panes.filter((item) => !agentPanes.has(item.pane_id)).map(place)
+  return { agents, terminals, hosts: [{ host_id: HOST, host_name: host.name, status: 'ok' }], attention_count: agents.filter((agent) => agent.attention === 'needs_you').length }
+}
+
 // 每个 fixture 一份状态；同一时刻只有一个 fixture 在用。
 let state = null
 const sendJSON = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)) }
@@ -78,6 +95,7 @@ const server = createServer(async (req, res) => {
     return sendJSON(res, 200, AGENTS)
   }
   if (req.method === 'POST' && path === `/api/hosts/${HOST}/sessions`) return sendJSON(res, 200, await state.onSession(await readBody(req)))
+  if (path === '/api/agents') return sendJSON(res, 200, overviewOf(state.snapshot))
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: null })
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/transcript$/.test(path)) {
     return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages: url.searchParams.get('cursor') ? [] : QA, next_cursor: 'c1', has_more: false })
@@ -94,7 +112,7 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
 
-async function fixture(browser, options, { appearance, launchers = LAUNCHERS } = {}) {
+async function fixture(browser, options, { appearance, launchers = LAUNCHERS, path = `/h/${HOST}` } = {}) {
   const context = await browser.newContext(options)
   if (appearance) await context.addInitScript((value) => localStorage.setItem('herdrx.workbench-appearance.v1', value), appearance)
   const page = await context.newPage()
@@ -150,7 +168,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS } =
       }
     })
   })
-  await page.goto(`${base}/h/${HOST}`)
+  await page.goto(`${base}${path}`)
   return { context, page, messages, errors, prompts, sessions, push }
 }
 
@@ -165,7 +183,8 @@ async function withFixture(browser, options, settings, body) {
 async function screenshot(page, name) {
   if (!artifacts) return
   await mkdir(artifacts, { recursive: true })
-  await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))))
+  // 终端光标闪烁这类无限循环的动画不会结束，不等。
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))))
   await page.screenshot({ path: join(artifacts, `${name}.png`) })
 }
 
@@ -174,14 +193,14 @@ async function expectFits(page, label) {
   const report = await page.evaluate(() => {
     const overflow = []
     if (document.documentElement.scrollWidth > window.innerWidth + 1) overflow.push(`document ${document.documentElement.scrollWidth}>${window.innerWidth}`)
-    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .ui-modal.console-dialog, .console-form, .mobile-topbar, .hostbar')) {
+    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .console-form, .session-sidebar, .task-page, .task-list, .mobile-topbar, .hostbar')) {
       const rect = element.getBoundingClientRect()
       if (!rect.width) continue
       if (rect.right > window.innerWidth + 1 || rect.left < -1) overflow.push(`${element.className} sticks out (${Math.round(rect.left)}..${Math.round(rect.right)})`)
       if (element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).overflowX !== 'auto') overflow.push(`${element.className} scrolls ${element.scrollWidth}>${element.clientWidth}`)
     }
     const wrapped = []
-    for (const button of document.querySelectorAll('.console-surface button, .console-dialog button, .mode-switch button, .tabbar-new-session')) {
+    for (const button of document.querySelectorAll('.console-surface button, .new-session button, .session-sidebar button, .task-page button, .context-menu button, .mode-switch button')) {
       if (!button.getClientRects().length) continue
       // 每段文字自己的行框只能有一行（图标、状态点与文字基线不同，不放在一起比）。
       const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
@@ -201,15 +220,20 @@ async function expectFits(page, label) {
 
 const modeRadio = (page, mode) => page.getByRole('radio', { name: mode === 'ui' ? /Web UI 模式/ : /Web Shell 模式/ }).first()
 const calls = (messages) => messages.filter((message) => message.t === 'call')
+const sessionList = (page) => page.getByRole('navigation', { name: '会话' })
+const composer = (page) => page.getByRole('region', { name: '新建会话' })
 
 async function desktop(browser, name) {
   const viewport = { width: 1280, height: 800 }
   await withFixture(browser, { viewport }, {}, async ({ page, messages, prompts, sessions, push }) => {
-    // 默认 Web UI：Claude pane 是对话视图，没有 xterm。
-    await expect(modeRadio(page, 'ui')).toHaveAttribute('aria-checked', 'true')
+    // 默认 Web UI：侧栏按工作区列会话，Claude pane 是对话视图，没有标签栏和 xterm。
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
     await expect(page.getByText('已改成 44，并补了一条回归测试')).toBeVisible()
-    await expect(page.getByRole('navigation', { name: '选择终端' }).getByRole('button')).toHaveCount(2)
+    await expect(sessionList(page).getByRole('region', { name: 'example' }).getByRole('button', { name: /Claude/ }).first()).toHaveAttribute('aria-current', 'true')
+    await expect(sessionList(page).getByRole('region', { name: '终端' }).getByRole('button', { name: /^构建\s*example$/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Claude，点击重命名' })).toBeVisible()
+    await expect(page.locator('.tabbar')).toHaveCount(0)
+    await expect(modeRadio(page, 'ui')).toHaveCount(0)
     assert.equal(await page.locator('.xterm').count(), 0, 'Web UI mode must not open terminals')
     assert.equal(messages.filter((message) => message.t === 'terminal.open').length, 0)
     await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
@@ -217,7 +241,7 @@ async function desktop(browser, name) {
     await screenshot(page, `${name}-desktop-1280-ui-light-chat`)
 
     // 非 Claude pane：只读画面 + 一行命令 +「在 Shell 中打开」。
-    await page.getByRole('navigation', { name: '选择终端' }).getByRole('button', { name: /构建/ }).click()
+    await sessionList(page).getByRole('button', { name: /^构建\s*example$/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
     await expect(page.getByRole('button', { name: '在 Shell 中打开' })).toBeVisible()
     const command = page.getByRole('textbox', { name: '发送到终端的命令' })
@@ -232,9 +256,9 @@ async function desktop(browser, name) {
     await expectFits(page, `${name} desktop screen`)
     await screenshot(page, `${name}-desktop-1280-ui-light-screen`)
 
-    // 切到 Shell：同一个 pane，不调用 Herdr；刷新后保持。
+    // 侧栏底部进 Shell：同一个 pane，不调用 Herdr；刷新后保持。
     const before = calls(messages).length
-    await modeRadio(page, 'shell').click()
+    await page.getByRole('button', { name: 'Shell 工作台' }).click()
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
     await expect(page.locator('.terminal-pane-active .terminal-title')).toContainText('构建')
     assert.equal(calls(messages).length, before, 'switching modes must not call Herdr')
@@ -244,21 +268,36 @@ async function desktop(browser, name) {
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
     await modeRadio(page, 'ui').click()
     await page.reload()
-    await expect(modeRadio(page, 'ui')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
 
-    // 新建 Agent：列出启动器与开关，提交一次，就绪后首条消息只发一次。
-    await page.getByRole('button', { name: '新建 Agent' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
-    const xcc = dialog.getByRole('radio', { name: /xcc/ })
+    // 标题栏的「终端」就地打开这个会话的终端，再点回到对话，不切模式。
+    await page.getByRole('button', { name: '终端', exact: true }).click()
+    await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
+    await expectFits(page, `${name} desktop in-place terminal`)
+    await screenshot(page, `${name}-desktop-1280-ui-light-terminal`)
+    await page.getByRole('button', { name: '对话', exact: true }).click()
+    await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
+    assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'ui')
+
+    // 会话的 ⋯ 菜单：重命名、在 Shell 中打开、关闭。
+    await sessionList(page).getByRole('button', { name: /^Claude 的操作$/ }).click()
+    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '在 Shell 中打开', '关闭会话'])
+    await screenshot(page, `${name}-desktop-1280-session-menu`)
+    await page.keyboard.press('Escape')
+
+    // 新建会话：输入框优先，列出启动器与开关，提交一次，就绪后首条消息只发一次。
+    await page.locator('.session-new').click()
+    const page2 = composer(page)
+    const xcc = page2.getByRole('radio', { name: /xcc/ })
     await expect(xcc).toHaveAttribute('aria-checked', 'true')
     for (const tag of ['免授权', '全屏', '队友']) await expect(xcc).toContainText(tag)
-    await expect(dialog.getByRole('combobox')).toHaveValue('/workspace/example')
-    await dialog.getByLabel('首条消息').fill('先读一遍 README')
-    await expectFits(page, `${name} desktop dialog`)
+    await expect(page2.getByRole('combobox', { name: '目录' })).toHaveValue('/workspace/example')
+    await expect(page2.getByLabel('首条消息')).toBeFocused()
+    await page2.getByLabel('首条消息').fill('先读一遍 README')
+    await expectFits(page, `${name} desktop new session`)
     await screenshot(page, `${name}-desktop-1280-new-session-light`)
-    await dialog.getByRole('button', { name: '新建会话', exact: true }).click()
-    await expect(dialog).toBeHidden()
+    await page2.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(page2).toBeHidden()
     assert.ok(state.launcherReads >= 1, 'launchers must be read with the CSRF header')
     assert.equal(sessions.length, 1)
     assert.deepEqual({ ...sessions[0], request_id: 'id' }, { request_id: 'id', cwd: '/workspace/example', launcher: 'xcc', target: { kind: 'workspace' } })
@@ -282,19 +321,19 @@ async function desktop(browser, name) {
     await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark')
     await expect(page.getByText('已改成 44，并补了一条回归测试')).toBeVisible()
     await screenshot(page, `${name}-desktop-1280-ui-dark-chat`)
-    await page.getByRole('navigation', { name: '选择终端' }).getByRole('button', { name: /构建/ }).click()
+    await sessionList(page).getByRole('button', { name: /^构建\s*example$/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
     await screenshot(page, `${name}-desktop-1280-ui-dark-screen`)
-    await page.getByRole('button', { name: '新建 Agent' }).first().click()
-    await expect(page.getByRole('dialog', { name: '新建 Agent' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
-    await expectFits(page, `${name} desktop dark dialog`)
+    await page.locator('.session-new').click()
+    await expect(composer(page).getByRole('radio', { name: /xcc/ })).toBeVisible()
+    await expectFits(page, `${name} desktop dark new session`)
     await screenshot(page, `${name}-desktop-1280-new-session-dark`)
   })
 
-  // 标签栏「＋」：和 Herdr App 一样列出终端、已安装的 Agent（编号）、未安装的灰显，以及工作区操作。
+  // Shell 模式标签栏的「＋」：和 Herdr App 一样列出终端、已安装的 Agent（编号）、未安装的灰显，以及工作区操作。
   for (const appearance of ['light', 'dark']) {
-    await withFixture(browser, { viewport }, { appearance }, async ({ page, sessions }) => {
-      await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
+    await withFixture(browser, { viewport }, { appearance, path: `/h/${HOST}?mode=shell` }, async ({ page, sessions }) => {
+      await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
       await page.getByRole('button', { name: '新建', exact: true }).click()
       const menu = page.getByRole('menu', { name: '新建菜单' })
       await expect(menu.getByRole('menuitem', { name: /OpenCode/ })).toContainText('3')
@@ -314,48 +353,70 @@ async function desktop(browser, name) {
 async function phone(browser, name) {
   const options = { viewport: { width: 390, height: 844 }, hasTouch: true, ...(name !== 'firefox' ? { isMobile: true } : {}) }
   for (const appearance of ['light', 'dark']) {
-    await withFixture(browser, options, { appearance }, async ({ page }) => {
-      const topbar = page.getByRole('banner', { name: '工作台导航' })
-      await expect(topbar.getByRole('radiogroup', { name: '工作台模式' })).toBeVisible()
-      await expect(topbar.getByRole('button', { name: '终端工具' })).toHaveCount(0)
+    await withFixture(browser, options, { appearance, path: '/agents' }, async ({ page }) => {
+      // 任务列表：按是否需要你分组，普通终端在「终端」筛选里。
+      await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+      await expect(page.getByRole('region', { name: /^其他/ }).getByText('Claude', { exact: true })).toBeVisible()
+      await expectFits(page, `${name} phone ${appearance} tasks`)
+      await screenshot(page, `${name}-phone-390-tasks-${appearance}`)
+      await page.getByRole('button', { name: 'Claude 的操作' }).click()
+      const sheet = page.getByRole('menu', { name: '会话操作' })
+      await expect(sheet.getByRole('menuitem')).toHaveText(['打开', '重命名', '清除名称', '在 Shell 中打开', '关闭会话', '取消'])
+      await expectFits(page, `${name} phone ${appearance} task sheet`)
+      await screenshot(page, `${name}-phone-390-task-sheet-${appearance}`)
+      await sheet.getByRole('menuitem', { name: '取消' }).click()
+
+      // 点开会话：只有标题栏，没有终端工具栏；返回回到同一个列表。
+      await page.getByText('Claude', { exact: true }).click()
       await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
-      await expect(page.getByRole('navigation', { name: '切换终端' })).toBeVisible()
+      await expect(page.getByRole('banner', { name: '工作台导航' })).toHaveCount(0)
       await expectFits(page, `${name} phone ${appearance} chat`)
       await screenshot(page, `${name}-phone-390-ui-${appearance}-chat`)
-      await page.getByRole('navigation', { name: '切换终端' }).getByRole('button', { name: /构建/ }).click()
+      await page.getByRole('button', { name: '会话操作' }).click()
+      await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '工作台设置' })).toBeVisible()
+      await screenshot(page, `${name}-phone-390-session-sheet-${appearance}`)
+      await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '取消' }).click()
+      await page.getByRole('button', { name: '返回任务列表' }).click()
+      await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+
+      await page.getByRole('navigation', { name: '筛选' }).getByRole('button', { name: '终端' }).click()
+      await page.getByText('构建', { exact: true }).click()
       await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
       await expect(page.getByRole('button', { name: '在 Shell 中打开' })).toBeVisible()
       await expectFits(page, `${name} phone ${appearance} screen`)
       await screenshot(page, `${name}-phone-390-ui-${appearance}-screen`)
-      await topbar.getByRole('button', { name: '新建 Agent' }).click()
-      await expect(page.getByRole('dialog', { name: '新建 Agent' }).getByRole('radio', { name: /xcc/ })).toBeVisible()
-      await expectFits(page, `${name} phone ${appearance} dialog`)
+      await page.getByRole('button', { name: '返回任务列表' }).click()
+
+      // 底部「新建」进新建页面：选项在上，输入框在下。
+      await page.getByRole('navigation', { name: '任务导航' }).getByRole('button', { name: '新建' }).click()
+      await expect(composer(page).getByRole('radio', { name: /xcc/ })).toBeVisible()
+      await expectFits(page, `${name} phone ${appearance} new session`)
       await screenshot(page, `${name}-phone-390-new-session-${appearance}`)
+      await composer(page).getByRole('button', { name: '返回' }).click()
+      await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
     })
   }
   // 旧受控端列不出启动器：退回可编辑的 claude，并说明怎么升级。
-  await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] } }, async ({ page, sessions }) => {
-    await page.getByRole('banner', { name: '工作台导航' }).getByRole('button', { name: '新建 Agent' }).click()
-    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
-    await expect(dialog.getByRole('textbox', { name: '启动器' })).toHaveValue('claude')
-    await expect(dialog.getByText(/herdrx update/)).toBeVisible()
-    await expectFits(page, `${name} phone fallback dialog`)
+  await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] }, path: `/h/${HOST}?new=1` }, async ({ page, sessions }) => {
+    const page2 = composer(page)
+    await expect(page2.getByRole('textbox', { name: '启动器' })).toHaveValue('claude')
+    await expect(page2.getByText(/herdrx update/)).toBeVisible()
+    await expectFits(page, `${name} phone fallback new session`)
     await screenshot(page, `${name}-phone-390-new-session-fallback`)
-    await dialog.getByRole('button', { name: '新建会话', exact: true }).click()
-    await expect(dialog).toBeHidden()
+    await page2.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(page2).toBeHidden()
     assert.equal(sessions[0].launcher, 'claude')
   })
-  // Codex：没有启动器列表和首条消息，按填写的命令名启动。
-  await withFixture(browser, options, {}, async ({ page, sessions }) => {
-    await page.getByRole('banner', { name: '工作台导航' }).getByRole('button', { name: '新建 Agent' }).click()
-    const dialog = page.getByRole('dialog', { name: '新建 Agent' })
-    await dialog.getByRole('radio', { name: 'Codex' }).click()
-    await expect(dialog.getByRole('textbox', { name: '启动命令' })).toHaveValue('codex')
-    await expect(dialog.getByLabel('首条消息')).toHaveCount(0)
-    await expectFits(page, `${name} phone codex dialog`)
+  // Codex：没有启动器列表，首条消息不可用，按填写的命令名启动。
+  await withFixture(browser, options, { path: `/h/${HOST}?new=1` }, async ({ page, sessions }) => {
+    const page2 = composer(page)
+    await page2.getByRole('radio', { name: 'Codex' }).click()
+    await expect(page2.getByRole('textbox', { name: '启动命令' })).toHaveValue('codex')
+    await expect(page2.getByLabel('首条消息（Codex 不支持）')).toBeDisabled()
+    await expectFits(page, `${name} phone codex new session`)
     await screenshot(page, `${name}-phone-390-new-agent-codex`)
-    await dialog.getByRole('button', { name: '新建会话', exact: true }).click()
-    await expect(dialog).toBeHidden()
+    await page2.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(page2).toBeHidden()
     assert.deepEqual({ ...sessions[0], request_id: 'id' }, { request_id: 'id', cwd: '/workspace/example', launcher: 'codex', agent: 'codex', target: { kind: 'workspace' } })
     await expect(page.getByText('已新建会话，Codex 正在启动。')).toBeVisible()
   })

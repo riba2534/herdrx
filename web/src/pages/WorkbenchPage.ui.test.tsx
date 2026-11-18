@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pane, Snapshot } from '../types'
@@ -52,16 +53,20 @@ vi.mock('../components/TerminalPane', () => ({
   TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode}/>,
 }))
 vi.mock('../components/ChatView', () => ({
-  ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void }) => <div role="region" aria-label="对话视图" data-variant={props.variant}>
-    {props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
+  ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant}>
+    {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
 vi.mock('../components/ScreenView', () => ({
-  ScreenView: (props: { pane: Pane }) => <div role="region" aria-label="画面视图">{props.pane.pane_id}</div>,
+  ScreenView: (props: { pane: Pane; renderHeader?: (actions: ReactNode) => ReactNode }) => <div role="region" aria-label="画面视图">{props.renderHeader?.(null)}{props.pane.pane_id}</div>,
 }))
 
 const pane = (id: string, tab: string, patch: Partial<Pane> = {}): Pane => ({ pane_id: id, workspace_id: 'w1', tab_id: tab, terminal_id: id, focused: false, revision: 1, agent_status: 'idle', ...patch })
 const layout = (tab: string, ids: string[]) => ({ workspace_id: 'w1', tab_id: tab, focused_pane_id: ids[0], splits: [], zoomed: false, area: { x: 0, y: 0, width: 80, height: 40 }, panes: ids.map((pane_id, index) => ({ pane_id, focused: index === 0, rect: { x: index * 40, y: 0, width: 40, height: 40 } })) })
+
+// 侧栏的会话行：名称后面跟着状态或所在工作区。
+const sessionRow = (name: RegExp) => within(screen.getByRole('navigation', { name: '会话' })).getByRole('button', { name })
+const phone = () => vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
 
 function publish(next: Snapshot) {
   snapshot = next
@@ -100,37 +105,102 @@ beforeEach(() => {
   }
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
 
 describe('Web UI mode', () => {
-  it('opens in Web UI mode by default, with the console instead of terminals and no terminal-only tools', async () => {
+  it('opens in Web UI mode by default: sessions in the sidebar, one conversation, no tabs or terminal tools', async () => {
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'console')
-    expect(screen.getByRole('radio', { name: /Web UI 模式/ })).toHaveAttribute('aria-checked', 'true')
+    const sessions = screen.getByRole('navigation', { name: '会话' })
+    expect(within(within(sessions).getByRole('region', { name: 'alpha' })).getByRole('button', { name: /^空闲\s*Claude 会话\s*空闲$/ })).toHaveAttribute('aria-current', 'true')
+    // 没有 Agent 的 pane 归到「终端」组。
+    expect(within(within(sessions).getByRole('region', { name: '终端' })).getByRole('button', { name: /^构建\s*alpha$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Claude 会话，点击重命名' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '本地输入框' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
-    // 标签栏和侧栏工作区区域各有一个入口。
-    expect(screen.getAllByRole('button', { name: '新建 Agent' })).toHaveLength(2)
+    for (const name of ['新建', '本地输入框', '切换工作区或终端']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
   })
 
-  it('gives the phone top bar the mode switch and a new-session button instead of the terminal tools', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  it('opens the terminal of a session in place from its title bar and goes back to the conversation', async () => {
     render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: '终端' }))
+    expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '对话' }))
+    expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('renames a session from its title and closes it only after confirmation', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话，点击重命名' }))
+    const prompt = screen.getByRole('dialog', { name: '重命名会话' })
+    fireEvent.change(within(prompt).getByLabelText('名称'), { target: { value: '修登录' } })
+    fireEvent.click(within(prompt).getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'p1', label: '修登录' }))
+    await waitFor(() => expect(prompt).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '关闭会话' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '关闭会话' })
+    expect(call).not.toHaveBeenCalledWith('pane.close', expect.anything())
+    fireEvent.click(within(confirm).getByRole('button', { name: '关闭会话' }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.close', { pane_id: 'p1' }))
+  })
+
+  it('opens a session in Shell from its menu, which has no terminal-only items', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '在 Shell 中打开', '关闭会话'])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-view-mode', 'terminal'))
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+  })
+
+  it('starts a new session in a workspace from its group menu', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'alpha 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在此工作区新建会话' }))
+    const composer = screen.getByRole('region', { name: '新建会话' })
+    expect(within(composer).getByRole('combobox', { name: '新会话的位置' })).toHaveTextContent('alpha（新标签）')
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    fireEvent.click(within(composer).getByRole('button', { name: '关闭新建会话' }))
+    expect(await screen.findByRole('region', { name: '对话视图' })).toBeInTheDocument()
+  })
+
+  it('opens the new-session page in Web UI for the task list link and drops the parameter', async () => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    window.history.replaceState({ from: 'tasks' }, '', '/h/host?new=1')
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('region', { name: '新建会话' })).toBeInTheDocument()
+    expect(window.location.search).toBe('')
+    expect(window.history.state).toEqual({ from: 'tasks' })
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('ui')
+  })
+
+  it('gives a phone one session with a back button and a menu sheet instead of the Shell top bar', async () => {
+    phone()
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    expect(screen.queryByRole('banner', { name: '工作台导航' })).not.toBeInTheDocument()
+    for (const name of ['会话', '切换终端']) expect(screen.queryByRole('navigation', { name })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '终端' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '会话操作' }))
+    const menu = screen.getByRole('menu')
+    expect(menu).toHaveClass('context-menu-sheet')
+    expect(within(menu).getByRole('menuitem', { name: '工作台设置' })).toBeInTheDocument()
+
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
     const topbar = await screen.findByRole('banner', { name: '工作台导航' })
-    expect(within(topbar).getByRole('radiogroup', { name: '工作台模式' })).toBeInTheDocument()
-    expect(within(topbar).getByRole('button', { name: '新建 Agent' })).toBeInTheDocument()
-    for (const name of ['终端辅助键', '终端工具']) expect(within(topbar).queryByRole('button', { name })).not.toBeInTheDocument()
-    expect(within(topbar).queryByRole('switch', { name: '对话视图' })).not.toBeInTheDocument()
-    // 手机沿用自己的 pane 切换条，控制台不再画一份。
-    expect(await screen.findByRole('navigation', { name: '切换终端' })).toBeInTheDocument()
-    expect(screen.queryByRole('navigation', { name: '选择终端' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
-
-    expect(within(topbar).getByRole('link', { name: 'Agent 总览' })).not.toHaveClass('mobile-shell-hidden')
-
-    fireEvent.click(within(topbar).getByRole('radio', { name: /Web Shell 模式/ }))
-    expect(await within(topbar).findByRole('button', { name: '终端工具' })).toBeInTheDocument()
+    expect(within(topbar).getByRole('button', { name: '终端工具' })).toBeInTheDocument()
     expect(within(topbar).getByRole('switch', { name: '对话视图' })).toBeInTheDocument()
     // Shell 模式的顶栏放不下 Agent 总览：入口移到切换面板（链接保持挂载以同步应用角标）。
     expect(within(topbar).getByRole('link', { name: 'Agent 总览', hidden: true })).toHaveClass('mobile-shell-hidden')
@@ -138,49 +208,23 @@ describe('Web UI mode', () => {
     expect(within(await screen.findByRole('dialog', { name: '切换工作区或终端' })).getByRole('link', { name: 'Agent 总览' })).toHaveAttribute('href', '/agents')
   })
 
-  it('opens the sidebar drawer on a phone with a rightward swipe and closes it on a pick or a leftward swipe', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    const { container } = render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('banner', { name: '工作台导航' })
-    const root = container.querySelector('.workbench')!
-    const swipe = (target: Element, from: number, to: number, dy = 0) => {
-      fireEvent.touchStart(target, { touches: [{ clientX: from, clientY: 300 }] })
-      fireEvent.touchEnd(target, { touches: [], changedTouches: [{ clientX: to, clientY: 300 + dy }] })
-    }
-    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
-    swipe(root, 20, 120, 80)
-    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
-    swipe(root, 20, 120)
-    const drawer = screen.getByRole('complementary', { name: '侧边栏' })
-    expect(within(drawer).getByRole('button', { name: /alpha/ })).toBeInTheDocument()
-    expect(within(drawer).getByRole('button', { name: /claude/ })).toBeInTheDocument()
-
-    swipe(drawer, 200, 60)
-    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
-    swipe(root, 20, 120)
-    fireEvent.click(within(screen.getByRole('complementary', { name: '侧边栏' })).getByRole('button', { name: /alpha/ }))
-    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
-  })
-
-  it('leaves swipes alone in Shell mode on a phone', async () => {
-    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
-    resetWorkbenchModeForTest()
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    const { container } = render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('banner', { name: '工作台导航' })
-    const root = container.querySelector('.workbench')!
-    fireEvent.touchStart(root, { touches: [{ clientX: 20, clientY: 300 }] })
-    fireEvent.touchEnd(root, { touches: [], changedTouches: [{ clientX: 120, clientY: 300 }] })
-    expect(screen.queryByRole('complementary', { name: '侧边栏' })).not.toBeInTheDocument()
+  it('goes back from a phone session to the task list', async () => {
+    phone()
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }))
+    expect(window.location.pathname).toBe('/agents')
   })
 
   it('switches to Shell and back on the same pane without calling Herdr, and remembers the choice', async () => {
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click(await screen.findByRole('button', { name: /构建/ }))
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
     expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
     call.mockClear()
 
-    fireEvent.click(screen.getByRole('radio', { name: /Web Shell 模式/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Shell 工作台' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true'))
     expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本地输入框' })).toBeInTheDocument()
@@ -207,7 +251,7 @@ describe('Web UI mode', () => {
     fireEvent.keyDown(chatInput, { key: 'b', ctrlKey: true })
     fireEvent.keyDown(chatInput, { key: 'x' })
     expect(screen.queryByText('前缀模式 PREFIX')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /构建/ }))
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
     const command = screen.getByRole('textbox', { name: '发送到终端的命令' })
     fireEvent.keyDown(command, { key: 'b', ctrlKey: true })
     fireEvent.keyDown(command, { key: 'v' })
@@ -218,7 +262,8 @@ describe('Web UI mode', () => {
   it('opens a screen-view pane in Shell on its terminal view too', async () => {
     writePaneViewMode('host', 'p2', 'screen')
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click(await screen.findByRole('button', { name: /构建/ }))
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
     fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-view-mode', 'terminal'))
     expect(readPaneViewMode('host', 'p2')).toBe('terminal')
@@ -238,37 +283,26 @@ describe('Web UI mode', () => {
     expect(await screen.findByRole('dialog', { name: '切换工作区或终端' })).toBeInTheDocument()
   })
 
-  it('offers Open in Shell instead of terminal-only items in the pane menu', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    const agent = await screen.findByRole('button', { name: /claude/ })
-    fireEvent.contextMenu(agent)
-    const menu = screen.getByRole('menu')
-    expect(within(menu).queryByRole('menuitem', { name: '复制' })).not.toBeInTheDocument()
-    expect(within(menu).queryByRole('menuitem', { name: '显示对话视图' })).not.toBeInTheDocument()
-    expect(within(menu).getByRole('menuitem', { name: '关闭终端' })).toBeInTheDocument()
-    fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
-    await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toBeInTheDocument())
-  })
-
   it('leaves the dialog card of a blocked Claude pane to the chat view but keeps it for other panes', async () => {
     snapshot.panes = snapshot.panes.map((item) => ({ ...item, agent_status: 'blocked' }))
     vi.mocked(api.paneDialog).mockResolvedValue({ dialog: { fingerprint: 'f1', title: 'Proceed?', lines: [], options: [{ index: 1, label: 'Yes', selected: true }] } })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     expect(document.querySelector('.workbench-dialog-card')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /构建/ }))
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
     await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).not.toBeNull())
   })
 
   it('starts a Claude session, moves to its pane once it appears, and sends the first message once', async () => {
     vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w2', tab_id: 't2', pane_id: 'p9', session_id: 's', launcher: 'xcc' })
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click((await screen.findAllByRole('button', { name: '新建 Agent' }))[0])
-    const dialog = await screen.findByRole('dialog', { name: '新建 Agent' })
-    await within(dialog).findByRole('radio', { name: /xcc/ })
-    fireEvent.change(within(dialog).getByLabelText('首条消息可选'), { target: { value: '先读 README' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: '新建会话' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建 Agent' })).not.toBeInTheDocument())
+    fireEvent.click(await within(await screen.findByRole('complementary')).findByRole('button', { name: '新建会话' }))
+    const composer = screen.getByRole('region', { name: '新建会话' })
+    await within(composer).findByRole('radio', { name: /xcc/ })
+    fireEvent.change(within(composer).getByLabelText('首条消息'), { target: { value: '先读 README' } })
+    fireEvent.click(within(composer).getByRole('button', { name: '新建会话' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '新建会话' })).not.toBeInTheDocument())
+    expect(vi.mocked(api.startSession).mock.calls[0][1]).toMatchObject({ target: { kind: 'workspace' } })
     const requestID = vi.mocked(api.startSession).mock.calls[0][1].request_id
 
     // 接口结果先到，快照随后才带上新 pane（此时还是 Shell，Claude 未就绪）。
@@ -294,7 +328,12 @@ describe('Web UI mode', () => {
   })
 })
 
+// 标签栏的「＋」只在 Shell 模式出现。
 describe('new menu', () => {
+  beforeEach(() => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+  })
   const openMenu = async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: '新建' }))

@@ -47,6 +47,26 @@ describe('ConsoleStatusBar', () => {
     expect(screen.getByRole('button', { name: '中断' })).toBeEnabled()
   })
 
+  it('interrupts with Esc while running, and leaves Esc to open menus, dialogs and locked or idle states', async () => {
+    const onInterrupt = vi.fn(noop)
+    const view = render(<ConsoleStatusBar live={live()} working onInterrupt={onInterrupt} onCycleMode={noop}/>)
+    fireEvent.keyDown(document.body, { key: 'Escape', shiftKey: true })
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    document.body.append(menu)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    menu.remove()
+    expect(onInterrupt).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+
+    view.rerender(<ConsoleStatusBar live={live()} working locked="终端正弹着对话框" onInterrupt={onInterrupt} onCycleMode={noop}/>)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    view.rerender(<ConsoleStatusBar live={live({ spinner: null })} working={false} onInterrupt={onInterrupt} onCycleMode={noop}/>)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+  })
+
   it('interrupts once per click and explains a failure without retrying', async () => {
     let finish: () => void = () => {}
     const onInterrupt = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))

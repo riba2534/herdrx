@@ -5,20 +5,15 @@ import { BrandLogo } from '../components/Brand'
 import { followLink, syncAppBadge } from '../components/AgentOverviewLink'
 import { Button, EmptyState, StatusDot } from '../components/ui'
 import { api } from '../lib/api'
+import { useCompactLayout } from '../lib/displayPreferences'
+import { agentAttentionLabels } from '../lib/labels'
 import { navigate } from '../lib/navigation'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
-import type { AgentAttention, AgentOverview, AgentOverviewItem } from '../types'
+import type { AgentOverview, AgentOverviewItem } from '../types'
+import { TaskListPage } from './TaskListPage'
 import './AgentsPage.css'
 
 const REFRESH_MS = 5000
-
-const attentionLabels: Record<AgentAttention, string> = {
-  needs_you: '需要你',
-  unseen_done: '完成未看',
-  working: '工作中',
-  seen: '已看',
-  unknown: '状态未知',
-}
 
 export function agentPaneURL(hostID: string, paneID: string) {
   return `/h/${encodeURIComponent(hostID)}?pane=${encodeURIComponent(paneID)}`
@@ -40,7 +35,7 @@ function AgentRow({ agent }: { agent: AgentOverviewItem }) {
         <span className="agent-item-heading"><strong>{name}</strong>{agent.title && agent.title !== name && <span className="agent-item-title">{agent.title}</span>}</span>
         <small>{agent.host_name}{location && ` · ${location}`}{folder && <span className="agent-item-cwd" data-tooltip={agent.cwd}> · {folder}</span>}</small>
       </span>
-      <span className={`agent-badge agent-badge-${agent.attention}`}>{attentionLabels[agent.attention]}</span>
+      <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>
     </a>
   </li>
 }
@@ -55,7 +50,12 @@ function AgentSection({ id, title, agents, className = '' }: { id: string; title
   </section>
 }
 
+// Phones get the task list (open, rename, close from one place); larger screens keep the overview.
 export function AgentsPage() {
+  return useCompactLayout() ? <TaskListPage/> : <AgentOverviewPage/>
+}
+
+function AgentOverviewPage() {
   const [overview, setOverview] = useState<AgentOverview | null>(null)
   const [error, setError] = useState('')
   const [manualRefresh, setManualRefresh] = useState(false)

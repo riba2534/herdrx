@@ -203,7 +203,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workspace-row .status-dot, .workspace-number, .workspace-count { flex-shrink: 0; }
 .sidebar-section-title .workspace-create { width: auto; padding: 0 7px; display: flex; gap: 3px; color: var(--text); background: var(--panel-strong); }
 .sidebar-section-actions { display: flex; align-items: center; gap: 4px; }
-.tabbar .tabbar-new-session { gap: 5px; white-space: nowrap; }
 .workspace-create:disabled { opacity: .5; cursor: wait; }
 .workspace-number { min-width: 14px; color: var(--muted); font-size: 11px; }
 .workspace-count { margin-left: auto; padding: 0 3px; }
@@ -420,6 +419,14 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench .context-menu-item:hover, .workbench .context-menu-item:focus-visible { background: var(--panel-strong); color: var(--text); }
 .workbench .context-menu-danger { color: var(--blocked); }
 .workbench .context-menu-danger:hover, .workbench .context-menu-danger:focus-visible { background: var(--danger-surface); color: var(--blocked); }
+/* 手机上的菜单是底部面板：标题说明作用对象，末尾一个「取消」。 */
+.context-menu-backdrop { position: fixed; z-index: 199; inset: 0; background: rgba(17, 24, 39, .4); }
+.context-menu.context-menu-sheet, .workbench .context-menu.context-menu-sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 80dvh; overflow-y: auto; overscroll-behavior: contain; padding: 6px max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: 14px 14px 0 0; animation: context-sheet-in .18s ease-out; }
+.context-menu-sheet-title { padding: 10px 12px 8px; overflow: hidden; color: var(--muted); font-size: 13px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.context-menu-sheet .context-menu-item, .workbench .context-menu-sheet .context-menu-item { min-height: 48px; padding: 8px 12px; font-size: 15px; border-radius: 8px; }
+.context-menu-sheet .context-menu-cancel { margin-top: 6px; grid-template-columns: 0 minmax(0, 1fr) 0; border-top: 1px solid var(--border); border-radius: 0; text-align: center; font-weight: 600; }
+@keyframes context-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .context-menu-sheet { animation: none; } }
 .workbench .modal, .workbench .switcher, .workbench .switcher-header { background: var(--panel); color: var(--text); }
 .workbench .modal, .workbench .switcher { border: 1px solid var(--border); border-radius: 8px; }
 .workbench .switcher-group button { color: var(--text); }
@@ -513,9 +520,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .keybar .key-active { color: var(--panel); border-color: var(--accent); background: var(--accent); }
 }
 /* 平板等桌面布局安装成 PWA 后，状态栏与 Home 指示条会压住顶栏和底部；安全区在普通桌面浏览器中为 0。 */
-.workbench-compact .workbench-drawer { position: fixed; z-index: 90; top: var(--workbench-offset-top, 0); left: 0; width: min(320px, 85vw); height: var(--workbench-height, 100dvh); display: grid; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); box-shadow: 0 0 24px rgba(0, 0, 0, .3); animation: workbench-drawer-in .18s ease-out; }
-.workbench-drawer-backdrop { position: fixed; z-index: 89; inset: 0; background: rgba(17, 24, 39, .48); }
-@keyframes workbench-drawer-in { from { transform: translateX(-100%); } }
 .workbench:not(.workbench-compact) { grid-template-rows: calc(var(--hostbar-height) + env(safe-area-inset-top)) minmax(0, 1fr); }
 .workbench:not(.workbench-compact) .hostbar { padding-top: env(safe-area-inset-top); padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
 .workbench:not(.workbench-compact) .workbench-sidebar { padding-left: env(safe-area-inset-left); padding-bottom: env(safe-area-inset-bottom); }

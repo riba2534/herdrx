@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LaunchersResult, Snapshot, StartSessionInput } from '../../types'
 import { api, APIError } from '../../lib/api'
-import { launcherStorageKey, NewSessionDialog } from './NewSessionDialog'
+import { launcherStorageKey, NewSessionComposer } from './NewSessionComposer'
 
 vi.mock('../../lib/api', () => ({
   api: { launchers: vi.fn(), startSession: vi.fn() },
@@ -27,12 +27,17 @@ const launchers: LaunchersResult = { supported: true, launchers: [
 ] }
 const result = { workspace_id: 'w9', tab_id: 't9', pane_id: 'p9', session_id: 'session-uuid', launcher: 'xcc' }
 
-function open(props: Partial<Parameters<typeof NewSessionDialog>[0]> = {}) {
+function open(props: Partial<Parameters<typeof NewSessionComposer>[0]> = {}) {
   const handlers = { onClose: vi.fn(), onStarted: vi.fn(), onOpenInShell: vi.fn() }
-  render(<NewSessionDialog hostID="host" snapshot={snapshot} workspaceID="w1" defaultCwd="/srv/app" {...handlers} {...props}/>)
+  render(<NewSessionComposer hostID="host" snapshot={snapshot} workspaceID="" defaultCwd="/srv/app" {...handlers} {...props}/>)
   return handlers
 }
 const submit = () => fireEvent.click(screen.getByRole('button', { name: '新建会话' }))
+const cwdField = () => screen.getByRole('combobox', { name: '目录' })
+function chooseLocation(text: string) {
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '新会话的位置' }), { key: 'ArrowDown' })
+  fireEvent.click(within(document.querySelector('[data-ui-overlay="select"]') as HTMLElement).getByText(text))
+}
 const sentInput = (call = 0) => vi.mocked(api.startSession).mock.calls[call][1] as StartSessionInput
 
 beforeEach(() => {
@@ -41,7 +46,7 @@ beforeEach(() => {
   vi.mocked(api.startSession).mockReset().mockResolvedValue(result)
 })
 
-describe('NewSessionDialog', () => {
+describe('NewSessionComposer', () => {
   it('lists the host launchers with their flags and defaults to the one used last on this host', async () => {
     localStorage.setItem(launcherStorageKey('host'), 'ccplain')
     open()
@@ -57,7 +62,7 @@ describe('NewSessionDialog', () => {
   it('prefers a bypass launcher when this host has no remembered choice, and remembers the started one', async () => {
     const handlers = open()
     expect(await screen.findByRole('radio', { name: /xcc/ })).toHaveAttribute('aria-checked', 'true')
-    fireEvent.change(screen.getByLabelText('首条消息可选'), { target: { value: '先读 README' } })
+    fireEvent.change(screen.getByLabelText('首条消息'), { target: { value: '先读 README' } })
     submit()
     await waitFor(() => expect(handlers.onStarted).toHaveBeenCalledTimes(1))
     const input = sentInput()
@@ -68,9 +73,8 @@ describe('NewSessionDialog', () => {
 
   it('keeps the suggestions closed until asked, then offers the other directories', async () => {
     open()
-    const cwd = screen.getByRole('combobox')
+    const cwd = cwdField()
     expect(cwd).toHaveValue('/srv/app')
-    expect(cwd).toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     fireEvent.click(cwd)
     expect(within(screen.getByRole('listbox')).getAllByRole('option').map((option) => option.textContent)).toEqual(['/home/user/notes'])
@@ -80,7 +84,7 @@ describe('NewSessionDialog', () => {
 
   it('suggests the snapshot directories once each and picks one with the keyboard', async () => {
     open({ defaultCwd: undefined })
-    const cwd = screen.getByRole('combobox')
+    const cwd = cwdField()
     fireEvent.change(cwd, { target: { value: '' } })
     const options = within(screen.getByRole('listbox', { name: '最近用过的目录' })).getAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual(['/srv/app', '/home/user/notes'])
@@ -91,20 +95,35 @@ describe('NewSessionDialog', () => {
     expect(api.startSession).not.toHaveBeenCalled()
   })
 
-  it('opens a tab in the current workspace when asked to', async () => {
-    open()
+  it('defaults to a new tab in the given workspace, and can still open a new workspace', async () => {
+    open({ workspaceID: 'w1' })
     await screen.findByRole('radio', { name: /xcc/ })
-    fireEvent.click(screen.getByRole('radio', { name: '在“alpha”里新建标签' }))
-    fireEvent.change(screen.getByLabelText('标签可选'), { target: { value: 'review' } })
+    expect(screen.getByRole('combobox', { name: '新会话的位置' })).toHaveTextContent('alpha（新标签）')
+    expect(screen.getByLabelText('首条消息')).toHaveFocus()
+    fireEvent.change(screen.getByLabelText('名称可选'), { target: { value: 'review' } })
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     expect(sentInput()).toMatchObject({ target: { kind: 'tab', workspace_id: 'w1' }, label: 'review' })
+    chooseLocation('新工作区')
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(2))
+    expect(sentInput(1)).toMatchObject({ target: { kind: 'workspace' } })
+  })
+
+  it('starts from the message box: Enter starts on a computer, Return adds a line on a phone', async () => {
+    const view = open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.change(screen.getByLabelText('首条消息'), { target: { value: '修一下测试' } })
+    fireEvent.keyDown(screen.getByLabelText('首条消息'), { key: 'Enter', shiftKey: true })
+    expect(api.startSession).not.toHaveBeenCalled()
+    fireEvent.keyDown(screen.getByLabelText('首条消息'), { key: 'Enter' })
+    await waitFor(() => expect(view.onStarted).toHaveBeenCalledWith(result, '修一下测试', expect.any(String)))
   })
 
   it('refuses a relative directory before calling the server', async () => {
     open()
     await screen.findByRole('radio', { name: /xcc/ })
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'srv/app' } })
+    fireEvent.change(cwdField(), { target: { value: 'srv/app' } })
     submit()
     expect(await screen.findByText('请填写远程主机上的绝对路径，以 / 开头。')).toBeInTheDocument()
     expect(api.startSession).not.toHaveBeenCalled()
@@ -134,7 +153,7 @@ describe('NewSessionDialog', () => {
   it('trims the directory before validating and sending it', async () => {
     open()
     await screen.findByRole('radio', { name: /xcc/ })
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '  /srv/app  ' } })
+    fireEvent.change(cwdField(), { target: { value: '  /srv/app  ' } })
     submit()
     await waitFor(() => expect(sentInput().cwd).toBe('/srv/app'))
   })
@@ -169,10 +188,10 @@ describe('NewSessionDialog', () => {
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     const edits: Array<() => void> = [
-      () => fireEvent.change(screen.getByLabelText('标签可选'), { target: { value: 'review' } }),
-      () => fireEvent.change(screen.getByRole('combobox'), { target: { value: '/home/user/notes' } }),
+      () => fireEvent.change(screen.getByLabelText('名称可选'), { target: { value: 'review' } }),
+      () => fireEvent.change(cwdField(), { target: { value: '/home/user/notes' } }),
       () => fireEvent.click(screen.getByRole('radio', { name: /ccplain/ })),
-      () => fireEvent.click(screen.getByRole('radio', { name: '在“alpha”里新建标签' })),
+      () => chooseLocation('alpha（新标签）'),
     ]
     for (const [index, change] of edits.entries()) {
       change()
@@ -181,7 +200,7 @@ describe('NewSessionDialog', () => {
       expect(sentInput(index + 1).request_id).not.toBe(sentInput(index).request_id)
     }
     // 首条消息不在请求里：只改它不换编号。
-    fireEvent.change(screen.getByLabelText('首条消息可选'), { target: { value: 'hi' } })
+    fireEvent.change(screen.getByLabelText('首条消息'), { target: { value: 'hi' } })
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(6))
     expect(sentInput(5).request_id).toBe(sentInput(4).request_id)
@@ -196,7 +215,7 @@ describe('NewSessionDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '在 Shell 中查看' }))
     expect(handlers.onOpenInShell).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
     fireEvent.click(screen.getByRole('button', { name: '改用 /home/user' }))
-    expect(screen.getByRole('combobox')).toHaveValue('/home/user')
+    expect(cwdField()).toHaveValue('/home/user')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(2))
@@ -248,7 +267,7 @@ describe('NewSessionDialog', () => {
 
   it.each([
     ['herdr_unavailable', /Herdr 没有响应/],
-    ['workspace_not_found', /当前工作区已经不存在/],
+    ['workspace_not_found', /所选工作区已经不存在/],
     ['invalid_cwd', /目录必须是远程主机上的绝对路径/],
   ])('shows a Chinese next step for %s', async (code, text) => {
     vi.mocked(api.startSession).mockRejectedValueOnce(new APIError(400, code, 'x'))
@@ -276,7 +295,7 @@ describe('NewSessionDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
     const command = screen.getByLabelText('启动命令')
     expect(command).toHaveValue('codex')
-    expect(screen.queryByLabelText('首条消息可选')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('首条消息（Codex 不支持）')).toBeDisabled()
     fireEvent.change(command, { target: { value: 'codex-mobile' } })
     submit()
     await waitFor(() => expect(handlers.onStarted).toHaveBeenCalledTimes(1))

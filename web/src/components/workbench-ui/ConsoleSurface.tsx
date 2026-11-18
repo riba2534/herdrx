@@ -5,10 +5,10 @@ import { ChatView } from '../ChatView'
 import { ScreenView } from '../ScreenView'
 import { DialogCard, usePrimaryDialogCard } from '../DialogCard'
 import { useConfirm } from '../useConfirm'
-import { Button, StatusDot } from '../ui'
+import { Button } from '../ui'
+import type { ContextMenuItem } from '../ContextMenu'
 import { composerInFlight, composerStatusText, idleComposerSend, readComposerDraft, readComposerSend, runComposerPrompt, subscribeComposer, writeComposerDraft } from '../../lib/composerDrafts'
 import { useAppearance } from '../../lib/appearance'
-import { agentStatusLabel, paneDisplayName } from '../../lib/labels'
 import { terminalThemes } from '../../lib/themes'
 import type { WorkbenchClient } from '../../lib/workbench'
 import type { Pane, PaneDialog } from '../../types'
@@ -110,60 +110,64 @@ function FirstMessageBanner({ hostID, paneID }: { hostID: string; paneID: string
 export type ConsoleSurfaceProps = {
   hostID: string
   client: WorkbenchClient
-  /** 当前标签页的 pane，按布局顺序。 */
-  panes: Pane[]
-  paneID: string
-  onSelectPane: (paneID: string) => void
+  /** 选中的 pane；没有时显示空状态。 */
+  pane?: Pane
   compact: boolean
   connected: boolean
   connectionEpoch: number
   /** 还没收到第一份快照。 */
   loading: boolean
-  /** 手机有自己的 pane 切换条，这里不再画一份。 */
-  showPanePicker: boolean
   onOpenInShell: (paneID: string) => void
   onShell: () => void
   onNewSession: () => void
+  /** 标题栏：对话视图交来会话记录的菜单项，画面视图交来它的工具；没有 pane 时也画，手机靠它返回。 */
+  renderHeader?: (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => ReactNode
+  /** 就地打开的终端，替换对话或画面。 */
+  terminal?: ReactNode
   /** 连接横幅与离线遮罩，与 Shell 模式同一份。 */
   overlay?: ReactNode
 }
 
 /**
- * Web UI 模式的主区：替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何 Herdr 接口；
- * Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
+ * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
+ * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, panes, paneID, onSelectPane, compact, connected, connectionEpoch, loading, showPanePicker, onOpenInShell, onShell, onNewSession, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
-  const pane = panes.find((item) => item.pane_id === paneID)
+  const banner = pane && <FirstMessageBanner hostID={hostID} paneID={pane.pane_id}/>
+  // 首条消息的提示紧跟在标题栏下面，对话视图的标题栏画在它自己里面。
+  const head = renderHeader && ((extra: { items: ContextMenuItem[]; actions?: ReactNode }) => <>{renderHeader(pane, extra)}{banner}</>)
+  let header: ReactNode = null
   let content: ReactNode
   if (loading) {
+    header = renderHeader?.(undefined, { items: [] })
     content = <div className="console-empty" role="status"><p>加载 Herdr 会话…</p></div>
   } else if (!pane) {
+    header = renderHeader?.(undefined, { items: [] })
     content = <div className="console-empty">
       <MessageSquarePlus size={28} aria-hidden="true"/>
       <h2>这里还没有会话</h2>
-      <p>在这台主机上新建一个 Agent（Claude 或 Codex）；需要管理终端时切换到 Shell 模式。</p>
+      <p>在这台主机上新建一个 Claude 或 Codex 会话；需要管理终端时打开 Shell 工作台。</p>
       <div className="console-empty-actions">
-        <Button className="console-button console-button-primary" onClick={onNewSession}><MessageSquarePlus size={15} aria-hidden="true"/>新建 Agent</Button>
-        <Button className="console-button" onClick={onShell}><SquareTerminal size={15} aria-hidden="true"/>切换到 Shell 模式</Button>
+        <Button className="console-button console-button-primary" onClick={onNewSession}><MessageSquarePlus size={15} aria-hidden="true"/>新建会话</Button>
+        <Button className="console-button" onClick={onShell}><SquareTerminal size={15} aria-hidden="true"/>打开 Shell 工作台</Button>
       </div>
     </div>
+  } else if (terminal) {
+    header = head?.({ items: [] })
+    content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
   } else if (consoleShowsChat(pane)) {
-    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)}/>
+    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))}/>
   } else {
     content = <div className="console-screen" key={pane.pane_id}>
-      <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme}/></div>
+      <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme} renderHeader={head && ((actions) => head({ items: [], actions }))}/></div>
       <ConsoleCommandInput hostID={hostID} paneID={pane.pane_id} connected={connected} onOpenInShell={() => onOpenInShell(pane.pane_id)}/>
     </div>
   }
   return <section className={`console-surface${compact ? ' console-surface-compact' : ''}`} aria-label="Web UI 工作区">
     {overlay}
-    {showPanePicker && panes.length > 1 && <nav className="console-pane-picker" aria-label="选择终端">
-      {panes.map((item) => <button type="button" key={item.pane_id} className="console-pane-chip" aria-pressed={item.pane_id === paneID} data-tooltip={`${paneDisplayName(item)} · ${agentStatusLabel(item.agent_status || 'unknown')}`} onClick={() => onSelectPane(item.pane_id)}>
-        <StatusDot status={item.agent_status || 'unknown'}/><span>{paneDisplayName(item)}</span>
-      </button>)}
-    </nav>}
-    {pane && <FirstMessageBanner hostID={hostID} paneID={pane.pane_id}/>}
+    {header}
+    {!renderHeader && banner}
     <div className="console-main">{content}</div>
   </section>
 }

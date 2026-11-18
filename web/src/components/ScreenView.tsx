@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react'
 import type { ITheme } from '@xterm/xterm'
 import { AArrowDown, AArrowUp, ArrowDownToLine, Copy, SquareTerminal, WrapText } from 'lucide-react'
 import type { Pane } from '../types'
@@ -42,7 +42,7 @@ const ScreenLine = memo(function ScreenLine({ line, theme }: { line: string; the
 
 type ScreenState = { lines: string[]; start: number; generation: number; truncated: boolean }
 
-export function ScreenView({ client, pane, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus }: {
+export function ScreenView({ client, pane, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, renderHeader }: {
   client: WorkbenchClient
   pane: Pane
   compact?: boolean
@@ -52,6 +52,8 @@ export function ScreenView({ client, pane, compact = false, active = true, conne
   theme: ITheme
   onSwitchToTerminal?: () => void
   onFocus?: () => void
+  /** 由工作台画标题栏时，把折行、字号、复制这几个工具交给它。 */
+  renderHeader?: (actions: ReactNode) => ReactNode
 }) {
   const [screen, setScreen] = useState<ScreenState>({ lines: [], start: 0, generation: 0, truncated: false })
   const [requested, setRequested] = useState(SCREEN_LINE_STEPS[0])
@@ -179,19 +181,22 @@ export function ScreenView({ client, pane, compact = false, active = true, conne
   const status = pane.agent_status || 'unknown'
   const stateText = !connected ? '主机未连接' : phase === 'connecting' ? '正在读取…' : phase === 'error' ? '读取中断' : '实时'
   const empty = screen.lines.length === 0
+  const tools = <>
+    <Button className="tool-button" aria-label="自动折行" aria-pressed={wrap} data-tooltip={wrap ? '按本窗口宽度折行 · 点击改为原样排版' : '保持远端排版 · 点击改为按宽度折行'} onClick={toggleWrap}><WrapText size={14}/></Button>
+    <Button className="tool-button" aria-label="缩小文字" data-tooltip="缩小文字" disabled={fontSize <= FONT_MIN} onClick={() => changeFont(-1)}><AArrowDown size={14}/></Button>
+    <Button className="tool-button" aria-label="放大文字" data-tooltip="放大文字" disabled={fontSize >= FONT_MAX} onClick={() => changeFont(1)}><AArrowUp size={14}/></Button>
+    <Button className="tool-button" aria-label="复制画面文本" data-tooltip="复制画面文本" disabled={empty} onClick={() => void copyAll()}><Copy size={14}/></Button>
+  </>
   return <section className={`screen-view${wrap ? ' screen-view-wrap' : ''}`} role="region" aria-label="画面视图" onPointerDown={onFocus}>
-    <header className="screen-head">
+    {renderHeader ? renderHeader(tools) : <header className="screen-head">
       <span className="screen-head-title">
         <StatusDot status={status}/><strong>{paneDisplayName(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
       </span>
       <span className="screen-head-actions">
-        <Button className="tool-button" aria-label="自动折行" aria-pressed={wrap} data-tooltip={wrap ? '按本窗口宽度折行 · 点击改为原样排版' : '保持远端排版 · 点击改为按宽度折行'} onClick={toggleWrap}><WrapText size={14}/></Button>
-        <Button className="tool-button" aria-label="缩小文字" data-tooltip="缩小文字" disabled={fontSize <= FONT_MIN} onClick={() => changeFont(-1)}><AArrowDown size={14}/></Button>
-        <Button className="tool-button" aria-label="放大文字" data-tooltip="放大文字" disabled={fontSize >= FONT_MAX} onClick={() => changeFont(1)}><AArrowUp size={14}/></Button>
-        <Button className="tool-button" aria-label="复制画面文本" data-tooltip="复制画面文本" disabled={empty} onClick={() => void copyAll()}><Copy size={14}/></Button>
+        {tools}
         {onSwitchToTerminal && <Button className="tool-button" aria-label="显示终端" data-tooltip="切换回终端视图（终端不中断）" onClick={onSwitchToTerminal}><SquareTerminal size={14}/></Button>}
       </span>
-    </header>
+    </header>}
     {(!connected || (phase === 'error' && !empty)) && <div className="screen-banner" role="status">{!connected ? '主机未连接，画面暂停刷新；恢复连接后自动继续。' : `画面可能不是最新：${error}`}</div>}
     {copyStatus && <div className="screen-banner" role="status">{copyStatus}</div>}
     <div

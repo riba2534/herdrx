@@ -6,7 +6,9 @@ import {
   connectionLabel,
   contextMenuLabel,
   hostConnectionText,
+  overviewTitle,
   paneDisplayName,
+  sessionTitle,
   tabCountLabel,
   terminalCountLabel,
   transportLabel,
@@ -61,6 +63,15 @@ describe('workbench labels', () => {
     expect(agentDisplayName({ pane_id: 'p1', agent: 'claude', name: 'reviewer' }, panes)).toBe('reviewer')
     expect(agentDisplayName({ pane_id: 'p2', agent: 'claude' }, panes)).toBe('claude')
     expect(agentDisplayName({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
+  })
+
+  it('titles a session by the name given in herdrx, then the Agent name, then the pane', () => {
+    const pane = { pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' }
+    expect(sessionTitle({ ...pane, label: '修登录' }, 'reviewer')).toBe('修登录')
+    expect(sessionTitle(pane, 'reviewer')).toBe('reviewer')
+    expect(sessionTitle(pane)).toBe('部署工作台')
+    expect(overviewTitle({ pane_id: 'p1', agent: 'claude', title: '部署工作台', name: 'reviewer', label: '修登录' })).toBe('修登录')
+    expect(overviewTitle({ pane_id: 'p1', agent: 'claude', title: '部署工作台' })).toBe('部署工作台')
   })
 
   it('keeps the agent name ahead of the title for other panes', () => {

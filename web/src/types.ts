@@ -166,14 +166,28 @@ export type AgentOverviewItem = {
   tab_label?: string
   agent: string
   name?: string
+  label?: string
   title?: string
   agent_status: AgentStatus
   attention: AgentAttention
   state_change_seq: number
   cwd?: string
 }
+// A pane without an Agent; phones list these under the 终端 filter.
+export type AgentOverviewTerminal = {
+  host_id: string
+  host_name: string
+  pane_id: string
+  workspace_id: string
+  tab_id: string
+  workspace_label?: string
+  tab_label?: string
+  label?: string
+  title?: string
+  cwd?: string
+}
 export type AgentOverviewHost = { host_id: string; host_name: string; status: 'ok' | 'error'; error?: string }
-export type AgentOverview = { agents: AgentOverviewItem[]; hosts: AgentOverviewHost[]; attention_count: number }
+export type AgentOverview = { agents: AgentOverviewItem[]; terminals: AgentOverviewTerminal[]; hosts: AgentOverviewHost[]; attention_count: number }
 
 // Guarded prompt delivery (POST /api/hosts/{id}/panes/{pane}/prompt).
 export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean }

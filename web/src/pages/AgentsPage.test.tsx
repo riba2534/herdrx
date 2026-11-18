@@ -22,6 +22,7 @@ const overview: AgentOverview = {
     item({ pane_id: 'w1:p5', agent: 'amp', agent_status: 'done', attention: 'seen' }),
   ],
   hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }, { host_id: 'h2', host_name: '构建机', status: 'error', error: '无法连接主机，请打开主机查看连接状态' }],
+  terminals: [],
   attention_count: 2,
 }
 
@@ -34,10 +35,12 @@ beforeEach(() => {
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
   Object.assign(navigator, badge)
   vi.mocked(api.agents).mockResolvedValue(overview)
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
 })
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.mocked(api.agents).mockReset()
   vi.mocked(navigate).mockReset()
   badge.setAppBadge.mockClear()
@@ -108,14 +111,14 @@ describe('AgentsPage', () => {
   })
 
   it('guides to adding a host when there is none', async () => {
-    vi.mocked(api.agents).mockResolvedValue({ agents: [], hosts: [], attention_count: 0 })
+    vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [], attention_count: 0 })
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '去添加主机' }))
     expect(navigate).toHaveBeenCalledWith('/')
   })
 
   it('explains that Herdr has not detected agents yet', async () => {
-    vi.mocked(api.agents).mockResolvedValue({ agents: [], hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }], attention_count: 0 })
+    vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }], attention_count: 0 })
     await renderPage()
     expect(screen.getByText(/各主机的 Herdr 里还没有识别到 Agent/)).toBeInTheDocument()
   })

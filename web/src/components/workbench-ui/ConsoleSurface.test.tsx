@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pane } from '../../types'
@@ -17,12 +18,14 @@ vi.mock('../../lib/api', () => ({
 }))
 // 对话视图和画面视图各有自己的测试；这里只确认控制台把哪个 pane 交给谁、带什么参数。
 vi.mock('../ChatView', () => ({
-  ChatView: (props: { pane: Pane; variant?: string; compact: boolean; onSwitchToTerminal: () => void }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-compact={String(props.compact)}>
-    {props.pane.pane_id}<button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
+  ChatView: (props: { pane: Pane; variant?: string; compact: boolean; onSwitchToTerminal: () => void; renderHeader?: (items: unknown[]) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-compact={String(props.compact)}>
+    {props.renderHeader?.([])}{props.pane.pane_id}<button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
 vi.mock('../ScreenView', () => ({
-  ScreenView: (props: { pane: Pane; onSwitchToTerminal?: () => void }) => <div role="region" aria-label="画面视图" data-switch={String(Boolean(props.onSwitchToTerminal))}>{props.pane.pane_id}</div>,
+  ScreenView: (props: { pane: Pane; onSwitchToTerminal?: () => void; renderHeader?: (actions: ReactNode) => ReactNode }) => <div role="region" aria-label="画面视图" data-switch={String(Boolean(props.onSwitchToTerminal))}>
+    {props.renderHeader?.(<span>画面工具</span>)}{props.pane.pane_id}
+  </div>,
 }))
 
 const pane = (id: string, patch: Partial<Pane> = {}): Pane => ({ pane_id: id, workspace_id: 'w1', tab_id: 't1', terminal_id: id, focused: false, revision: 1, agent_status: 'idle', ...patch })
@@ -30,8 +33,8 @@ const claude = pane('p1', { agent: 'claude', label: 'Claude 会话' })
 const shell = pane('p2', { label: '构建', agent_status: 'working' })
 
 function show(props: Partial<ConsoleSurfaceProps> = {}) {
-  const handlers = { onSelectPane: vi.fn(), onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn() }
-  const view = render(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} panes={[claude, shell]} paneID="p1" compact={false} connected connectionEpoch={0} loading={false} showPanePicker {...handlers} {...props}/>)
+  const handlers = { onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn() }
+  const view = render(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} compact={false} connected connectionEpoch={0} loading={false} {...handlers} {...props}/>)
   return { ...handlers, ...view }
 }
 
@@ -54,7 +57,7 @@ describe('ConsoleSurface', () => {
   })
 
   it('shows another pane as a read-only screen with a command line and an Open in Shell button', () => {
-    const { onOpenInShell } = show({ paneID: 'p2' })
+    const { onOpenInShell } = show({ pane: shell })
     expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
@@ -62,7 +65,7 @@ describe('ConsoleSurface', () => {
   })
 
   it('sends the command line once through the guarded prompt endpoint', async () => {
-    show({ paneID: 'p2' })
+    show({ pane: shell })
     const input = screen.getByRole('textbox', { name: '发送到终端的命令' })
     fireEvent.change(input, { target: { value: 'pnpm test' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -77,7 +80,7 @@ describe('ConsoleSurface', () => {
   })
 
   it('does not send while the host is disconnected', () => {
-    show({ paneID: 'p2', connected: false })
+    show({ pane: shell, connected: false })
     const input = screen.getByRole('textbox', { name: '发送到终端的命令' })
     fireEvent.change(input, { target: { value: 'ls' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -85,28 +88,33 @@ describe('ConsoleSurface', () => {
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
   })
 
-  it('offers a pane picker with status dots when the tab has several panes', () => {
-    const { onSelectPane, rerender } = show()
-    const picker = screen.getByRole('navigation', { name: '选择终端' })
-    expect(screen.getByRole('button', { name: /Claude 会话/ })).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(screen.getByRole('button', { name: /构建/ }))
-    expect(onSelectPane).toHaveBeenCalledWith('p2')
-    expect(picker.querySelectorAll('.status-dot')).toHaveLength(2)
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} panes={[claude]} paneID="p1" compact={false} connected connectionEpoch={0} loading={false} showPanePicker onSelectPane={onSelectPane} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()}/>)
-    expect(screen.queryByRole('navigation', { name: '选择终端' })).not.toBeInTheDocument()
+  it('puts the session header above the chat, the screen with its tools, and the empty state', () => {
+    const renderHeader = vi.fn((target: Pane | undefined, extra: { actions?: ReactNode }) => <header aria-label="会话标题栏">{target?.pane_id ?? '没有会话'}{extra.actions}</header>)
+    const { rerender } = show({ renderHeader })
+    expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p1')
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} renderHeader={renderHeader}/>)
+    expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p2画面工具')
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} renderHeader={renderHeader}/>)
+    expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('没有会话')
   })
 
-  it('leaves the pane picker to the phone switcher', () => {
-    show({ showPanePicker: false, compact: true })
-    expect(screen.queryByRole('navigation', { name: '选择终端' })).not.toBeInTheDocument()
+  it('replaces the conversation with the terminal opened in place', () => {
+    show({ renderHeader: () => <header aria-label="会话标题栏"/>, terminal: <div role="region" aria-label="终端">xterm</div> })
+    expect(screen.getByRole('region', { name: '终端' })).toBeInTheDocument()
+    expect(screen.getByRole('banner', { name: '会话标题栏' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+  })
+
+  it('tells the chat view it is on a phone', () => {
+    show({ compact: true })
     expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-compact', 'true')
   })
 
   it('offers a new Claude session and Shell mode when there is no pane', () => {
-    const { onNewSession, onShell } = show({ panes: [], paneID: '' })
-    fireEvent.click(screen.getByRole('button', { name: '新建 Agent' }))
+    const { onNewSession, onShell } = show({ pane: undefined })
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }))
     expect(onNewSession).toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '切换到 Shell 模式' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开 Shell 工作台' }))
     expect(onShell).toHaveBeenCalled()
   })
 

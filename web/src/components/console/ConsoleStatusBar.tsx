@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, Brain, Check, LoaderCircle, Sparkles, Square } from 'lucide-react'
 import type { ConsoleMode, ConsoleSpinner } from '../../lib/console/claudeScreen'
 import { errorText } from '../../lib/console/errorText'
@@ -93,6 +93,22 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
   const interrupt = useAction(onInterrupt, '中断没有发出去，请到 Shell 模式按 Esc')
   const cycle = useAction(onCycleMode, '切换模式没有完成，请到 Shell 模式按 Shift+Tab')
   const error = interrupt.error || cycle.error
+  // Esc 中断这一轮：只在运行中、没有弹窗和菜单时接管，其余时候 Esc 照常关闭弹层。
+  const interruptRef = useRef(interrupt.trigger)
+  interruptRef.current = interrupt.trigger
+  const escapable = active && !locked
+  useEffect(() => {
+    if (!escapable) return
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return
+      event.preventDefault()
+      void interruptRef.current()
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [escapable])
   const showRun = active || tail !== null
   const mode = live.mode
 
@@ -133,7 +149,7 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
           className="console-button console-interrupt"
           disabled={interrupt.pending || Boolean(locked)}
           aria-busy={interrupt.pending || undefined}
-          data-tooltip={locked || '中断这一轮（相当于按一次 Esc），不会关闭终端'}
+          data-tooltip={locked || '中断这一轮 · Esc，不会关闭终端'}
           onClick={() => void interrupt.trigger()}
         >
           {interrupt.pending ? <LoaderCircle className="console-spin" size={13} aria-hidden="true"/> : <Square size={12} aria-hidden="true"/>}中断

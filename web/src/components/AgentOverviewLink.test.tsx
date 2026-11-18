@@ -9,7 +9,7 @@ vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
 afterEach(() => { vi.mocked(api.agents).mockReset(); vi.mocked(navigate).mockReset() })
 
 it('shows how many agents need the user and opens the overview', async () => {
-  vi.mocked(api.agents).mockResolvedValue({ agents: [], hosts: [], attention_count: 3 })
+  vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [], attention_count: 3 })
   render(<AgentOverviewLink/>)
   await act(async () => {})
   const link = screen.getByRole('link', { name: 'Agent 总览，3 个需要你处理' })

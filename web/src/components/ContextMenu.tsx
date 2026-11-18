@@ -17,7 +17,8 @@ export type ContextMenuItem = {
   onSelect: () => void
 }
 
-export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: number; label: string; items: ContextMenuItem[]; onClose: () => void }) {
+/** `sheet`: phones get a bottom sheet with a title and 取消 instead of a menu at the pointer. */
+export function ContextMenu({ x, y, label, items, onClose, sheet = false, title }: { x: number; y: number; label: string; items: ContextMenuItem[]; onClose: () => void; sheet?: boolean; title?: string }) {
   const menuRef = useRef<HTMLDivElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState({ left: x, top: y })
@@ -26,6 +27,10 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
     if (!previousFocus.current) previousFocus.current = document.activeElement as HTMLElement | null
     const menu = menuRef.current
     if (!menu) return
+    if (sheet) {
+      menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+      return
+    }
     const rect = menu.getBoundingClientRect()
     const gutter = 8
     setPosition({
@@ -33,7 +38,7 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
       top: Math.max(gutter, Math.min(y, window.innerHeight - rect.height - gutter)),
     })
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
-  }, [x, y, items])
+  }, [x, y, items, sheet])
 
   useEffect(() => {
     return () => {
@@ -47,15 +52,17 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
       if (!menuRef.current?.contains(event.target as Node)) onClose()
     }
     const close = () => onClose()
+    // A long sheet scrolls inside itself; only scrolling the page behind it closes the menu.
+    const scroll = (event: Event) => { if (!menuRef.current?.contains(event.target as Node)) onClose() }
     document.addEventListener('pointerdown', pointerDown, true)
     window.addEventListener('blur', close)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
+    window.addEventListener('scroll', scroll, true)
     return () => {
       document.removeEventListener('pointerdown', pointerDown, true)
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('scroll', scroll, true)
     }
   }, [onClose])
 
@@ -66,12 +73,12 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
     buttons[(current + direction + buttons.length) % buttons.length].focus()
   }
 
-  return <div
+  const menu = <div
     ref={menuRef}
-    className="context-menu"
+    className={sheet ? 'context-menu context-menu-sheet' : 'context-menu'}
     role="menu"
     aria-label={label}
-    style={position}
+    style={sheet ? undefined : position}
     onContextMenu={(event) => event.preventDefault()}
     onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); onClose() }
@@ -85,6 +92,7 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
       }
     }}
   >
+    {sheet && title && <div className="context-menu-sheet-title" role="presentation">{title}</div>}
     {items.map((item) => <div className={item.separatorBefore ? 'context-menu-entry context-menu-separated' : 'context-menu-entry'} key={item.id}>
       {item.heading && <div className="context-menu-heading" role="presentation">{item.heading}</div>}
       <button
@@ -100,5 +108,7 @@ export function ContextMenu({ x, y, label, items, onClose }: { x: number; y: num
         {item.hint && <span className="context-menu-hint">{item.hint}</span>}
       </button>
     </div>)}
+    {sheet && <button type="button" role="menuitem" className="context-menu-item context-menu-cancel" onClick={onClose}><span/><span>取消</span></button>}
   </div>
+  return sheet ? <><div className="context-menu-backdrop" aria-hidden="true"/>{menu}</> : menu
 }

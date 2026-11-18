@@ -144,6 +144,18 @@ export function deviceLandscape() {
   return window.innerWidth > window.innerHeight
 }
 
+// Pages outside the workbench only need the breakpoint, without the viewport and keyboard tracking below.
+export function useCompactLayout() {
+  const [compact, setCompact] = useState(() => window.matchMedia(COMPACT_WORKBENCH_QUERY).matches)
+  useEffect(() => {
+    const media = window.matchMedia(COMPACT_WORKBENCH_QUERY)
+    const update = () => setCompact(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  return compact
+}
+
 export function useWorkbenchViewport() {
   const [mobile, setMobile] = useState(() => window.matchMedia(COMPACT_WORKBENCH_QUERY).matches)
   const [coarse, setCoarse] = useState(() => window.matchMedia('(pointer: coarse)').matches)

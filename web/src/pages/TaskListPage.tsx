@@ -1,0 +1,227 @@
+import { useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { Bot, Ellipsis, Inbox, ListTodo, LoaderCircle, MessageSquare, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import { syncAppBadge } from '../components/AgentOverviewLink'
+import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
+import { PromptDialog, type PromptState } from '../components/PromptDialog'
+import { useConfirm } from '../components/useConfirm'
+import { Button, EmptyState, StatusDot } from '../components/ui'
+import { api } from '../lib/api'
+import { callHost } from '../lib/hostCall'
+import { agentAttentionLabels, overviewTitle } from '../lib/labels'
+import { navigate } from '../lib/navigation'
+import { useLongPress } from '../lib/useLongPress'
+import { useVisiblePoll } from '../lib/useVisiblePoll'
+import { workbenchPaneURL } from '../lib/workbenchDeepLink'
+import { writeWorkbenchMode } from '../lib/workbenchMode'
+import { peekWorkbenchSession } from '../lib/workbenchSession'
+import type { AgentOverview, AgentOverviewItem, AgentOverviewTerminal } from '../types'
+import './TaskListPage.css'
+
+const REFRESH_MS = 5000
+
+type View = 'tasks' | 'pending'
+type Filter = { view: View; host: string; terminals: boolean }
+type Task = { kind: 'agent'; item: AgentOverviewItem } | { kind: 'terminal'; item: AgentOverviewTerminal }
+type Menu = { x: number; y: number; task: Task }
+
+// The filter lives in the URL so going back from a session returns to the same list.
+function readFilter(): Filter {
+  const params = new URLSearchParams(window.location.search)
+  return { view: params.get('view') === 'pending' ? 'pending' : 'tasks', host: params.get('host') || '', terminals: params.get('kind') === 'terminals' }
+}
+
+function writeFilter(filter: Filter) {
+  const params = new URLSearchParams()
+  if (filter.view === 'pending') params.set('view', 'pending')
+  if (filter.host) params.set('host', filter.host)
+  if (filter.terminals) params.set('kind', 'terminals')
+  const search = params.toString()
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}`)
+}
+
+function lastPathSegment(path?: string) {
+  return path?.replace(/\/+$/, '').split('/').pop() || ''
+}
+
+const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
+const needsYou = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done'
+
+function TaskRow({ task, showHost, onOpen, onMenu }: { task: Task; showHost: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
+  const { item } = task
+  const title = overviewTitle(item)
+  const longPress = useLongPress((point) => onMenu(task, point))
+  // 工作区默认以目录命名，同名只写一次。
+  const place = [...new Set([showHost && item.host_name, item.workspace_label, lastPathSegment(item.cwd)].filter(Boolean))].join(' · ')
+  const agent = task.kind === 'agent' ? task.item : null
+  const openMenuAt = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    onMenu(task, { x: rect.right, y: rect.bottom })
+  }
+  return <li className={`task-row${agent ? ` task-row-${agent.attention}` : ''}`}>
+    <button
+      type="button"
+      className="task-row-main"
+      {...longPress}
+      onClick={() => onOpen(task)}
+      onContextMenu={(event) => {
+        longPress.onContextMenu(event)
+        if (event.defaultPrevented) return
+        event.preventDefault()
+        onMenu(task, { x: event.clientX, y: event.clientY })
+      }}
+    >
+      {agent ? <StatusDot status={agent.agent_status}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
+      <span className="task-row-text"><strong>{title}</strong>{place && <small>{place}</small>}</span>
+      {agent && agent.attention !== 'seen' && <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>}
+    </button>
+    <button type="button" className="task-row-more" aria-label={`${title} 的操作`} onClick={openMenuAt}><Ellipsis size={18} aria-hidden="true"/></button>
+  </li>
+}
+
+function TaskGroup({ id, title, tasks, showHost, onOpen, onMenu, className = '' }: { id: string; title?: string; tasks: Task[]; showHost: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void; className?: string }) {
+  if (tasks.length === 0) return null
+  const list = <ul className="task-list">{tasks.map((task) => <TaskRow key={taskKey(task)} task={task} showHost={showHost} onOpen={onOpen} onMenu={onMenu}/>)}</ul>
+  if (!title) return list
+  return <section className={`task-group ${className}`} aria-labelledby={id}>
+    <h2 id={id}>{title}<span className="task-count">{tasks.length}</span></h2>
+    {list}
+  </section>
+}
+
+/** 手机的任务列表：所有主机上的会话按是否需要你分组，点开进入会话，长按或 ⋯ 管理。 */
+export function TaskListPage() {
+  const [overview, setOverview] = useState<AgentOverview | null>(null)
+  const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [filter, setFilter] = useState(readFilter)
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const [prompt, setPrompt] = useState<PromptState | null>(null)
+  const { confirm, dialog: confirmationDialog } = useConfirm()
+
+  const load = useVisiblePoll(async (signal) => {
+    try {
+      const result = await api.agents({ signal })
+      setOverview(result)
+      setError('')
+      syncAppBadge(result.attention_count)
+    } catch (reason) {
+      if (signal.aborted) return
+      setError(reason instanceof Error ? reason.message : '无法读取任务')
+    }
+  }, REFRESH_MS)
+
+  const update = (next: Partial<Filter>) => {
+    const value = { ...filter, ...next }
+    if (value.view === 'pending') value.terminals = false
+    writeFilter(value)
+    setFilter(value)
+  }
+
+  const go = (task: Task) => navigate(workbenchPaneURL(task.item.host_id, task.item.pane_id), { state: { from: 'tasks' } })
+  // 「打开」进对话，「在 Shell 中打开」进终端：上一次选了 Shell 不影响下一次打开。
+  const open = (task: Task) => { writeWorkbenchMode('ui'); go(task) }
+
+  const run = (action: () => Promise<unknown>) => {
+    setActionError('')
+    void action().then(() => load()).catch((reason) => setActionError(reason instanceof Error ? reason.message : 'Herdr 操作失败'))
+  }
+
+  const close = async (task: Task) => {
+    const { item } = task
+    const what = task.kind === 'agent' ? '会话' : '终端'
+    if (!await confirm(`关闭${what}“${overviewTitle(item)}”？其中运行的进程也会结束。`, { title: `关闭${what}`, confirmLabel: `关闭${what}` })) return
+    run(() => callHost(item.host_id, 'pane.close', { pane_id: item.pane_id }))
+  }
+
+  const menuItems = (task: Task): ContextMenuItem[] => {
+    const { item } = task
+    const items: ContextMenuItem[] = [
+      { id: 'open', label: '打开', icon: task.kind === 'agent' ? <MessageSquare size={15}/> : <SquareTerminal size={15}/>, onSelect: () => open(task) },
+      { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || overviewTitle(item), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
+    ]
+    if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
+    items.push(
+      { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => { writeWorkbenchMode('shell'); go(task) } },
+      { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },
+    )
+    return items
+  }
+
+  const openMenu = (task: Task, point: { x: number; y: number }) => setMenu({ ...point, task })
+
+  const hosts = overview?.hosts || []
+  const startNew = () => {
+    const known = (id?: string) => Boolean(id && hosts.some((host) => host.host_id === id))
+    const last = peekWorkbenchSession()?.host_id
+    const host = [filter.host, last].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
+    if (!host) { navigate('/'); return }
+    navigate(`/h/${encodeURIComponent(host)}?new=1`, { state: { from: 'tasks' } })
+  }
+
+  const inHost = <T extends { host_id: string }>(items: T[]) => filter.host ? items.filter((item) => item.host_id === filter.host) : items
+  const agents = inHost(overview?.agents || [])
+  const asTasks = (items: AgentOverviewItem[]): Task[] => items.map((item) => ({ kind: 'agent', item }))
+  const showHost = !filter.host && hosts.length > 1
+  const rowProps = { showHost, onOpen: open, onMenu: openMenu }
+  const failedHosts = inHost(hosts.filter((host) => host.status === 'error'))
+  const pendingCount = overview?.attention_count || 0
+
+  let content
+  if (!overview) {
+    content = error
+      ? <EmptyState icon={<Bot size={32}/>} title="无法读取任务，请检查网络后重试" detail={error} action={<Button className="button-primary" onClick={() => void load()}>重试</Button>}/>
+      : <div role="status" className="skeleton-status"><LoaderCircle className="spin" size={16} aria-hidden="true"/>正在读取各主机的任务…</div>
+  } else if (hosts.length === 0) {
+    content = <EmptyState icon={<Server size={32}/>} title="还没有主机" detail="添加并接入一台运行 Herdr 的远程主机后，这里会列出它上面的会话。" action={<Button className="button-primary" onClick={() => navigate('/')}>去添加主机</Button>}/>
+  } else if (filter.terminals) {
+    const terminals: Task[] = inHost(overview.terminals).map((item) => ({ kind: 'terminal', item }))
+    content = terminals.length
+      ? <TaskGroup id="tasks-terminals" tasks={terminals} {...rowProps}/>
+      : <EmptyState icon={<SquareTerminal size={32}/>} title="没有普通终端" detail="没有运行 Agent 的终端会列在这里。"/>
+  } else if (filter.view === 'pending') {
+    const pending = asTasks(agents.filter(needsYou))
+    content = pending.length
+      ? <TaskGroup id="tasks-pending" tasks={pending} {...rowProps}/>
+      : <EmptyState icon={<Inbox size={32}/>} title="没有待处理的会话" detail="需要你确认或已完成未看的会话会出现在这里。"/>
+  } else {
+    content = <>
+      <TaskGroup id="tasks-attention" title="需要你" tasks={asTasks(agents.filter(needsYou))} className="task-group-attention" {...rowProps}/>
+      <TaskGroup id="tasks-working" title="进行中" tasks={asTasks(agents.filter((agent) => agent.attention === 'working'))} {...rowProps}/>
+      <TaskGroup id="tasks-other" title="其他" tasks={asTasks(agents.filter((agent) => agent.attention === 'seen' || agent.attention === 'unknown'))} {...rowProps}/>
+      {agents.length === 0 && <EmptyState icon={<Bot size={32}/>} title="还没有会话" detail={failedHosts.length === hosts.length ? '暂时无法读取任何主机，请查看下方原因。' : '点下方「新建」开始一个 Claude Code 会话。'}/>}
+    </>
+  }
+
+  return <div className="task-page">
+    <header className="task-header">
+      <h1>{filter.view === 'pending' ? '待处理' : '任务'}</h1>
+      <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={() => navigate('/')}><Server size={18} aria-hidden="true"/></Button>
+    </header>
+    {hosts.length > 0 && <nav className="task-chips" aria-label="筛选">
+      <button type="button" className="task-chip" aria-pressed={!filter.host && !filter.terminals} onClick={() => update({ host: '', terminals: false })}>全部</button>
+      {hosts.map((host) => <button type="button" key={host.host_id} className="task-chip" aria-pressed={filter.host === host.host_id && !filter.terminals} onClick={() => update({ host: host.host_id, terminals: false })}>{host.status === 'error' && <TriangleAlert size={13} aria-hidden="true"/>}{host.host_name}</button>)}
+      {filter.view === 'tasks' && <button type="button" className="task-chip" aria-pressed={filter.terminals} onClick={() => update({ host: '', terminals: true })}>终端</button>}
+    </nav>}
+    <main className="task-body">
+      {overview && error && <div className="notice notice-error" role="alert">刷新失败：{error}。显示的是上一次读取的状态。</div>}
+      {actionError && <div className="notice notice-error" role="alert">{actionError}</div>}
+      {content}
+      {overview && failedHosts.length > 0 && <section className="task-group" aria-labelledby="tasks-failed">
+        <h2 id="tasks-failed">无法读取的主机<span className="task-count">{failedHosts.length}</span></h2>
+        <ul className="task-list">{failedHosts.map((host) => <li key={host.host_id} className="task-host-error">
+          <TriangleAlert size={16} aria-hidden="true"/>
+          <span className="task-row-text"><strong>{host.host_name}</strong><small>{host.error || '无法读取 Herdr 状态，请打开主机查看'}</small></span>
+          <Button className="button-secondary" onClick={() => navigate(`/h/${encodeURIComponent(host.host_id)}`)}>打开主机</Button>
+        </li>)}</ul>
+      </section>}
+    </main>
+    <nav className="task-tabbar" aria-label="任务导航">
+      <button type="button" aria-current={filter.view === 'tasks' ? 'page' : undefined} onClick={() => update({ view: 'tasks' })}><ListTodo size={20} aria-hidden="true"/><span>任务</span></button>
+      <button type="button" aria-current={filter.view === 'pending' ? 'page' : undefined} onClick={() => update({ view: 'pending' })}><span className="task-tab-icon"><Inbox size={20} aria-hidden="true"/>{pendingCount > 0 && <span className="task-tab-badge">{pendingCount}</span>}</span><span>待处理</span></button>
+      <button type="button" onClick={startNew}><Plus size={20} aria-hidden="true"/><span>新建</span></button>
+    </nav>
+    {menu && <ContextMenu x={menu.x} y={menu.y} sheet title={overviewTitle(menu.task.item)} label="会话操作" items={menuItems(menu.task)} onClose={() => setMenu(null)}/>}
+    {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)}/>}
+    {confirmationDialog}
+  </div>
+}

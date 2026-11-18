@@ -43,6 +43,12 @@ function useAgentAttentionCount() {
   return count
 }
 
+// AgentBadgeSync keeps the app icon badge current on screens without an overview entry.
+export function AgentBadgeSync() {
+  useAgentAttentionCount()
+  return null
+}
+
 export function AgentOverviewLink({ className = '', compact = false }: { className?: string; compact?: boolean }) {
   const count = useAgentAttentionCount()
   const label = count > 0 ? `Agent 总览，${count} 个需要你处理` : 'Agent 总览'
