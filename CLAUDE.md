@@ -25,9 +25,11 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 
 **工作台有两种模式，默认 Web UI 模式。** 两者看的是同一份 Herdr workspace/tab/pane，切换只改变网页视图，不调用 Herdr 接口、不改 Herdr 状态。
 
-- **Web UI 模式**：结构化控制台。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框；其他 pane 显示只读画面和一行命令输入。第一版只为 Claude Code 做对话视图，其他 Agent 在 Web Shell 里使用。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
-- **Web Shell 模式**：完整的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动、图片粘贴），能力不得因 Web UI 回退。
-- 标签栏「＋」菜单对齐 Herdr App：终端、按远程登录 shell 检测到的已安装 Agent（只回传种类名）、新建工作区与 Worktree。「新建 Agent」可选 Claude Code 或 Codex。Codex 在新 pane 的交互 shell 输入用户填写的命令名，不带会话编号，不查启动器列表。Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
+- **Web UI 模式**：会话式控制台，电脑端对齐 Claude Desktop，手机端对齐 Codex 远程；一次只看一个会话，没有标签栏和分屏。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框，Esc 中断当前轮次；其他 pane 显示只读画面和一行命令输入。第一版只为 Claude Code 做对话视图，其他 Agent 在 Web Shell 里使用。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
+  - 电脑：侧栏按工作区分组列出会话，普通终端归入「终端」组，顶部「新建会话」，底部「Shell 工作台」；标题栏点标题重命名，「终端」按钮原地切到 xterm，⋮ 放会话操作。
+  - 手机：`/agents` 是跨主机任务列表（需要你/进行中/其他、主机筛选、底栏任务/待处理/新建）；点开进入会话页，⋯ 和长按弹出同一个底部菜单。
+- **Web Shell 模式**：完整的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动、图片粘贴），能力不得因 Web UI 回退。标签栏「＋」菜单对齐 Herdr App：终端、按远程登录 shell 检测到的已安装 Agent（只回传种类名）、新建工作区与 Worktree。
+- Web UI 的新建会话是输入框优先的独立页面，可选 Claude Code 或 Codex。Codex 在新 pane 的交互 shell 输入用户填写的命令名，不带会话编号，不查启动器列表。Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
 - 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键；结果不确定不重按。Herdr 对计划审批报 idle，判断“需要你”不能只看 Herdr 状态。
 
 ## PWA 客户端要求
@@ -64,7 +66,7 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 | `internal/screenparse`、`internal/agentlog`、`internal/launchers` | 读屏识别对话框、Agent 会话记录解析、远程启动器发现 |
 | `internal/agent`、`internal/agentcli`、`internal/tunnel` | 受控端、IPC、服务管理、Tailcat 与绑定状态机 |
 | `internal/updater` | CLI 签名更新及回滚 |
-| `web/src` | React/TypeScript 前端：`pages/WorkbenchPage` 双模式工作台、`components/workbench-ui` 控制台框架、`components/chat` 与 `ChatView` 对话流、`components/console` 状态栏与交互卡片、`TerminalPane` xterm 终端 |
+| `web/src` | React/TypeScript 前端：`pages/WorkbenchPage` 双模式工作台、`pages/TaskListPage` 手机任务列表、`components/workbench-ui` 控制台框架、`components/chat` 与 `ChatView` 对话流、`components/console` 状态栏与交互卡片、`TerminalPane` xterm 终端 |
 | `internal/webassets/dist` | Go embed 前端资源，由 `make web-build` 更新；仅 `.gitkeep` 进入 Git |
 | `deploy/`、`.github/workflows/`、`scripts/` | Docker、发布及部署验收 |
 | `docs/` | 安装、运维、设计决策与发版验收 |
