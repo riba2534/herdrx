@@ -174,8 +174,11 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 .session-new:disabled { opacity: .55; }
 .session-list { min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
 .session-group + .session-group { margin-top: 10px; }
-.session-group-head { min-height: 28px; display: flex; align-items: center; gap: 4px; padding: 0 0 0 6px; }
-.session-group-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 11px; }
+.session-group-head { min-height: 28px; display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.session-group-head:hover { background: var(--panel-strong); }
+.session-group-title { flex: 1; min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px; text-align: left; }
+.session-group-chevron { flex: 0 0 12px; transition: transform 120ms ease-out; }
+.session-group-title[aria-expanded="true"] .session-group-chevron { transform: rotate(90deg); }
 .session-group-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .session-group-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row { position: relative; display: flex; align-items: center; border-radius: 6px; }
@@ -190,12 +193,12 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 .session-more { flex: 0 0 26px; width: 26px; height: 26px; display: grid; place-items: center; margin-right: 3px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); opacity: 0; }
 .session-more:hover { background: var(--panel); color: var(--text); }
 .session-row:hover .session-more, .session-group-head:hover .session-more, .session-more:focus-visible, .session-more[aria-expanded="true"] { opacity: 1; }
-.session-row-main:focus-visible, .session-new:focus-visible, .session-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.session-row-main:focus-visible, .session-new:focus-visible, .session-more:focus-visible, .session-group-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .session-sidebar .sidebar-footer { padding-left: 4px; }
 .session-shell { color: var(--text) !important; }
 @media (hover: none) { .session-more { opacity: 1; } }
 @media (pointer: coarse) {
-  .session-row-main, .session-new { min-height: 44px; }
+  .session-row-main, .session-new, .session-group-title { min-height: 44px; }
   .session-more { flex-basis: 44px; width: 44px; height: 44px; }
   .session-sidebar { grid-template-rows: auto minmax(0, 1fr) 44px; }
 }

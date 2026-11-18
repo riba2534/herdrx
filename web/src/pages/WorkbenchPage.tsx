@@ -13,6 +13,7 @@ import { PaneViewToggle } from '../components/PaneViewToggle'
 import { ModeSwitch } from '../components/workbench-ui/ModeSwitch'
 import { ConsoleSurface, consoleShowsChat } from '../components/workbench-ui/ConsoleSurface'
 import { launcherStorageKey, NewSessionComposer, type SessionLocation } from '../components/workbench-ui/NewSessionComposer'
+import { SessionGroup } from '../components/workbench-ui/SessionGroup'
 import { SessionHeader } from '../components/workbench-ui/SessionHeader'
 import { queueFirstMessage, useFirstMessages } from '../components/workbench-ui/firstMessage'
 import { createClientID } from '../lib/workbench'
@@ -1240,20 +1241,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {!mobile && uiMode && <aside className="workbench-sidebar session-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
       <div className="session-sidebar-top"><button type="button" className="session-new" disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={15} aria-hidden="true"/>新建会话</button></div>
       <nav className="session-list" aria-label="会话">
-        {sessionGroups.map(({ workspace, panes: groupPanes }) => {
-          const branch = workspaceBranchText(workspace, workspaceBranches)
-          return <section className="session-group" key={workspace.workspace_id} aria-label={workspace.label}>
-            <div className="session-group-head" onContextMenu={(event) => openSessionGroupMenu(event, workspace, true)}>
-              <span className="session-group-title" data-tooltip={`${workspace.label}${branch ? ` · ${branch}` : ''}`}><strong>{workspace.label}</strong>{branch && <small>{branch}</small>}</span>
-              <button type="button" className="session-more" aria-label={`${workspace.label} 的操作`} aria-haspopup="menu" onClick={(event) => openSessionGroupMenu(event, workspace, false)}><Ellipsis size={15} aria-hidden="true"/></button>
-            </div>
-            {groupPanes.map((pane) => sessionRow(pane, agentStatusLabel(pane.agent_status)))}
-          </section>
-        })}
-        {plainTerminals.length > 0 && <section className="session-group" aria-label="终端">
-          <div className="session-group-head"><span className="session-group-title"><strong>终端</strong></span></div>
+        {sessionGroups.map(({ workspace, panes: groupPanes }) => <SessionGroup key={workspace.workspace_id} label={workspace.label} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)}>
+          {groupPanes.map((pane) => sessionRow(pane, agentStatusLabel(pane.agent_status)))}
+        </SessionGroup>)}
+        {plainTerminals.length > 0 && <SessionGroup label="终端" collapsed={collapsedGroups.has('session:terminals')} onToggle={() => toggleCollapsedGroup('session:terminals')}>
           {plainTerminals.map((pane) => sessionRow(pane, workspaces.find((item) => item.workspace_id === pane.workspace_id)?.label || ''))}
-        </section>}
+        </SessionGroup>}
       </nav>
       <div className="sidebar-footer"><button type="button" className="session-shell" data-tooltip="完整终端：分屏、Herdr 快捷键" onClick={() => switchMode('shell')}><SquareTerminal size={13}/>Shell 工作台</button><span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
     </aside>}

@@ -124,10 +124,28 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
   })
 
+  it('collapses a workspace group on this device and expands it again', async () => {
+    const group = () => within(screen.getByRole('navigation', { name: '会话' })).getByRole('region', { name: 'alpha' })
+    const { unmount } = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(within(group()).getByRole('button', { name: 'alpha' }))
+    expect(within(group()).getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(group()).queryByRole('button', { name: /Claude 会话/ })).not.toBeInTheDocument()
+    expect(sessionRow(/^构建\s*alpha$/)).toBeInTheDocument()
+
+    unmount()
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    expect(within(group()).queryByRole('button', { name: /Claude 会话/ })).not.toBeInTheDocument()
+    fireEvent.click(within(group()).getByRole('button', { name: 'alpha' }))
+    expect(within(group()).getByRole('button', { name: 'alpha' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(group()).getByRole('button', { name: /^空闲\s*Claude 会话\s*空闲$/ })).toBeInTheDocument()
+  })
+
   it('opens the terminal of a session in place from its title bar and goes back to the conversation', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    fireEvent.click(screen.getByRole('button', { name: '终端' }))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
     expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '对话' }))

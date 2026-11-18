@@ -240,6 +240,17 @@ async function desktop(browser, name) {
     await expectFits(page, `${name} desktop chat`)
     await screenshot(page, `${name}-desktop-1280-ui-light-chat`)
 
+    // 工作区分组可以折叠，刷新后保持。
+    const group = sessionList(page).getByRole('region', { name: 'example' })
+    await group.getByRole('button', { expanded: true }).click()
+    await expect(group.getByRole('button', { name: /Claude/ })).toHaveCount(0)
+    await screenshot(page, `${name}-desktop-1280-ui-light-collapsed`)
+    await page.reload()
+    await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
+    await expect(group.getByRole('button', { name: /Claude/ })).toHaveCount(0)
+    await group.getByRole('button', { expanded: false }).click()
+    await expect(group.getByRole('button', { name: /Claude/ }).first()).toBeVisible()
+
     // 非 Claude pane：只读画面 + 一行命令 +「在 Shell 中打开」。
     await sessionList(page).getByRole('button', { name: /^构建\s*example$/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
@@ -271,7 +282,7 @@ async function desktop(browser, name) {
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
 
     // 标题栏的「终端」就地打开这个会话的终端，再点回到对话，不切模式。
-    await page.getByRole('button', { name: '终端', exact: true }).click()
+    await page.getByRole('main').getByRole('button', { name: '终端', exact: true }).click()
     await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
     await expectFits(page, `${name} desktop in-place terminal`)
     await screenshot(page, `${name}-desktop-1280-ui-light-terminal`)
