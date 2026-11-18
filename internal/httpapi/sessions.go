@@ -326,6 +326,8 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 		result.SessionID = uuid.NewV4().String()
 		if input.BypassPermissions {
 			line += " --dangerously-skip-permissions"
+		} else {
+			line += " --allow-dangerously-skip-permissions" // 免授权进 Shift+Tab 循环但不开启，对话视图可以事后切过去
 		}
 		line += " --session-id " + result.SessionID
 	}

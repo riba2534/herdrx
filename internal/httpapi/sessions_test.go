@@ -47,7 +47,7 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 		t.Fatalf("reads = %+v", reads)
 	}
 	sends := f.endpoint.callsOf("pane.send_input")
-	if len(sends) != 1 || sends[0].params["pane_id"] != "w9:p1" || sends[0].params["text"] != "xcc --session-id "+sessionID {
+	if len(sends) != 1 || sends[0].params["pane_id"] != "w9:p1" || sends[0].params["text"] != "xcc --allow-dangerously-skip-permissions --session-id "+sessionID {
 		t.Fatalf("sends = %+v", sends)
 	}
 	if keys, _ := sends[0].params["keys"].([]string); len(keys) != 1 || keys[0] != "Enter" {
