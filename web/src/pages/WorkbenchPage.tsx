@@ -4,7 +4,7 @@ import { Input } from '../components/Form'
 import { Select, SelectOption } from '../components/Select'
 import { BrandIcon } from '../components/Brand'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
+import { Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { Button, StatusDot } from '../components/ui'
@@ -1241,10 +1241,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {!mobile && uiMode && <aside className="workbench-sidebar session-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
       <div className="session-sidebar-top"><button type="button" className="session-new" disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={15} aria-hidden="true"/>新建会话</button></div>
       <nav className="session-list" aria-label="会话">
-        {sessionGroups.map(({ workspace, panes: groupPanes }) => <SessionGroup key={workspace.workspace_id} label={workspace.label} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)}>
+        {sessionGroups.map(({ workspace, panes: groupPanes }) => <SessionGroup key={workspace.workspace_id} label={workspace.label} icon={<Folder size={13}/>} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)}>
           {groupPanes.map((pane) => sessionRow(pane, agentStatusLabel(pane.agent_status)))}
         </SessionGroup>)}
-        {plainTerminals.length > 0 && <SessionGroup label="终端" collapsed={collapsedGroups.has('session:terminals')} onToggle={() => toggleCollapsedGroup('session:terminals')}>
+        {plainTerminals.length > 0 && <SessionGroup label="终端" icon={<SquareTerminal size={13}/>} className="session-group-terminals" collapsed={collapsedGroups.has('session:terminals')} onToggle={() => toggleCollapsedGroup('session:terminals')}>
           {plainTerminals.map((pane) => sessionRow(pane, workspaces.find((item) => item.workspace_id === pane.workspace_id)?.label || ''))}
         </SessionGroup>}
       </nav>
