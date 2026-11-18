@@ -124,6 +124,27 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
   })
 
+  it('lists sessions by last activity, and workspaces by their latest session', async () => {
+    snapshot = {
+      ...snapshot,
+      workspaces: [...snapshot.workspaces, { workspace_id: 'w2', label: 'beta', number: 2, active_tab_id: 't2', agent_status: 'idle', focused: false, pane_count: 1, tab_count: 1 }],
+      tabs: [...snapshot.tabs, { tab_id: 't2', workspace_id: 'w2', label: 'main', number: 1, pane_count: 1, agent_status: 'idle', focused: false }],
+      panes: [...snapshot.panes, pane('p3', 't1', { agent: 'claude', label: '新会话' }), pane('p4', 't2', { workspace_id: 'w2', agent: 'claude', label: '另一个' })],
+      layouts: [layout('t1', ['p1', 'p2', 'p3']), { ...layout('t2', ['p4']), workspace_id: 'w2' }],
+      agents: [
+        { ...snapshot.agents[0], state_change_seq: 2 },
+        { agent: 'claude', agent_status: 'idle', pane_id: 'p3', workspace_id: 'w1', tab_id: 't1', focused: false, state_change_seq: 5 },
+        { agent: 'claude', agent_status: 'idle', pane_id: 'p4', workspace_id: 'w2', tab_id: 't2', focused: false, state_change_seq: 9 },
+      ],
+    }
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    const sessions = screen.getByRole('navigation', { name: '会话' })
+    expect(within(sessions).getAllByRole('region').map((group) => group.getAttribute('aria-label'))).toEqual(['beta', 'alpha', '终端'])
+    const rows = within(within(sessions).getByRole('region', { name: 'alpha' })).getAllByRole('button', { name: /^空闲/ })
+    expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('新会话'), expect.stringContaining('Claude 会话')])
+  })
+
   it('collapses a workspace group on this device and expands it again', async () => {
     const group = () => within(screen.getByRole('navigation', { name: '会话' })).getByRole('region', { name: 'alpha' })
     const { unmount } = render(<WorkbenchPage hostID="host"/>)

@@ -1098,8 +1098,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const herdrMayBeDown = host?.transport === 'ssh' && client.errorCode() === 'snapshot_failed'
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === paneID)
   // Web UI 的侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
-  const agentPaneIDs = new Set((snapshot?.agents || []).map((agent) => agent.pane_id))
-  const sessionGroups = workspaces.map((workspace) => ({ workspace, panes: (snapshot?.panes || []).filter((pane) => pane.workspace_id === workspace.workspace_id && agentPaneIDs.has(pane.pane_id)) }))
+  // state_change_seq 在同一个 Herdr 内全局递增，倒序即最后活跃在前；组按其中最新的会话排。
+  const agentSeqs = new Map((snapshot?.agents || []).map((agent) => [agent.pane_id, agent.state_change_seq || 0]))
+  const agentPaneIDs = new Set(agentSeqs.keys())
+  const sessionGroups = workspaces
+    .map((workspace) => ({ workspace, panes: (snapshot?.panes || []).filter((pane) => pane.workspace_id === workspace.workspace_id && agentPaneIDs.has(pane.pane_id)).sort((a, b) => agentSeqs.get(b.pane_id)! - agentSeqs.get(a.pane_id)!) }))
+    .sort((a, b) => (a.panes.length ? 0 : 1) - (b.panes.length ? 0 : 1) || (agentSeqs.get(b.panes[0]?.pane_id) || 0) - (agentSeqs.get(a.panes[0]?.pane_id) || 0))
   const plainTerminals = (snapshot?.panes || []).filter((pane) => !agentPaneIDs.has(pane.pane_id))
   const otherPaneBlocked = (snapshot?.panes || []).some((pane) => pane.pane_id !== paneID && pane.agent_status === 'blocked')
   const beginSplitDrag = (event: ReactPointerEvent<HTMLElement>, split: LayoutSplit) => {
