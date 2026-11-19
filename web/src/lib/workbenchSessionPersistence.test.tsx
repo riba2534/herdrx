@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
+import { workbenchLocationFromSession } from './workbenchSession'
 import { readWorkbenchSession, useWorkbenchSessionPersistence, waitForWorkbenchSessionWrites } from './workbenchSessionPersistence'
 
 const auth = vi.hoisted(() => ({ sessionID: 'login-a' }))
@@ -64,6 +65,17 @@ describe('workbench position persistence', () => {
     expect(api.saveWorkbenchSession).toHaveBeenCalledTimes(2)
     expect(api.saveWorkbenchSession).toHaveBeenLastCalledWith(expect.objectContaining({ host_id: 'host-b', workspace_id: 'new' }))
     second.unmount()
+  })
+
+  it('remembers the last position of each host on this device', async () => {
+    const first = renderHook(() => useWorkbenchSessionPersistence(location('a1', 'host-a'), false))
+    await tick()
+    first.unmount()
+    const second = renderHook(() => useWorkbenchSessionPersistence(location('b1', 'host-b'), false))
+    second.unmount()
+    await waitForWorkbenchSessionWrites()
+    expect(workbenchLocationFromSession(null, 'host-a')).toEqual({ host_id: 'host-a', workspace_id: 'a1', tab_id: 'a1:t1', pane_id: 'a1:p1' })
+    expect(workbenchLocationFromSession(null, 'host-b')).toEqual({ host_id: 'host-b', workspace_id: 'b1', tab_id: 'b1:t1', pane_id: 'b1:p1' })
   })
 
   it('starts the final keepalive save during pagehide even if an earlier request is still running', async () => {

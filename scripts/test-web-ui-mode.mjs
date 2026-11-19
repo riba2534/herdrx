@@ -279,6 +279,9 @@ async function desktop(browser, name) {
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
     await modeRadio(page, 'ui').click()
     await page.reload()
+    // 假服务端不存位置：刷新后选中的是这台设备在该主机上次选的会话。
+    await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
+    await sessionList(page).getByRole('button', { name: /Claude/ }).first().click()
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
 
     // 标题栏的「终端」就地打开这个会话的终端，再点回到对话，不切模式。

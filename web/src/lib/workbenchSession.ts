@@ -41,8 +41,32 @@ export function resetWorkbenchSessionCache() {
   cachedWorkbenchSession = undefined
 }
 
-export function workbenchLocationFromSession(session: WorkbenchSession | null | undefined, hostID: string): WorkbenchLocation | null {
-  if (!session?.host_id || session.host_id !== hostID) return null
+// 服务端只记最后一台主机的位置；每台主机上次的位置另记在本机，切回这台主机时用。
+function hostLocationKey(hostID: string) {
+  return `herdrx.workbench-location.${hostID}`
+}
+
+export function rememberHostLocation(location: WorkbenchLocation, storage: Storage | undefined = localStorage) {
+  try {
+    storage?.setItem(hostLocationKey(location.host_id), JSON.stringify({ workspace_id: location.workspace_id, tab_id: location.tab_id, pane_id: location.pane_id }))
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
+function rememberedHostLocation(hostID: string, storage: Storage | undefined): WorkbenchLocation | null {
+  try {
+    const parsed = JSON.parse(storage?.getItem(hostLocationKey(hostID)) || 'null') as Record<string, unknown> | null
+    if (!parsed || typeof parsed.workspace_id !== 'string' || !parsed.workspace_id) return null
+    const text = (value: unknown) => typeof value === 'string' ? value : ''
+    return { host_id: hostID, workspace_id: parsed.workspace_id, tab_id: text(parsed.tab_id), pane_id: text(parsed.pane_id) }
+  } catch {
+    return null
+  }
+}
+
+export function workbenchLocationFromSession(session: WorkbenchSession | null | undefined, hostID: string, storage: Storage | undefined = localStorage): WorkbenchLocation | null {
+  if (!session?.host_id || session.host_id !== hostID) return rememberedHostLocation(hostID, storage)
   return {
     host_id: session.host_id,
     workspace_id: session.workspace_id,

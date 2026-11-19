@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { clearPaneViewModes, readPaneViewMode, writePaneViewMode } from '../lib/paneViewMode'
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
-import { resetWorkbenchSessionCache } from '../lib/workbenchSession'
+import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 
 const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot) => void> }))
@@ -124,7 +124,7 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
   })
 
-  it('lists sessions by last activity, and workspaces by their latest session', async () => {
+  const twoWorkspaces = () => {
     snapshot = {
       ...snapshot,
       workspaces: [...snapshot.workspaces, { workspace_id: 'w2', label: 'beta', number: 2, active_tab_id: 't2', agent_status: 'idle', focused: false, pane_count: 1, tab_count: 1 }],
@@ -137,12 +137,29 @@ describe('Web UI mode', () => {
         { agent: 'claude', agent_status: 'idle', pane_id: 'p4', workspace_id: 'w2', tab_id: 't2', focused: false, state_change_seq: 9 },
       ],
     }
+  }
+
+  it('lists sessions by last activity, and workspaces by their latest session', async () => {
+    twoWorkspaces()
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     const sessions = screen.getByRole('navigation', { name: '会话' })
     expect(within(sessions).getAllByRole('region').map((group) => group.getAttribute('aria-label'))).toEqual(['beta', 'alpha', '终端'])
     const rows = within(within(sessions).getByRole('region', { name: 'alpha' })).getAllByRole('button', { name: /^空闲/ })
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('新会话'), expect.stringContaining('Claude 会话')])
+  })
+
+  it('selects the session last used on this host after visiting another host', async () => {
+    twoWorkspaces()
+    const first = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(sessionRow(/^空闲\s*另一个/))
+    first.unmount()
+    // 另一台主机成了服务端记下的最后位置。
+    cacheWorkbenchSession({ host_id: 'other', workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
+    vi.mocked(api.workbenchSession).mockResolvedValueOnce({ session: { host_id: 'other', workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' } })
+    render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(sessionRow(/^空闲\s*另一个/)).toHaveAttribute('aria-current', 'true'))
   })
 
   it('collapses a workspace group on this device and expands it again', async () => {

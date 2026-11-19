@@ -3,7 +3,9 @@ import type { Snapshot } from '../types'
 import {
   applyAttachWindowForm,
   matchWorkbenchLocation,
+  rememberHostLocation,
   shouldRestoreWorkbenchSession,
+  workbenchLocationFromSession,
   workbenchWindowForm,
   WORKBENCH_SIDEBAR_KEY,
 } from './workbenchSession'
@@ -57,6 +59,23 @@ describe('workbenchWindowForm', () => {
     expect(localStorage.getItem(WORKBENCH_SIDEBAR_KEY)).toBe('true')
     applyAttachWindowForm('mobile')
     expect(localStorage.getItem(WORKBENCH_SIDEBAR_KEY)).toBeNull()
+  })
+})
+
+describe('workbenchLocationFromSession', () => {
+  it('prefers the saved session of this host, else the location this device last used there', () => {
+    localStorage.clear()
+    rememberHostLocation({ host_id: 'hst_a', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1' })
+    expect(workbenchLocationFromSession({ host_id: 'hst_a', workspace_id: 'w1' }, 'hst_a')).toEqual({ host_id: 'hst_a', workspace_id: 'w1', tab_id: undefined, pane_id: undefined })
+    expect(workbenchLocationFromSession({ host_id: 'hst_b', workspace_id: 'w9' }, 'hst_a')).toEqual({ host_id: 'hst_a', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1' })
+    expect(workbenchLocationFromSession(null, 'hst_c')).toBeNull()
+  })
+
+  it('ignores a malformed remembered location', () => {
+    for (const value of ['{', '"w1"', '{"workspace_id":3}']) {
+      localStorage.setItem('herdrx.workbench-location.hst_bad', value)
+      expect(workbenchLocationFromSession(null, 'hst_bad')).toBeNull()
+    }
   })
 })
 
