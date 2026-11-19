@@ -197,6 +197,10 @@ func (s *SSHServer) handleSession(newChannel ssh.NewChannel, isPairedAtAuth bool
 			status = ServeLaunchers(context.Background(), channel)
 		case "agents":
 			status = ServeAgents(context.Background(), channel)
+		case "dirs":
+			if err := ServeDirs(channel, channel); err != nil {
+				status = 1
+			}
 		default:
 			command, err := executableCommand(spec, latest.HerdrBin)
 			if err != nil {

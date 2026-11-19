@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/store"
@@ -41,6 +42,8 @@ type sessionTestEndpoint struct {
 	processErr      error
 	processSequence []string
 	beforeSend      func()
+	listed          []dirlist.Request
+	listErr         error
 }
 
 // newSessionTestEndpoint answers like a fresh pane whose zsh opened in the

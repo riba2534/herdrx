@@ -13,6 +13,7 @@ import (
 
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/config"
+	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/secure"
@@ -375,6 +376,19 @@ func (h *sharedHandle) Agents(ctx context.Context) (launchers.AgentsResult, erro
 		return launchers.AgentsUnsupported(launchers.ReasonUnsupportedAgent), nil
 	}
 	value, err := endpoint.Agents(ctx)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+// Directories forwards the optional directory listing the same way.
+func (h *sharedHandle) Directories(ctx context.Context, request dirlist.Request) (dirlist.Result, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.DirectoryEndpoint)
+	if !ok {
+		return dirlist.Unsupported(dirlist.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.Directories(ctx, request)
 	if ctx.Err() == nil && isTransportError(err) {
 		h.invalidate()
 	}

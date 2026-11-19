@@ -55,7 +55,7 @@ func serveLoginShellSSH(conn net.Conn, config *ssh.ServerConfig) {
 				}
 				_ = request.Reply(true, nil)
 				command := exec.Command("/bin/sh", "-c", payload.Command)
-				command.Stdout, command.Stderr = channel, channel.Stderr()
+				command.Stdin, command.Stdout, command.Stderr = channel, channel, channel.Stderr()
 				command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 				status := uint32(0)
 				var exit *exec.ExitError
