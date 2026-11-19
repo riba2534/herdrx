@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/herdr"
@@ -499,6 +500,40 @@ func TestTranscriptIncrementalPollCarriesOnlyTheCursor(t *testing.T) {
 	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=sess-token&before=prev-1"), "", nil, 200)
 	if endpoint.request.Before != "prev-1" || endpoint.request.Cursor != "" {
 		t.Fatalf("reverse request = %+v", endpoint.request)
+	}
+}
+
+// 已绑定会话的续读复用最近一次 snapshot；不带 session 的请求每次现取并刷新它，过期后续读也现取。
+func TestTranscriptSessionReadsReuseARecentSnapshot(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", ""),
+		page:     herdr.TranscriptPage{Supported: true, Messages: []agentlog.Record{}, Candidates: []agentlog.Candidate{}},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c1"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&before=b1"), "", nil, 200)
+	if endpoint.snapshots != 1 {
+		t.Fatalf("snapshots = %d, want the open's snapshot reused", endpoint.snapshots)
+	}
+
+	endpoint.snapshot = agentPane(agentlog.AgentClaude, "/srv/moved", "")
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c2"), "", nil, 200)
+	if endpoint.snapshots != 2 || endpoint.scope.CWD != "/srv/moved" {
+		t.Fatalf("snapshots = %d, scope = %+v; want the open to refresh the cache", endpoint.snapshots, endpoint.scope)
+	}
+
+	cache := &fixture.api.transcriptSnapshots
+	cache.mu.Lock()
+	entry := cache.entries[fixture.host.ID]
+	entry.taken = entry.taken.Add(-transcriptSnapshotTTL - time.Second)
+	cache.entries[fixture.host.ID] = entry
+	cache.mu.Unlock()
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c3"), "", nil, 200)
+	if endpoint.snapshots != 3 {
+		t.Fatalf("snapshots = %d, want an expired snapshot refreshed", endpoint.snapshots)
 	}
 }
 

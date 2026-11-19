@@ -67,6 +67,8 @@ type API struct {
 	// sessionStarts deduplicates session starts by request_id (sessions.go).
 	launcherLists launcherCache
 	sessionStarts sessionStarts
+	// transcriptSnapshots lets session-bound transcript reads reuse a recent snapshot (transcript.go).
+	transcriptSnapshots transcriptSnapshots
 	// agentActivity orders the Agent overview by last activity (agents.go).
 	agentActivity agentActivity
 }
