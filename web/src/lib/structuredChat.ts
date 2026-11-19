@@ -466,7 +466,7 @@ export type StructuredChatSessionOptions = {
   fetchPage?: StructuredChatFetch
   /** 轮询间隔，默认契约值。 */
   pollMs?: number
-  /** 单次"追上增量"最多连取几页，避免服务端持续 has_more 时打满浏览器。 */
+  /** 单次"追上增量"或一次「加载更早」最多连取几页，避免服务端持续 has_more 时打满浏览器。 */
   maxCatchUpPages?: number
 }
 
@@ -713,6 +713,7 @@ export class StructuredChatSession {
     this.inFlight = true
     const stale = () => !this.running || generation !== this.generation || epoch !== authenticationGeneration() || login !== currentSessionID()
     let cursor = query.cursor
+    let before = query.before
     const session = query.session
     try {
       // 服务端触顶后 `has_more` 表示还有记录：立刻续取，而不是等下一个心跳。
@@ -723,7 +724,7 @@ export class StructuredChatSession {
           // 显式读取源只在用户选过时出现；请求里永远没有 `agent` / `cwd` / 路径。
           ...(this.source ? { source: this.source } : {}),
           ...(session ? { session } : this.manual ? { manual: true } : {}),
-          ...(query.before ? { before: query.before } : {}),
+          ...(before ? { before } : {}),
           ...(cursor ? { cursor } : {}),
           signal: controller.signal,
         })
@@ -732,8 +733,15 @@ export class StructuredChatSession {
         const merged = direction === 'earlier' ? prependStructuredChatPage(current, response) : applyStructuredChatPage(current, response)
         // 候选只在服务端给出时更新；「重选」回到列表时沿用上一次的候选，不必等一次往返。
         const candidates = response.candidates ?? (response.reset ? [] : this.snapshotValue.candidates)
-        if (direction === 'earlier') this.loadingEarlier = false
+        // 反向一页常常整页落在同一轮中间，只会并进顶上收起的工作组、看不出加载了什么：接着往前取到这一轮的提问。
+        const earlierMore = direction === 'earlier' && !response.reset && !!merged.previousCursor && page + 1 < this.maxCatchUpPages
+          && !response.messages.some((record) => record.role === 'user')
+        if (direction === 'earlier' && !earlierMore) this.loadingEarlier = false
         this.publish(merged, '', candidates)
+        if (earlierMore) {
+          before = merged.previousCursor
+          continue
+        }
         // 不带游标的首页和 reset 页是反向读的尾部窗口，`has_more` 说的是「还有更早」，不用续取。
         if (direction === 'earlier' || !cursor || response.reset || !response.has_more || !response.next_cursor) return
         cursor = response.next_cursor
