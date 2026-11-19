@@ -344,7 +344,24 @@ func (s *workbenchSession) sendSnapshot() error {
 	s.updateGeometrySnapshot(snapshot)
 	s.events.observe(snapshot)
 	s.refreshViewports()
-	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": snapshot, "at": time.Now().UTC()})
+	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": snapshot, "seen": s.seenRounds(ctx), "at": time.Now().UTC()})
+}
+
+// seenRounds maps each pane of this host to the state_change_seq the user last
+// looked at in the Web client, so the page shows those finished rounds as idle.
+// A failed read only leaves Herdr's own status on screen.
+func (s *workbenchSession) seenRounds(ctx context.Context) map[string]int64 {
+	seen := make(map[string]int64)
+	markers, err := s.api.store.AgentSeenForUser(ctx, s.owner)
+	if err != nil {
+		return seen
+	}
+	for _, marker := range markers {
+		if marker.HostID == s.hostID {
+			seen[marker.PaneID] = marker.StateChangeSeq
+		}
+	}
+	return seen
 }
 
 func (s *workbenchSession) invalidateEndpoint() {
