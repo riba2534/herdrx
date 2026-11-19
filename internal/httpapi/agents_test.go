@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +115,7 @@ type overviewResponse struct {
 	Agents []struct {
 		HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
 		StateChangeSeq                                                                          int64
+		WorkspaceIndex                                                                          int
 	}
 	Terminals []struct {
 		HostID, PaneID, WorkspaceLabel, Label, Title string
@@ -140,6 +142,7 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 			HostName       string `json:"host_name"`
 			PaneID         string `json:"pane_id"`
 			WorkspaceLabel string `json:"workspace_label"`
+			WorkspaceIndex int    `json:"workspace_index"`
 			TabLabel       string `json:"tab_label"`
 			Agent          string `json:"agent"`
 			Label          string `json:"label"`
@@ -173,7 +176,8 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 		out.Agents = append(out.Agents, struct {
 			HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
 			StateChangeSeq                                                                          int64
-		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Label, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq})
+			WorkspaceIndex                                                                          int
+		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Label, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq, agent.WorkspaceIndex})
 	}
 	for _, terminal := range raw.Terminals {
 		out.Terminals = append(out.Terminals, struct{ HostID, PaneID, WorkspaceLabel, Label, Title string }{terminal.HostID, terminal.PaneID, terminal.WorkspaceLabel, terminal.Label, terminal.Title})
@@ -207,9 +211,12 @@ func TestAgentOverviewSortsAndComputesAttention(t *testing.T) {
 		herdr.Agent{Agent: "claude", AgentStatus: "done", PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1", StateChangeSeq: 7, CWD: "/srv/agent"},
 		herdr.Agent{Agent: "claude", AgentStatus: "done", PaneID: "w1:p3", WorkspaceID: "w1", TabID: "w1:t1", StateChangeSeq: 5},
 	)}
-	f.pool.endpoints["host-b"] = agentsTestEndpoint{snapshot: agentSnapshot(
+	moved := agentSnapshot(
 		herdr.Agent{Agent: "codex", AgentStatus: "blocked", PaneID: "w2:p9", WorkspaceID: "w2", TabID: "w2:t1", StateChangeSeq: 1},
-	)}
+	)
+	// 在 Herdr 里把 w2 挪到了最前面。
+	slices.Reverse(moved.Workspaces)
+	f.pool.endpoints["host-b"] = agentsTestEndpoint{snapshot: moved}
 	ctx := context.Background()
 	// w1:p3 已看到当前这一轮；w1:p2 只看过上一轮，仍是完成未看。
 	if err := f.db.MarkAgentSeen(ctx, f.owner, "host-a", "w1:p3", 5); err != nil {
@@ -238,6 +245,9 @@ func TestAgentOverviewSortsAndComputesAttention(t *testing.T) {
 	}
 	if got.Agents[3].CWD != "/srv/pane" {
 		t.Fatalf("cwd should fall back to the pane: %+v", got.Agents[3])
+	}
+	if got.Agents[0].WorkspaceIndex != 0 || got.Agents[1].WorkspaceIndex != 0 || got.Agents[2].WorkspaceIndex != 1 {
+		t.Fatalf("workspace_index should be the position in Herdr's workspace list: %+v", got.Agents)
 	}
 	if f.pool.calls != 0 {
 		t.Fatalf("overview called %d Herdr methods", f.pool.calls)

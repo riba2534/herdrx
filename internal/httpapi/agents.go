@@ -30,6 +30,7 @@ type agentOverviewItem struct {
 	WorkspaceID    string `json:"workspace_id"`
 	TabID          string `json:"tab_id"`
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
+	WorkspaceIndex int    `json:"workspace_index"` // Position in Herdr's workspace list, the order the desktop sidebar shows.
 	TabLabel       string `json:"tab_label,omitempty"`
 	Agent          string `json:"agent"`
 	Name           string `json:"name,omitempty"`
@@ -183,8 +184,10 @@ func agentOverviewConnectError(ctx context.Context, err error) string {
 
 func hostAgentItems(host store.Host, snapshot herdr.Snapshot, panes map[string]herdr.Pane, seen map[string]store.AgentSeen) []agentOverviewItem {
 	workspaces := make(map[string]herdr.Workspace, len(snapshot.Workspaces))
-	for _, workspace := range snapshot.Workspaces {
+	workspaceIndexes := make(map[string]int, len(snapshot.Workspaces))
+	for index, workspace := range snapshot.Workspaces {
 		workspaces[workspace.ID] = workspace
+		workspaceIndexes[workspace.ID] = index
 	}
 	tabs := make(map[string]herdr.Tab, len(snapshot.Tabs))
 	for _, tab := range snapshot.Tabs {
@@ -205,7 +208,7 @@ func hostAgentItems(host store.Host, snapshot herdr.Snapshot, panes map[string]h
 		items = append(items, agentOverviewItem{
 			HostID: host.ID, HostName: host.Name, PaneID: agent.PaneID,
 			WorkspaceID: agent.WorkspaceID, TabID: agent.TabID,
-			WorkspaceLabel: workspace.Label, TabLabel: tab.Label,
+			WorkspaceLabel: workspace.Label, WorkspaceIndex: workspaceIndexes[agent.WorkspaceID], TabLabel: tab.Label,
 			Agent: agent.Agent, Name: agent.Name, Label: pane.Label, Title: pane.TerminalTitleStripped,
 			AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, CWD: cwd,
 			Attention:       agentstate.Classify(agent.AgentStatus, agent.StateChangeSeq, seenSeq),
