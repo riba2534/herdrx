@@ -5,6 +5,7 @@ import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { useConfirm } from '../components/useConfirm'
 import { Button, EmptyState, StatusDot } from '../components/ui'
+import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { callHost } from '../lib/hostCall'
 import { agentAttentionLabels, overviewTitle } from '../lib/labels'
@@ -70,7 +71,7 @@ function TaskRow({ task, showHost, onOpen, onMenu }: { task: Task; showHost: boo
         onMenu(task, { x: event.clientX, y: event.clientY })
       }}
     >
-      {agent ? <StatusDot status={agent.agent_status}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
+      {agent ? <StatusDot status={overviewStatus(agent)}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
       <span className="task-row-text"><strong>{title}</strong>{place && <small>{place}</small>}</span>
       {agent && agent.attention !== 'seen' && <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>}
     </button>

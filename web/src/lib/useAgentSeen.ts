@@ -18,10 +18,13 @@ function useDocumentVisible() {
 
 // useAgentSeen records the Web read marker for agents whose pane is on screen
 // while the page is visible. It only writes herdrx's own marker; it never calls
-// Herdr, and nothing is sent when the page is hidden or being left.
-export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] | undefined, agents: readonly SeenAgent[] | undefined) {
+// Herdr, and nothing is sent when the page is hidden or being left. onSeen hears
+// each round as it is marked, before the server's next snapshot carries it.
+export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] | undefined, agents: readonly SeenAgent[] | undefined, onSeen?: (paneID: string, seq: number) => void) {
   const visible = useDocumentVisible()
   const sent = useRef(new Map<string, number>())
+  const seenHandler = useRef(onSeen)
+  seenHandler.current = onSeen
   const onScreen = new Set(visiblePaneIDs)
   const targets = (agents || []).filter((agent) => onScreen.has(agent.pane_id)).map((agent) => ({ paneID: agent.pane_id, seq: agent.state_change_seq || 0 }))
   const latest = useRef(targets)
@@ -36,6 +39,7 @@ export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] |
         // Exact match: Herdr restarts its counter at 0, so a lower value is a new run.
         if (sent.current.get(sentKey) === seq) continue
         sent.current.set(sentKey, seq)
+        seenHandler.current?.(paneID, seq)
         // Best effort: a failed mark is retried the next time the pane is seen.
         void (async () => {
           try { await api.markAgentSeen(hostID, paneID, seq) }

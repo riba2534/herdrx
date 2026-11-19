@@ -79,6 +79,20 @@ describe('useAgentSeen', () => {
     expect(api.markAgentSeen).toHaveBeenCalledTimes(2)
   })
 
+  it('tells the page about each round as it is marked', async () => {
+    const onSeen = vi.fn()
+    const { rerender } = renderHook<void, Props>(({ panes, agents }: Props) => useAgentSeen('h1', panes, agents, onSeen), {
+      initialProps: { panes: ['p1'], agents: [{ pane_id: 'p1', state_change_seq: 4 }] },
+    })
+    await act(async () => { vi.advanceTimersByTime(999) })
+    expect(onSeen).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(onSeen).toHaveBeenCalledWith('p1', 4)
+    rerender({ panes: ['p1'], agents: [{ pane_id: 'p1', state_change_seq: 4 }] })
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(onSeen).toHaveBeenCalledTimes(1)
+  })
+
   it('does nothing without an on-screen agent', async () => {
     renderHook(() => useAgentSeen('h1', ['p1'], [{ pane_id: 'p2', state_change_seq: 3 }]))
     await act(async () => { vi.advanceTimersByTime(3000) })

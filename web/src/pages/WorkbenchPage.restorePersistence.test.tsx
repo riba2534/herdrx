@@ -4,7 +4,7 @@ import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
-import type { Snapshot } from '../types'
+import type { SeenRounds, Snapshot } from '../types'
 
 const snapshot: Snapshot = {
   protocol: 1, version: 'test', focused_workspace_id: 'w1', focused_tab_id: 't1', focused_pane_id: 'p1',
@@ -15,7 +15,7 @@ const snapshot: Snapshot = {
   layouts: [],
 }
 vi.mock('../lib/workbench', () => ({ WorkbenchClient: class {
-  onSnapshot(handler: (snapshot: Snapshot) => void) { handler(snapshot); return () => {} }
+  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds) => void) { handler(snapshot, {}); return () => {} }
   onState(handler: (state: string) => void) { handler('ready'); return () => {} }
   onEpoch() { return () => {} }
   connect() {}

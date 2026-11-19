@@ -69,6 +69,9 @@ describe('AgentsPage', () => {
     fireEvent.click(toggle)
     expect(screen.getByText('opencode')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '已看或空闲 · 2' })).toHaveAttribute('aria-expanded', 'true')
+    // A finished round the user has looked at shows idle; an unseen one keeps the check.
+    expect(within(screen.getByRole('link', { name: /amp/ })).getByRole('img', { name: '空闲' })).toBeInTheDocument()
+    expect(within(rows[1]).getByRole('img', { name: '已完成' })).toBeInTheDocument()
   })
 
   it('opens the pane deep link and lets a failed host be opened', async () => {

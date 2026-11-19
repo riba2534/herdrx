@@ -4,6 +4,7 @@ import { AppearanceToggle } from '../components/AppearanceToggle'
 import { BrandLogo } from '../components/Brand'
 import { followLink, syncAppBadge } from '../components/AgentOverviewLink'
 import { Button, EmptyState, StatusDot } from '../components/ui'
+import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { useCompactLayout } from '../lib/displayPreferences'
 import { agentAttentionLabels } from '../lib/labels'
@@ -30,7 +31,7 @@ function AgentRow({ agent }: { agent: AgentOverviewItem }) {
   const url = agentPaneURL(agent.host_id, agent.pane_id)
   return <li>
     <a className={`agent-item agent-item-${agent.attention}`} href={url} onClick={followLink(url)}>
-      <StatusDot status={agent.agent_status}/>
+      <StatusDot status={overviewStatus(agent)}/>
       <span className="agent-item-main">
         <span className="agent-item-heading"><strong>{name}</strong>{agent.title && agent.title !== name && <span className="agent-item-title">{agent.title}</span>}</span>
         <small>{agent.host_name}{location && ` · ${location}`}{folder && <span className="agent-item-cwd" data-tooltip={agent.cwd}> · {folder}</span>}</small>

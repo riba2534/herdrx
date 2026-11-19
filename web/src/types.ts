@@ -146,6 +146,8 @@ export type Snapshot = {
   layouts: Layout[]
   agents: Agent[]
 }
+// pane_id → the state_change_seq this user last looked at in the Web client.
+export type SeenRounds = Record<string, number>
 
 export type Pagination = { offset: number; limit: number; next_offset: number; has_more: boolean }
 export type AdminUser = User & { disabled: boolean; created_at: string; active_sessions: number }

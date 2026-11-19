@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Snapshot } from '../types'
+import type { SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { clearPaneViewModes, readPaneViewMode } from '../lib/paneViewMode'
@@ -29,7 +29,7 @@ const snapshot: Snapshot = {
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot) => void) { handler(snapshot); return () => {} }
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds) => void) { handler(snapshot, {}); return () => {} }
     onState(handler: (state: string, message?: string, retryAt?: number) => void) { handler(connection.state, connection.message, connection.retryAt); return () => {} }
     onEpoch() { return () => {} }
     connect() {}

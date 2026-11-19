@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Pane, Snapshot } from '../types'
+import type { Pane, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
@@ -10,16 +10,16 @@ import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/wo
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 
-const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot) => void> }))
+const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds) => void> }))
 let snapshot: Snapshot
 
 vi.mock('../lib/workbench', () => ({
   createClientID: () => crypto.randomUUID(),
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot) => void) {
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds) => void) {
       snapshotListeners.push(handler)
-      handler(snapshot)
+      handler(snapshot, {})
       return () => { snapshotListeners.splice(snapshotListeners.indexOf(handler), 1) }
     }
     onState(handler: (state: string) => void) { handler('ready'); return () => {} }
@@ -70,7 +70,7 @@ const phone = () => vi.stubGlobal('matchMedia', () => ({ matches: true, addEvent
 
 function publish(next: Snapshot) {
   snapshot = next
-  act(() => snapshotListeners.forEach((listener) => listener(next)))
+  act(() => snapshotListeners.forEach((listener) => listener(next, {})))
 }
 
 beforeEach(() => {

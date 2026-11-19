@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import type { Layout, Snapshot } from '../types'
+import type { Layout, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
@@ -14,7 +14,7 @@ const { call, connection, retryNow, snapshotListeners, paneInput } = vi.hoisted(
   call: vi.fn().mockResolvedValue({}),
   connection: { state: 'ready' as string, message: '', retryAt: 0 },
   retryNow: vi.fn(),
-  snapshotListeners: [] as Array<(value: Snapshot) => void>,
+  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds) => void>,
   // 辅助键栏把字节交给终端面板注册进来的发送函数；这里替身记录收到的原始字节。
   paneInput: [] as string[],
 }))
@@ -39,9 +39,9 @@ const snapshot: Snapshot = {
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot) => void) {
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds) => void) {
       snapshotListeners.push(handler)
-      handler(snapshot)
+      handler(snapshot, {})
       return () => {
         const index = snapshotListeners.indexOf(handler)
         if (index >= 0) snapshotListeners.splice(index, 1)
@@ -143,7 +143,7 @@ async function waitForRestoredWorkbench() {
 }
 
 function emitSnapshot(value: Snapshot = snapshot) {
-  for (const handler of snapshotListeners) handler(value)
+  for (const handler of snapshotListeners) handler(value, {})
 }
 
 const savedW2 = { host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', device_id: 'phone-1', client_class: 'mobile' as const }
@@ -375,6 +375,30 @@ describe('workbench sidebar context menus', () => {
     expect(within(sidebar).queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
   })
 
+  it('shows a finished round the user has seen as idle, up through its tab and workspace', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const finished: Snapshot = {
+      ...snapshot,
+      workspaces: snapshot.workspaces.map((workspace) => workspace.workspace_id === 'w1' ? { ...workspace, agent_status: 'done' } : workspace),
+      tabs: snapshot.tabs.map((tab) => tab.tab_id === 'w1:t2' ? { ...tab, agent_status: 'done' } : tab),
+      panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p2' ? { ...pane, agent_status: 'done' } : pane),
+      agents: [...snapshot.agents, { name: 'agent3', agent: 'claude', agent_status: 'done', pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2', focused: false, state_change_seq: 6 }],
+    }
+    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
+    const dots = () => [
+      within(sidebar).getByRole('button', { name: /agent3/ }),
+      within(sidebar).getByRole('button', { name: /alpha/ }),
+      document.querySelectorAll('.tab-select')[1] as HTMLElement,
+    ].map((row) => row.querySelector('.status-dot')?.getAttribute('aria-label'))
+    // The marker is for an earlier round: Herdr's status stays.
+    act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 5 }) })
+    expect(dots()).toEqual(['已完成', '已完成', '已完成'])
+    act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 6 }) })
+    expect(dots()).toEqual(['空闲', '空闲', '空闲'])
+    expect(call).not.toHaveBeenCalledWith('pane.focus', expect.anything())
+  })
+
   it('orders the switcher from workspace down to Agent', async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
@@ -410,10 +434,10 @@ describe('workbench composer', () => {
     await screen.findByRole('button', { name: /agent1/ })
     // 别的 pane 在等选择时不在当前 pane 上出卡片。
     expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument()
-    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent_status: 'blocked' } : pane) })))
+    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent_status: 'blocked' } : pane) }, {})))
     expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
     expect(api.paneDialog).toHaveBeenCalledWith('host', 'w1:p1', expect.anything())
-    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, agent_status: 'working' })) })))
+    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, agent_status: 'working' })) }, {})))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument())
   })
 

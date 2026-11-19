@@ -26,6 +26,7 @@ import { DisplaySettings, DisplayToolbar } from '../components/DisplayControls'
 import { AppearanceToggle } from '../components/AppearanceToggle'
 import { AgentBadgeSync, AgentOverviewLink, followLink } from '../components/AgentOverviewLink'
 import { useAgentSeen } from '../lib/useAgentSeen'
+import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
@@ -41,7 +42,7 @@ import { readWorkbenchSession, useWorkbenchSessionPersistence } from '../lib/wor
 import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspaceBranchText, workspaceGroupHasChildren, workspaceGroupKey, workspaceRepoKey } from '../lib/workspaceGroups'
 import { useWorkspaceBranches } from '../lib/useWorkspaceBranches'
 import { terminalThemes } from '../lib/themes'
-import type { Agent, HostAgentsResult, Host, HostAgent, Layout, Pane, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
+import type { Agent, HostAgentsResult, Host, HostAgent, Layout, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
 
 
 type ContextTarget =
@@ -68,7 +69,11 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const hostTabsRef = useRef<HTMLElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const [tabOverflow, setTabOverflow] = useState({ left: false, right: false })
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [herdrSnapshot, setHerdrSnapshot] = useState<Snapshot | null>(null)
+  // 看过的一轮显示为空闲：服务端标记随快照下发，本页刚标记的先在本地生效，不等下一份快照。
+  const [seenRounds, setSeenRounds] = useState<SeenRounds>({})
+  const [pageSeen, setPageSeen] = useState<SeenRounds>({})
+  const snapshot = useMemo(() => herdrSnapshot && withSeenRounds(herdrSnapshot, [seenRounds, pageSeen]), [herdrSnapshot, seenRounds, pageSeen])
   const [connection, setConnection] = useState('connecting')
   const [message, setMessage] = useState('')
   const [retryAt, setRetryAt] = useState(0)
@@ -395,8 +400,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
   useEffect(() => {
     void api.host(hostID).then((result) => setHost(result.host)).catch((reason) => setMessage(reason instanceof Error ? reason.message : '无法读取主机'))
-    const offSnapshot = client.onSnapshot((nextSnapshot) => {
-      setSnapshot(nextSnapshot)
+    const offSnapshot = client.onSnapshot((nextSnapshot, seen) => {
+      setHerdrSnapshot(nextSnapshot)
+      setSeenRounds(seen)
       for (const agent of nextSnapshot.agents) {
         const previous = previousStatuses.current.get(agent.pane_id)
         if (previous && previous !== agent.agent_status && (agent.agent_status === 'blocked' || agent.agent_status === 'done') && document.visibilityState !== 'visible') {
@@ -1089,7 +1095,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const zoomed = !mobile && Boolean(layout?.zoomed)
   // Web UI 模式和手机一样一次只看一个 pane。
   const visiblePanes = mobile || zoomed || uiMode ? panes?.filter((pane) => pane.pane_id === paneID) : panes
-  useAgentSeen(hostID, visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents)
+  useAgentSeen(hostID, visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }))
   // Take over the pane Herdr zooms, also when its zoom moves to another pane;
   // picking a pane afterwards stays local, like every other selection here.
   const zoomTarget = layout?.zoomed ? layout.focused_pane_id : ''
@@ -1403,7 +1409,6 @@ function SwitcherGroup({ title, children }: { title: string; children: ReactNode
   return <section className="switcher-group"><h3>{title}</h3><div>{children}</div></section>
 }
 
-function statusPriority(status: string) { return ({ blocked: 5, done: 4, working: 3, idle: 2, unknown: 1 } as Record<string, number>)[status] || 0 }
 function tabName(tabs: Tab[], id: string) { return tabs.find((tab) => tab.tab_id === id)?.label || id }
 function currentLayout(snapshot: Snapshot | null, tabID: string): Layout | undefined { return snapshot?.layouts.find((layout) => layout.tab_id === tabID) }
 function paneStyle(layout: Layout, paneID: string) {
