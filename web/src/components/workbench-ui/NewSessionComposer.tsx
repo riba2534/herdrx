@@ -33,7 +33,16 @@ function preferredLauncher(hostID: string, launchers: Launcher[]) {
   return (launchers.find((item) => item.name === last) || launchers.find((item) => item.bypass) || launchers[0])?.name || 'claude'
 }
 
-/** 目录建议：当前 pane 的目录在前，然后是这台主机最近新建会话用过的，其余按快照顺序，去重。 */
+/** 工作区当前的目录：活动标签里有焦点的 pane，其次是同一标签、再其次是这个工作区里任何报了目录的 pane。 */
+function workspaceCwd(snapshot: Snapshot | null, workspaceID: string) {
+  const workspace = snapshot?.workspaces.find((item) => item.workspace_id === workspaceID)
+  if (!snapshot || !workspace) return undefined
+  const focused = snapshot.layouts.find((item) => item.tab_id === workspace.active_tab_id)?.focused_pane_id
+  const panes = snapshot.panes.filter((pane) => pane.workspace_id === workspaceID && pane.cwd)
+  return (panes.find((pane) => pane.pane_id === focused) || panes.find((pane) => pane.tab_id === workspace.active_tab_id) || panes[0])?.cwd
+}
+
+/** 目录建议：目标工作区（或当前 pane）的目录在前，然后是这台主机最近新建会话用过的，其余按快照顺序，去重。 */
 function cwdSuggestions(hostID: string, snapshot: Snapshot | null, first?: string) {
   const seen = new Set<string>()
   for (const cwd of [first, ...recentDirectories(hostID), ...(snapshot?.panes || []).map((pane) => pane.cwd)]) if (cwd?.startsWith('/')) seen.add(cwd)
@@ -166,8 +175,9 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   hosts?: Array<{ id: string; name: string }>
   onHostChange?: (hostID: string) => void
   snapshot: Snapshot | null
-  /** 默认放进这个工作区（新建标签）；为空时默认新建工作区。 */
+  /** 默认放进这个工作区（新建标签），目录默认取它当前的目录；为空时默认新建工作区。 */
   workspaceID: string
+  /** 没指定工作区、或工作区里取不到目录时的默认目录。 */
   defaultCwd?: string
   compact?: boolean
   onClose: () => void
@@ -178,7 +188,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const ids = { cwd: useId(), launcher: useId(), label: useId(), message: useId(), host: useId(), target: useId() }
   // 上一次提交用的编号和它对应的请求体。
   const request = useRef<{ id: string; body: string } | null>(null)
-  const suggestions = useMemo(() => cwdSuggestions(hostID, snapshot, defaultCwd), [hostID, snapshot, defaultCwd])
+  // 侧栏选中的 pane 在新建后就是上一个新会话，不能拿它当指定工作区的默认目录。
+  const suggestions = useMemo(() => cwdSuggestions(hostID, snapshot, workspaceCwd(snapshot, workspaceID) || defaultCwd), [hostID, snapshot, workspaceID, defaultCwd])
   const [cwd, setCwd] = useState(() => suggestions[0] || '')
   // 远程主机的主目录：列过一次目录后才知道，用来展开 ~。
   const [home, setHome] = useState('')

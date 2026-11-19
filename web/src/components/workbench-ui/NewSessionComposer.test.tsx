@@ -112,6 +112,27 @@ describe('NewSessionComposer', () => {
     expect(sentInput(1)).toMatchObject({ target: { kind: 'workspace' } })
   })
 
+  it('defaults to the directory of the given workspace, not the selected pane or the last new session', async () => {
+    localStorage.setItem('herdrx.recent-dirs.v1.host', JSON.stringify(['/opt/last-session']))
+    const pane = { agent_status: 'idle', focused: false, revision: 1 } as const
+    const two = {
+      ...snapshot,
+      workspaces: [...snapshot.workspaces, { workspace_id: 'w2', label: 'beta', number: 2, active_tab_id: 't2', agent_status: 'idle', focused: false, pane_count: 3, tab_count: 2 }],
+      layouts: [{ workspace_id: 'w2', tab_id: 't2', focused_pane_id: 'p6' }],
+      panes: [...snapshot.panes,
+        { ...pane, pane_id: 'p4', workspace_id: 'w2', tab_id: 't3', terminal_id: 'd', cwd: '/srv/beta-old' },
+        { ...pane, pane_id: 'p5', workspace_id: 'w2', tab_id: 't2', terminal_id: 'e', cwd: '/srv/beta/web' },
+        { ...pane, pane_id: 'p6', workspace_id: 'w2', tab_id: 't2', terminal_id: 'f', cwd: '/srv/beta' },
+      ],
+    } as Snapshot
+    open({ snapshot: two, workspaceID: 'w2', defaultCwd: '/opt/last-session' })
+    await screen.findByRole('radio', { name: /xcc/ })
+    expect(cwdField()).toHaveValue('/srv/beta')
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput()).toMatchObject({ cwd: '/srv/beta', target: { kind: 'tab', workspace_id: 'w2' } })
+  })
+
   it('starts from the message box: Enter starts on a computer, Return adds a line on a phone', async () => {
     const view = open()
     await screen.findByRole('radio', { name: /xcc/ })
