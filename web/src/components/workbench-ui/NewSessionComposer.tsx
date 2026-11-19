@@ -6,6 +6,7 @@ import { Button } from '../ui'
 import { APIError, api } from '../../lib/api'
 import { createClientID } from '../../lib/workbench'
 import type { Launcher, LaunchersResult, SessionAgent, Snapshot, StartSessionResult } from '../../types'
+import { DirectoryBrowser, DirectoryField, expandHome, recentDirectories, rememberDirectory } from './DirectoryField'
 import { rovingIndex, Segmented } from './Segmented'
 import './workbench-ui.css'
 
@@ -32,10 +33,10 @@ function preferredLauncher(hostID: string, launchers: Launcher[]) {
   return (launchers.find((item) => item.name === last) || launchers.find((item) => item.bypass) || launchers[0])?.name || 'claude'
 }
 
-/** 目录建议：当前 pane 的目录在前，其余按快照顺序去重。 */
-function cwdSuggestions(snapshot: Snapshot | null, first?: string) {
+/** 目录建议：当前 pane 的目录在前，然后是这台主机最近新建会话用过的，其余按快照顺序，去重。 */
+function cwdSuggestions(hostID: string, snapshot: Snapshot | null, first?: string) {
   const seen = new Set<string>()
-  for (const cwd of [first, ...(snapshot?.panes || []).map((pane) => pane.cwd)]) if (cwd?.startsWith('/')) seen.add(cwd)
+  for (const cwd of [first, ...recentDirectories(hostID), ...(snapshot?.panes || []).map((pane) => pane.cwd)]) if (cwd?.startsWith('/')) seen.add(cwd)
   return [...seen]
 }
 
@@ -62,7 +63,8 @@ type Failure = { text: string; location?: SessionLocation; actualCwd?: string }
 
 function validate(cwd: string, launcher: string, label: string, agent: SessionAgent): FieldErrors {
   const errors: FieldErrors = {}
-  if (!cwd.startsWith('/')) errors.cwd = '请填写远程主机上的绝对路径，以 / 开头。'
+  if (cwd === '~' || cwd.startsWith('~/')) errors.cwd = '还不知道远程主机的主目录：请点「浏览」选择，或填写以 / 开头的绝对路径。'
+  else if (!cwd.startsWith('/')) errors.cwd = '请填写远程主机上的绝对路径，以 / 开头。'
   else if (CONTROL.test(cwd)) errors.cwd = '目录不能包含换行或控制字符。'
   else if (new TextEncoder().encode(cwd).length > 4096) errors.cwd = '目录太长，最多 4096 字节。'
   if (!LAUNCHER_NAME.test(launcher)) errors.launcher = `${agent === 'claude' ? '启动器' : '启动命令'}只能包含字母、数字、点、下划线和连字符，最多 64 个字符。`
@@ -110,56 +112,6 @@ function failureFor(error: unknown, launcher: string, agent: SessionAgent): Fail
     case 'request_mismatch': return { fresh, text: '换了新的请求编号重新提交后仍然对不上。请返回后重新打开新建页面再试。' }
     default: return { fresh, text: error.message || '新建会话失败，请稍后重试。' }
   }
-}
-
-/** 目录输入：可自由填写，下方给出快照里出现过的目录。 */
-function CwdField({ id, value, suggestions, error, onChange }: { id: string; value: string; suggestions: string[]; error?: string; onChange: (value: string) => void }) {
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(-1)
-  const listID = useId()
-  // 输入的不是某条建议时按包含过滤；正好等于某条时列出其余的，供换一个目录。
-  const typed = value && !suggestions.includes(value)
-  const visible = suggestions.filter((path) => path !== value && (!typed || path.includes(value)))
-  const shown = open && visible.length > 0
-  const pick = (path: string) => { onChange(path); setOpen(false); setActive(-1) }
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (!visible.length) return
-      event.preventDefault()
-      setOpen(true)
-      setActive((current) => event.key === 'ArrowDown' ? (current + 1) % visible.length : current <= 0 ? visible.length - 1 : current - 1)
-    } else if (event.key === 'Enter' && shown && active >= 0) {
-      event.preventDefault()
-      pick(visible[active])
-    }
-  }
-  return <div className="console-combo">
-    <input
-      id={id}
-      className={`input console-input${error ? ' input-error' : ''}`}
-      role="combobox"
-      aria-expanded={shown}
-      aria-controls={listID}
-      aria-autocomplete="list"
-      aria-activedescendant={shown && active >= 0 ? `${listID}-${active}` : undefined}
-      aria-invalid={Boolean(error)}
-      aria-describedby={error ? `${id}-error` : undefined}
-      value={value}
-      placeholder="/home/user/project"
-      autoComplete="off"
-      autoCapitalize="off"
-      autoCorrect="off"
-      spellCheck={false}
-      onChange={(event) => { onChange(event.target.value); setOpen(true); setActive(-1) }}
-      onClick={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
-      onKeyDown={onKeyDown}
-    />
-    {shown && <ul id={listID} role="listbox" aria-label="最近用过的目录" className="console-combo-list">
-      {visible.map((path, index) => <li key={path} id={`${listID}-${index}`} role="option" aria-selected={index === active} className={index === active ? 'console-combo-active' : undefined} onPointerDown={(event) => event.preventDefault()} onClick={() => pick(path)}>{path}</li>)}
-    </ul>}
-    {error && <span className="field-error" id={`${id}-error`} role="alert">{error}</span>}
-  </div>
 }
 
 function LauncherTags({ launcher }: { launcher: Launcher }) {
@@ -226,8 +178,12 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const ids = { cwd: useId(), launcher: useId(), label: useId(), message: useId(), host: useId(), target: useId() }
   // 上一次提交用的编号和它对应的请求体。
   const request = useRef<{ id: string; body: string } | null>(null)
-  const suggestions = useMemo(() => cwdSuggestions(snapshot, defaultCwd), [snapshot, defaultCwd])
+  const suggestions = useMemo(() => cwdSuggestions(hostID, snapshot, defaultCwd), [hostID, snapshot, defaultCwd])
   const [cwd, setCwd] = useState(() => suggestions[0] || '')
+  // 远程主机的主目录：列过一次目录后才知道，用来展开 ~。
+  const [home, setHome] = useState('')
+  const [browsing, setBrowsing] = useState(false)
+  useEffect(() => setHome(''), [hostID])
   const workspaces = snapshot?.workspaces || []
   const [target, setTarget] = useState(workspaceID || NEW_WORKSPACE)
   const [launchers, setLaunchers] = useState<LaunchersState>({ phase: 'loading' })
@@ -268,7 +224,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
     event.preventDefault()
     if (busy || (claude && launchers.phase === 'loading')) return
     const name = (claude ? launcher : command).trim()
-    const directory = cwd.trim()
+    const directory = expandHome(cwd.trim(), home).replace(/(.)\/+$/, '$1')
     const next = validate(directory, name, label.trim(), agent)
     setErrors(next)
     const invalid = (['cwd', 'launcher', 'label'] as const).find((field) => next[field])
@@ -294,6 +250,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
       try {
         const result = await api.startSession(hostID, { request_id: requestID, ...input })
         rememberLauncher(hostID, result.launcher || name, agent)
+        rememberDirectory(hostID, directory)
         onStarted(result, claude ? message : '', requestID)
       } catch (error) {
         const failed = failureFor(error, name, agent)
@@ -317,6 +274,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const chooseAgent = (value: SessionAgent) => { setAgent(value); clearError('launcher'); setFailure(null) }
   const hint = launcherHint(launchers)
   const otherHosts = hosts.length > 1 && onHostChange
+  const typedCwd = expandHome(cwd.trim(), home)
+  const browseStart = typedCwd.startsWith('/') || typedCwd === '~' || typedCwd.startsWith('~/') ? typedCwd : ''
   return <section className={`new-session${compact ? ' new-session-compact' : ''}`} aria-labelledby={`${ids.message}-title`}>
     <header className="new-session-head">
       {compact && <button type="button" className="session-header-back" aria-label="返回" disabled={busy} onClick={onClose}><ChevronLeft size={22} aria-hidden="true"/></button>}
@@ -344,7 +303,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
           </div>}
           <div className="console-field new-session-wide">
             <label className="console-label" htmlFor={ids.cwd}>目录</label>
-            <CwdField id={ids.cwd} value={cwd} suggestions={suggestions} error={errors.cwd} onChange={(value) => { setCwd(value); clearError('cwd') }}/>
+            <DirectoryField id={ids.cwd} hostID={hostID} value={cwd} suggestions={suggestions} error={errors.cwd} onChange={(value) => { setCwd(value); clearError('cwd') }} onHome={setHome} onBrowse={() => setBrowsing(true)}/>
           </div>
           {claude ? <div className="console-field new-session-wide">
             <span className="console-label-row">
@@ -391,5 +350,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
         </span>}
       </div>}
     </Form>
+    {/* 放在表单外：弹窗里的 Esc 不能冒泡到表单，把整个新建页关掉。 */}
+    {browsing && <DirectoryBrowser hostID={hostID} start={browseStart} onHome={setHome} onPick={(path) => { setCwd(path); clearError('cwd'); setBrowsing(false) }} onClose={() => setBrowsing(false)}/>}
   </section>
 }

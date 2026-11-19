@@ -137,7 +137,11 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 
 .console-combo { position: relative; display: grid; gap: 6px; min-width: 0; }
 .console-combo .input.console-input { font-family: var(--console-font-mono); font-size: var(--console-font-code); }
-.console-combo-list { position: absolute; z-index: 2; top: 40px; left: 0; right: 0; max-height: 200px; margin: 0; padding: var(--console-space-1); overflow-y: auto; list-style: none; border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-card); box-shadow: var(--console-overlay-shadow); }
+.console-combo-row { display: flex; align-items: flex-start; gap: var(--console-space-2); min-width: 0; }
+.console-combo-input { position: relative; flex: 1 1 auto; min-width: 0; }
+.button.console-combo-browse { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 var(--console-space-3); border-radius: var(--console-radius-sm); }
+.new-session-compact .button.console-combo-browse { min-height: var(--console-tap); }
+.console-combo-list { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; right: 0; max-height: 200px; margin: 0; padding: var(--console-space-1); overflow-y: auto; list-style: none; border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-card); box-shadow: var(--console-overlay-shadow); }
 .console-combo-list li { padding: 6px 10px; border-radius: var(--console-radius-sm); color: var(--console-text); font: var(--console-font-code)/1.5 var(--console-font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .console-combo-list li:hover, .console-combo-list .console-combo-active { background: var(--console-raised); }
 .console-launchers { display: grid; gap: 2px; max-height: 216px; padding: var(--console-space-1); overflow-y: auto; border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-surface); }
@@ -157,6 +161,27 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 
 @media (pointer: coarse) {
   .console-link, .button.console-button, .console-launcher { min-height: var(--console-tap); }
+}
+
+/* 目录浏览弹窗渲染在 body 下，用全站配色。 */
+.directory-browser { display: flex; flex-direction: column; width: min(100%, 560px); }
+.directory-browser-bar { display: flex; align-items: center; gap: 4px; min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.directory-browser-crumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; color: var(--muted); }
+.directory-browser-crumbs button { flex: 0 0 auto; padding: 4px 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.directory-browser-crumbs button:nth-child(n+3)::before { content: '/'; margin-right: 3px; }
+.directory-browser-crumbs button:hover { background: var(--panel-strong); color: var(--text); }
+.directory-browser-crumbs button[aria-current] { color: var(--text); font-weight: 600; }
+.directory-browser-hidden { display: flex; align-items: center; gap: 6px; margin: 8px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.directory-browser-body { min-height: 160px; max-height: min(50vh, 420px); overflow-y: auto; }
+.directory-browser-list { margin: 0; padding: 0; list-style: none; }
+.directory-browser-list button { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.directory-browser-list button:hover, .directory-browser-list button:focus-visible { background: var(--accent-soft); }
+.directory-browser-list span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directory-browser-list small { color: var(--muted); font-size: 11px; }
+.directory-browser-problem { display: grid; justify-items: start; gap: 8px; color: var(--muted); font-size: 13px; }
+@media (pointer: coarse) {
+  .directory-browser-list button { min-height: 44px; }
+  .directory-browser .icon-button { width: 44px; height: 44px; }
 }
 @media (max-width: 767px) {
   .console-launcher-tags .console-tag { padding: 1px 6px; }

@@ -229,6 +229,23 @@ export type LaunchersResult = {
 export type StartSessionTarget = { kind: 'workspace' } | { kind: 'tab'; workspace_id: string }
 export type SessionAgent = 'claude' | 'codex'
 
+// POST /api/hosts/{id}/directories: the subdirectories of one directory on the
+// remote host, for the new-session picker. Only directory names come back.
+export type DirectoryEntry = { name: string; /** A symlink to a directory. */ link?: boolean }
+export type DirectoryListing = {
+  /** false when this host cannot list directories (an older Tailcat CLI, no python3, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'python_unavailable' | 'timeout' | 'read_failed'
+  /** The listed directory with symlinks resolved; empty when error is set. */
+  path: string
+  /** The remote home directory, for expanding ~. */
+  home: string
+  entries: DirectoryEntry[]
+  /** Only the first 1000 subdirectories are listed. */
+  truncated?: boolean
+  error?: 'bad_request' | 'home_unavailable' | 'not_found' | 'not_directory' | 'denied' | 'read_failed'
+}
+
 // GET /api/hosts/{id}/agents: which agent commands the host's login shell finds.
 export type HostAgent = { kind: string; name: string; command: string; installed: boolean }
 export type HostAgentsResult = {

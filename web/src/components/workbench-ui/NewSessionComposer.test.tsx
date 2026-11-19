@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LaunchersResult, Snapshot, StartSessionInput } from '../../types'
+import type { DirectoryListing, LaunchersResult, Snapshot, StartSessionInput } from '../../types'
 import { api, APIError } from '../../lib/api'
 import { launcherStorageKey, NewSessionComposer } from './NewSessionComposer'
 
 vi.mock('../../lib/api', () => ({
-  api: { launchers: vi.fn(), startSession: vi.fn() },
+  api: { launchers: vi.fn(), startSession: vi.fn(), directories: vi.fn() },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
   },
@@ -44,7 +44,9 @@ beforeEach(() => {
   localStorage.clear()
   vi.mocked(api.launchers).mockReset().mockResolvedValue(launchers)
   vi.mocked(api.startSession).mockReset().mockResolvedValue(result)
+  vi.mocked(api.directories).mockReset().mockResolvedValue({ supported: false, reason: 'unsupported_agent', path: '', home: '', entries: [] })
 })
+const listing = (path: string, names: string[], home = '/home/u'): DirectoryListing => ({ supported: true, path, home, entries: names.map((name) => ({ name })) })
 
 describe('NewSessionComposer', () => {
   it('lists the host launchers with their flags and defaults to the one used last on this host', async () => {
@@ -86,7 +88,7 @@ describe('NewSessionComposer', () => {
     open({ defaultCwd: undefined })
     const cwd = cwdField()
     fireEvent.change(cwd, { target: { value: '' } })
-    const options = within(screen.getByRole('listbox', { name: '最近用过的目录' })).getAllByRole('option')
+    const options = within(screen.getByRole('listbox', { name: '目录建议' })).getAllByRole('option')
     expect(options.map((option) => option.textContent)).toEqual(['/srv/app', '/home/user/notes'])
     fireEvent.keyDown(cwd, { key: 'ArrowDown' })
     fireEvent.keyDown(cwd, { key: 'ArrowDown' })
@@ -338,5 +340,79 @@ describe('NewSessionComposer', () => {
     fireEvent.change(screen.getByLabelText('启动命令'), { target: { value: 'codex' } })
     submit()
     expect(await screen.findByRole('alert')).toHaveTextContent('新终端里正在运行 tmux，不是 shell，没有输入启动命令')
+  })
+
+  it('suggests the directories this host started sessions in, and remembers the new one', async () => {
+    localStorage.setItem('herdrx.recent-dirs.v1.host', JSON.stringify(['/opt/recent']))
+    const handlers = open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.click(cwdField())
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').map((option) => option.textContent)).toEqual(['/opt/recent', '/home/user/notes'])
+    submit()
+    await waitFor(() => expect(handlers.onStarted).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(localStorage.getItem('herdrx.recent-dirs.v1.host')!)).toEqual(['/srv/app', '/opt/recent'])
+    expect(api.directories).not.toHaveBeenCalled()
+  })
+
+  it('completes a typed path from the subdirectories on the remote host', async () => {
+    vi.mocked(api.directories).mockResolvedValue(listing('/srv', ['app', 'lib', 'zoo']))
+    open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    const cwd = cwdField()
+    fireEvent.change(cwd, { target: { value: '/srv/l' } })
+    const option = await screen.findByRole('option', { name: '/srv/lib/' })
+    expect(api.directories).toHaveBeenCalledWith('host', { path: '/srv', hidden: false }, expect.anything())
+    fireEvent.click(option)
+    expect(cwd).toHaveValue('/srv/lib/')
+    await waitFor(() => expect(api.directories).toHaveBeenCalledWith('host', { path: '/srv/lib', hidden: false }, expect.anything()))
+    submit()
+    await waitFor(() => expect(sentInput().cwd).toBe('/srv/lib'))
+  })
+
+  it('expands ~ with the remote home it learned while completing', async () => {
+    vi.mocked(api.directories).mockResolvedValue(listing('/home/u', ['proj']))
+    open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.change(cwdField(), { target: { value: '~/p' } })
+    await screen.findByRole('option', { name: '~/proj/' })
+    fireEvent.change(cwdField(), { target: { value: '~/proj' } })
+    submit()
+    await waitFor(() => expect(sentInput().cwd).toBe('/home/u/proj'))
+  })
+
+  it('refuses ~ before the remote home is known', async () => {
+    open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.change(cwdField(), { target: { value: '~/proj' } })
+    submit()
+    expect(await screen.findByText(/还不知道远程主机的主目录/)).toBeInTheDocument()
+    expect(api.startSession).not.toHaveBeenCalled()
+  })
+
+  it('browses the remote host level by level and picks the resolved directory', async () => {
+    vi.mocked(api.directories).mockResolvedValueOnce(listing('/srv/app', ['src'])).mockResolvedValueOnce(listing('/srv/app/src', []))
+    const handlers = open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.click(screen.getByRole('button', { name: '浏览' }))
+    const dialog = await screen.findByRole('dialog', { name: '选择目录' })
+    expect(api.directories).toHaveBeenCalledWith('host', { path: '/srv/app', hidden: false }, expect.anything())
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'src' }))
+    expect(await within(dialog).findByText('这里没有子目录。')).toBeInTheDocument()
+    expect(api.directories).toHaveBeenLastCalledWith('host', { path: '/srv/app/src', hidden: false }, expect.anything())
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择此目录' }))
+    expect(cwdField()).toHaveValue('/srv/app/src')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(handlers.onClose).not.toHaveBeenCalled()
+  })
+
+  it('explains an old controlled host in the browser and keeps the typed directory', async () => {
+    open()
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.click(screen.getByRole('button', { name: '浏览' }))
+    const dialog = await screen.findByRole('dialog', { name: '选择目录' })
+    expect(await within(dialog).findByText(/herdrx update/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '选择此目录' })).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(cwdField()).toHaveValue('/srv/app')
   })
 })
