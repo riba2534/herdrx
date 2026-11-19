@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Workspace } from '../types'
+import type { Pane, Workspace } from '../types'
 import {
   branchesFromWorktreeList,
   gitWorkspaceFetchKey,
@@ -13,6 +13,7 @@ import {
   workspaceGroupKey,
   workspaceRepoParent,
   worktreeListEntries,
+  worktreeListWorkspaceIDs,
 } from './workspaceGroups'
 
 function workspace(partial: Partial<Workspace> & Pick<Workspace, 'workspace_id' | 'label' | 'number'>): Workspace {
@@ -255,7 +256,7 @@ describe('worktree.list branch join', () => {
   it('clears detached and missing checkouts while preserving another repository', () => {
     const other = workspace({ workspace_id: 'other', label: 'other', number: 9 })
     const result = { worktrees: [{ path: parent.worktree!.checkout_path, open_workspace_id: parent.workspace_id, branch: null }] }
-    const branches = replaceWorkspaceBranches({ w3: 'main', w5: 'feature/old', other: 'unrelated' }, result, [parent, child, other], 'w3')
+    const branches = replaceWorkspaceBranches({ w3: 'main', w5: 'feature/old', other: 'unrelated' }, result, [parent, child, other], 'w3', [])
     expect(branches).toEqual({ w3: '', w5: '', other: 'unrelated' })
     expect(workspaceBranchText({ ...parent, branch: 'stale-snapshot' }, branches)).toBe('')
   })
@@ -269,7 +270,7 @@ describe('worktree.list branch join', () => {
         { open_workspace_id: 'missing', path: '/tmp/ignored', branch: 'nope' },
         { open_workspace_id: 'w3', path: '/workspace/example', branch: '   ' },
       ],
-    }, [parent, child])
+    }, [parent, child], [])
     expect(branches).toEqual({
       w3: 'feat/overview-tps-m',
       w5: 'feat/codex-reset-credits',
@@ -278,5 +279,15 @@ describe('worktree.list branch join', () => {
     expect(workspaceBranchText(child, branches)).toBe('feat/codex-reset-credits')
     expect(workspaceBranchText(workspace({ workspace_id: 'w2', label: '~', number: 1, branch: ' leftover ' }))).toBe('leftover')
     expect(workspaceBranchText(workspace({ workspace_id: 'w1', label: '~', number: 1 }))).toBe('')
+  })
+
+  it('takes open_workspace_id only from a workspace with a pane inside the checkout', () => {
+    const notes = workspace({ workspace_id: 'w4', label: 'notes', number: 4 })
+    const result = { worktrees: [{ open_workspace_id: 'w4', path: '/workspace/herdrx', branch: 'feat/topic' }] }
+    const panes = (...cwds: string[]): Pane[] => cwds.map((cwd, index) => ({ pane_id: `w4:p${index}`, workspace_id: 'w4', tab_id: 'w4:t1', terminal_id: `term-${index}`, agent_status: 'idle', focused: false, revision: 1, cwd }))
+    expect(branchesFromWorktreeList(result, [notes], panes('/workspace/notes', '/workspace/herdrx-old'))).toEqual({})
+    expect(worktreeListWorkspaceIDs(result, [notes], panes('/workspace/notes'))).toEqual([])
+    expect(branchesFromWorktreeList(result, [notes], panes('/workspace/notes', '/workspace/herdrx/web'))).toEqual({ w4: 'feat/topic' })
+    expect(worktreeListWorkspaceIDs(result, [notes], [{ ...panes('/workspace/notes')[0], foreground_cwd: '/workspace/herdrx' }])).toEqual(['w4'])
   })
 })

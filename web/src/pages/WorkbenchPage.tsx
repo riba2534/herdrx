@@ -181,7 +181,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   // 侧栏正在拖动的工作区组，以及悬停的组和落在它前面还是后面。
   const [groupDrag, setGroupDrag] = useState<{ workspaceID: string; over?: string; after?: boolean } | null>(null)
   const [rightClickTargets, setRightClickTargets] = useState<Record<string, 'herdr' | 'pane'>>(() => loadRightClickTargets(hostID))
-  const { gitWorkspaces, workspaceBranches, refreshWorkspaceBranches } = useWorkspaceBranches(client, connection, snapshot?.workspaces || [])
+  const { gitWorkspaces, workspaceBranches, refreshWorkspaceBranches } = useWorkspaceBranches(client, connection, snapshot?.workspaces || [], snapshot?.panes || [])
   useFirstMessages(hostID, snapshot?.panes, connection === 'ready', setNotice)
   const previousStatuses = useRef(new Map<string, string>())
   const pushStatusRef = useRef<PushStatusCache['current']>(null)

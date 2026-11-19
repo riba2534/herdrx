@@ -1,4 +1,4 @@
-import type { Workspace } from '../types'
+import type { Pane, Workspace } from '../types'
 
 export type WorkspaceGroup = {
   key: string
@@ -149,29 +149,44 @@ export function worktreeListEntries(result: unknown): WorktreeListItem[] {
   return Array.isArray(result.worktrees) ? result.worktrees.filter(isRecord) : []
 }
 
-export function branchesFromWorktreeList(result: unknown, workspaces: Workspace[]): Record<string, string> {
+// Herdr fixes a workspace's Git source when the workspace is created and refreshes it
+// only while its own TUI is attached, so open_workspace_id may name a workspace that
+// has since left the checkout; trust it only when one of its panes is still inside.
+function workspaceInCheckout(workspace: Workspace, panes: Pane[], path: string): boolean {
+  if (workspace.worktree?.checkout_path === path) return true
+  const prefix = path.endsWith('/') ? path : `${path}/`
+  return panes.some((pane) => pane.workspace_id === workspace.workspace_id
+    && [pane.cwd, pane.foreground_cwd].some((cwd) => cwd === path || cwd?.startsWith(prefix)))
+}
+
+function checkoutWorkspace(item: WorktreeListItem, workspaces: Workspace[], panes: Pane[]): Workspace | undefined {
+  const path = item.path
+  if (typeof path !== 'string' || !path) return undefined
+  if (typeof item.open_workspace_id === 'string' && item.open_workspace_id) {
+    const byID = workspaces.find((workspace) => workspace.workspace_id === item.open_workspace_id)
+    if (byID && workspaceInCheckout(byID, panes, path)) return byID
+  }
+  return workspaces.find((workspace) => workspace.worktree?.checkout_path === path)
+}
+
+export function worktreeListWorkspaceIDs(result: unknown, workspaces: Workspace[], panes: Pane[]): string[] {
+  return worktreeListEntries(result).flatMap((item) => checkoutWorkspace(item, workspaces, panes)?.workspace_id || [])
+}
+
+export function branchesFromWorktreeList(result: unknown, workspaces: Workspace[], panes: Pane[]): Record<string, string> {
   const branches: Record<string, string> = {}
   for (const item of worktreeListEntries(result)) {
     // null is Git's detached HEAD: preserve it as an explicit empty value so
     // callers can clear an older cached branch instead of keeping it forever.
     const branch = item.branch === null ? '' : typeof item.branch === 'string' ? item.branch.trim() : undefined
     if (branch === undefined || (item.branch !== null && !branch)) continue
-    if (typeof item.open_workspace_id === 'string' && item.open_workspace_id) {
-      const byID = workspaces.find((workspace) => workspace.workspace_id === item.open_workspace_id)
-      if (byID) {
-        branches[byID.workspace_id] = branch
-        continue
-      }
-    }
-    if (typeof item.path === 'string' && item.path) {
-      const byPath = workspaces.find((workspace) => workspace.worktree?.checkout_path === item.path)
-      if (byPath) branches[byPath.workspace_id] = branch
-    }
+    const workspace = checkoutWorkspace(item, workspaces, panes)
+    if (workspace) branches[workspace.workspace_id] = branch
   }
   return branches
 }
 
-export function replaceWorkspaceBranches(current: Record<string, string>, result: unknown, workspaces: Workspace[], workspaceID: string): Record<string, string> {
+export function replaceWorkspaceBranches(current: Record<string, string>, result: unknown, workspaces: Workspace[], workspaceID: string, panes: Pane[]): Record<string, string> {
   const source = workspaces.find((workspace) => workspace.workspace_id === workspaceID)
   if (!source) return current
   const key = workspaceRepoKey(source)
@@ -180,7 +195,7 @@ export function replaceWorkspaceBranches(current: Record<string, string>, result
   // worktree.list is a complete repository listing; a missing checkout or a
   // detached HEAD must remove its previous branch without touching other repos.
   for (const workspace of scope) next[workspace.workspace_id] = ''
-  return { ...next, ...branchesFromWorktreeList(result, scope) }
+  return { ...next, ...branchesFromWorktreeList(result, scope, panes) }
 }
 
 export function workspaceBranchText(workspace: Workspace, branches?: Record<string, string>): string {
