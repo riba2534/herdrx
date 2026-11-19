@@ -11,10 +11,18 @@ function setVisibility(value: DocumentVisibilityState) {
   document.dispatchEvent(new Event('visibilitychange'))
 }
 
+let focused = true
+function setFocused(value: boolean) {
+  focused = value
+  window.dispatchEvent(new Event(value ? 'focus' : 'blur'))
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   visibility = 'visible'
+  focused = true
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => focused)
   vi.mocked(api.markAgentSeen).mockResolvedValue({ ok: true })
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(api.markAgentSeen).mockReset() })
@@ -55,6 +63,20 @@ describe('useAgentSeen', () => {
     await act(async () => { vi.advanceTimersByTime(5000) })
     expect(api.markAgentSeen).not.toHaveBeenCalled()
     await act(async () => { setVisibility('visible') })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledWith('h1', 'p1', 2)
+  })
+
+  it('waits while the window is unfocused and marks once it regains focus', async () => {
+    focused = false
+    renderHook(() => useAgentSeen('h1', ['p1'], [{ pane_id: 'p1', state_change_seq: 2 }]))
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(api.markAgentSeen).not.toHaveBeenCalled()
+    await act(async () => { setFocused(true) })
+    await act(async () => { vi.advanceTimersByTime(500); setFocused(false) })
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(api.markAgentSeen).not.toHaveBeenCalled()
+    await act(async () => { setFocused(true) })
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(api.markAgentSeen).toHaveBeenCalledWith('h1', 'p1', 2)
   })

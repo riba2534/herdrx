@@ -6,22 +6,32 @@ type SeenAgent = Pick<Agent, 'pane_id' | 'state_change_seq'>
 
 const SEEN_DEBOUNCE_MS = 1000
 
-function useDocumentVisible() {
-  const [visible, setVisible] = useState(() => document.visibilityState === 'visible')
+// Visible is not enough: a desktop window left open while the user is on the
+// phone would swallow every finish, so the window must also have focus.
+function useDocumentFocused() {
+  const read = () => document.visibilityState === 'visible' && document.hasFocus()
+  const [focused, setFocused] = useState(read)
   useEffect(() => {
-    const update = () => setVisible(document.visibilityState === 'visible')
+    const update = () => setFocused(read())
     document.addEventListener('visibilitychange', update)
-    return () => document.removeEventListener('visibilitychange', update)
+    window.addEventListener('focus', update)
+    window.addEventListener('blur', update)
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      window.removeEventListener('focus', update)
+      window.removeEventListener('blur', update)
+    }
   }, [])
-  return visible
+  return focused
 }
 
 // useAgentSeen records the Web read marker for agents whose pane is on screen
-// while the page is visible. It only writes herdrx's own marker; it never calls
-// Herdr, and nothing is sent when the page is hidden or being left. onSeen hears
-// each round as it is marked, before the server's next snapshot carries it.
+// while the page is visible and focused. It only writes herdrx's own marker; it
+// never calls Herdr, and nothing is sent when the page is hidden, unfocused or
+// being left. onSeen hears each round as it is marked, before the server's next
+// snapshot carries it.
 export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] | undefined, agents: readonly SeenAgent[] | undefined, onSeen?: (paneID: string, seq: number) => void) {
-  const visible = useDocumentVisible()
+  const visible = useDocumentFocused()
   const sent = useRef(new Map<string, number>())
   const seenHandler = useRef(onSeen)
   seenHandler.current = onSeen
