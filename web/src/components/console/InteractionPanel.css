@@ -56,8 +56,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 行按内容高度排：选项框是 overflow: hidden，不固定行高会被压进限高、自己裁掉，滚动区也就滚不动。 */
 .console-card-scroll {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   gap: var(--console-space-3);
   min-height: 0;

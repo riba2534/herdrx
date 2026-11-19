@@ -13,7 +13,8 @@
 // `claude`), starts the session once and the first message is sent exactly once
 // after Claude turns idle; Shell keeps the tab bar's new menu; a phone starts on
 // the task list, opens a session with a back button and a menu sheet, and
-// starts new sessions from the list; desktop 1280 and phone 390 widths have no
+// starts new sessions from the list; a question card taller than its limit
+// scrolls inside the card on a phone; desktop 1280 and phone 390 widths have no
 // horizontal overflow and single-line buttons.
 //
 //   HERDRX_UI_MODE_ARTIFACTS=/tmp/ui-mode node scripts/test-web-ui-mode.mjs   # with screenshots
@@ -34,6 +35,19 @@ const QA = [
   { id: 'u1', role: 'user', at: '2026-11-02T05:00:00.000Z', blocks: [{ type: 'text', text: '把 header 高度改成 44' }] },
   { id: 'a1', role: 'assistant', at: '2026-11-02T05:00:01.000Z', blocks: [{ type: 'text', text: '已改成 44，并补了一条回归测试：\n\n```sh\npnpm --dir web exec vitest run\n```\n' }] },
 ]
+// 选项带说明、超出手机卡片限高的提问；屏幕上另有自由填写和「直接聊」两项。
+const QUESTION = { question: '完成的会话在手机上没有提示，要怎么处理？', header: '完成提示', multiSelect: false, options: [
+  { label: '加焦点判断', description: '只有窗口真正获得焦点时才记为已看，电脑上开着的页面不会再吞掉手机上的完成提示。' },
+  { label: '只改自动化脚本', description: '代码不动，自动化页面改停在不渲染工作台的地址。' },
+  { label: '恢复对勾显示', description: '看过的已完成轮次仍显示对勾，不再显示为空闲圆圈。' },
+  { label: '先不处理', description: '这次只部署，不改已读逻辑，之后再看。' },
+] }
+const ASKED = [...QA, { id: 'a2', role: 'assistant', at: '2026-11-02T05:00:02.000Z', blocks: [{ type: 'tool-call', call_id: 'toolu_q1', name: 'AskUserQuestion', input: { questions: [QUESTION] } }] }]
+const QUESTION_DIALOG = { fingerprint: 'fp-q1', kind: 'question', title: QUESTION.question, lines: [QUESTION.question], options: [
+  ...QUESTION.options.map((option, index) => ({ index: index + 1, label: option.label, selected: index === 0 })),
+  { index: 5, label: 'Type something.', selected: false },
+  { index: 6, label: 'Chat about this', selected: false },
+] }
 const LAUNCHERS = { supported: true, launchers: [
   { name: 'cc', bypass: false, fullscreen: false, teammate: false },
   { name: 'xcc', bypass: true, fullscreen: true, teammate: true },
@@ -96,9 +110,13 @@ const server = createServer(async (req, res) => {
   }
   if (req.method === 'POST' && path === `/api/hosts/${HOST}/sessions`) return sendJSON(res, 200, await state.onSession(await readBody(req)))
   if (path === '/api/agents') return sendJSON(res, 200, overviewOf(state.snapshot))
-  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: null })
+  if (req.method === 'POST' && /^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog\/answer$/.test(path)) {
+    state.answers.push((await readBody(req)).option_index)
+    return sendJSON(res, 200, { ok: true })
+  }
+  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: state.question ? QUESTION_DIALOG : null })
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/transcript$/.test(path)) {
-    return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages: url.searchParams.get('cursor') ? [] : QA, next_cursor: 'c1', has_more: false })
+    return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages: url.searchParams.get('cursor') ? [] : state.question ? ASKED : QA, next_cursor: 'c1', has_more: false })
   }
   const json = path === '/api/bootstrap/status' ? { required: false } : path === '/api/me' ? { user: { id: 'ui-user', email: 'ui@example.test', display_name: 'UI', role: 'admin' }, csrf_token: 'ui-fixture', session_id: 'ui-session' } : path === '/api/me/workbench-session' ? { session: null } : path === '/api/hosts/' ? { hosts: [host] } : path === `/api/hosts/${HOST}/` ? { host } : null
   if (json) return sendJSON(res, 200, json)
@@ -112,7 +130,7 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
 
-async function fixture(browser, options, { appearance, launchers = LAUNCHERS, path = `/h/${HOST}` } = {}) {
+async function fixture(browser, options, { appearance, launchers = LAUNCHERS, path = `/h/${HOST}`, question = false } = {}) {
   const context = await browser.newContext(options)
   if (appearance) await context.addInitScript((value) => localStorage.setItem('herdrx.workbench-appearance.v1', value), appearance)
   const page = await context.newPage()
@@ -124,6 +142,8 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     launchers,
     launcherReads: 0,
     agentReads: 0,
+    question,
+    answers: [],
     onPrompt: async (paneID, body) => { prompts.push({ pane: paneID, ...body }); return { delivered: 'sent' } },
     onSession: async (body) => {
       sessions.push(body)
@@ -169,7 +189,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     })
   })
   await page.goto(`${base}${path}`)
-  return { context, page, messages, errors, prompts, sessions, push }
+  return { context, page, messages, errors, prompts, sessions, push, answers: state.answers }
 }
 
 async function withFixture(browser, options, settings, body) {
@@ -410,6 +430,18 @@ async function phone(browser, name) {
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
     })
   }
+  // 提问的选项超出卡片限高：在卡片里滚到最后一个选项，点得到。
+  await withFixture(browser, options, { path: '/agents', question: true }, async ({ page, answers }) => {
+    await page.getByText('Claude', { exact: true }).click()
+    const card = page.getByRole('group', { name: /^Claude 在问/ })
+    const last = card.getByRole('listitem').last().getByRole('button')
+    // 只滚卡片的滚动区，和手指一样；scrollIntoView 会连带滚动 overflow: hidden 的选项框，测不出被裁。
+    await card.locator('.console-card-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await expect(last).toBeInViewport()
+    await screenshot(page, `${name}-phone-390-question`)
+    await last.click()
+    await expect.poll(() => answers).toEqual([4])
+  })
   // 旧受控端列不出启动器：退回可编辑的 claude，并说明怎么升级。
   await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] }, path: `/h/${HOST}?new=1` }, async ({ page, sessions }) => {
     const page2 = composer(page)
