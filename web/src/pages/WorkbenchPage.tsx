@@ -84,6 +84,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   // 新建页面默认放进的工作区；空串是新建工作区。
   const [newSessionWorkspace, setNewSessionWorkspace] = useState('')
+  const [newSessionSeq, setNewSessionSeq] = useState(0)
   // 电脑上在标题栏就地打开终端的 pane；换了会话自然回到对话。
   const [uiTerminalPane, setUiTerminalPane] = useState('')
   // 新建会话后要选中的位置：接口结果可能先于包含它的快照到达，最多等 10 秒。
@@ -536,6 +537,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
       if (readWorkbenchMode() !== 'ui') writeWorkbenchMode('ui')
       setNewSessionWorkspace('')
+      setNewSessionSeq((value) => value + 1)
       setNewSessionOpen(true)
     }
     fromURL()
@@ -1050,7 +1052,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
     if (pane) openInShell(pane)
   }
-  const openNewSession = (targetWorkspace: string) => { setContextMenu(null); setSwitcherOpen(false); setNewSessionWorkspace(targetWorkspace); setNewSessionOpen(true) }
+  const openNewSession = (targetWorkspace: string) => { setContextMenu(null); setSwitcherOpen(false); setNewSessionWorkspace(targetWorkspace); setNewSessionSeq((value) => value + 1); setNewSessionOpen(true) }
   const selectSession = (pane: Pane) => {
     userPickedLocation.current = true
     setNewSessionOpen(false)
@@ -1306,7 +1308,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       </header>}
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
-      {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true, state: window.history.state ?? {} })} snapshot={snapshot} workspaceID={newSessionWorkspace} defaultCwd={activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
+      {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true, state: window.history.state ?? {} })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
         : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}

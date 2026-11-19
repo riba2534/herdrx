@@ -169,7 +169,7 @@ const NEW_WORKSPACE = ''
  * 重试不会重复建会话）；目录、启动器、位置、名称任何一项改了就换新编号；服务端明确拒绝、什么都
  * 没执行时也换新编号。首条消息由工作台在 Claude 就绪后发送。
  */
-export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot, workspaceID, defaultCwd, compact = false, onClose, onStarted, onOpenInShell }: {
+export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot, workspaceID, openSeq = 0, defaultCwd, compact = false, onClose, onStarted, onOpenInShell }: {
   hostID: string
   /** 可切换的主机；只有一台时不显示主机选择。 */
   hosts?: Array<{ id: string; name: string }>
@@ -177,6 +177,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   snapshot: Snapshot | null
   /** 默认放进这个工作区（新建标签），目录默认取它当前的目录；为空时默认新建工作区。 */
   workspaceID: string
+  /** 每次从入口打开加一：页面开着时又打开，位置和目录改回入口给的。 */
+  openSeq?: number
   /** 没指定工作区、或工作区里取不到目录时的默认目录。 */
   defaultCwd?: string
   compact?: boolean
@@ -285,6 +287,14 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const chooseAgent = (value: SessionAgent) => { setAgent(value); clearError('launcher'); setFailure(null) }
   // 换位置时目录跟着换成那个位置的默认目录。
   const chooseTarget = (value: string) => { setTarget(value); setCwd(cwdSuggestions(hostID, snapshot, value, defaultCwd)[0] || ''); clearError('cwd') }
+  // 又从入口打开时只改位置和目录，不重新挂载：已写的首条消息、启动器和名称都保留。
+  const openedSeq = useRef(openSeq)
+  useEffect(() => {
+    if (openedSeq.current === openSeq) return
+    openedSeq.current = openSeq
+    chooseTarget(workspaceID || NEW_WORKSPACE)
+    setFailure(null)
+  }, [openSeq])
   const hint = launcherHint(launchers)
   const otherHosts = hosts.length > 1 && onHostChange
   const typedCwd = expandHome(cwd.trim(), home)

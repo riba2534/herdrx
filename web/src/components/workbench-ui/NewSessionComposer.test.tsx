@@ -146,6 +146,23 @@ describe('NewSessionComposer', () => {
     expect(cwdField()).toHaveValue('/opt/last-session')
   })
 
+  it('switches to the workspace it is opened from again while open, keeping the first message', async () => {
+    const props = { hostID: 'host', snapshot: twoWorkspaces, defaultCwd: '/opt/last-session', onClose: vi.fn(), onStarted: vi.fn(), onOpenInShell: vi.fn() }
+    const { rerender } = render(<NewSessionComposer {...props} workspaceID="w1" openSeq={1}/>)
+    await screen.findByRole('radio', { name: /xcc/ })
+    fireEvent.change(screen.getByLabelText('首条消息'), { target: { value: '先读 README' } })
+    rerender(<NewSessionComposer {...props} workspaceID="w2" openSeq={2}/>)
+    expect(screen.getByRole('combobox', { name: '新会话的位置' })).toHaveTextContent('beta（新标签）')
+    expect(cwdField()).toHaveValue('/srv/beta')
+    expect(screen.getByLabelText('首条消息')).toHaveValue('先读 README')
+    chooseLocation('新工作区')
+    rerender(<NewSessionComposer {...props} workspaceID="w2" openSeq={3}/>)
+    expect(screen.getByRole('combobox', { name: '新会话的位置' })).toHaveTextContent('beta（新标签）')
+    expect(cwdField()).toHaveValue('/srv/beta')
+    rerender(<NewSessionComposer {...props} workspaceID="w2" openSeq={3} defaultCwd="/srv/other"/>)
+    expect(cwdField()).toHaveValue('/srv/beta')
+  })
+
   it('starts from the message box: Enter starts on a computer, Return adds a line on a phone', async () => {
     const view = open()
     await screen.findByRole('radio', { name: /xcc/ })
