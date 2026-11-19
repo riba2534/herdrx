@@ -205,6 +205,12 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 .session-group-chevron { flex: 0 0 12px; transition: transform 120ms ease-out; }
 .session-group-icon { flex: 0 0 13px; display: inline-flex; }
 .session-group + .session-group-terminals { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+.session-group-dragging { opacity: .5; }
+/* 落点线画在组内侧：画在外侧时第一组的上沿会被侧栏的滚动区裁掉。 */
+.session-group-drop-before, .session-group-drop-after { position: relative; }
+.session-group-drop-before::before, .session-group-drop-after::after { content: ''; position: absolute; left: 0; right: 0; z-index: 1; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.session-group-drop-before::before { top: 0; }
+.session-group-drop-after::after { bottom: 0; }
 .session-group-title[aria-expanded="true"] .session-group-chevron { transform: rotate(90deg); }
 .session-group-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .session-group-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

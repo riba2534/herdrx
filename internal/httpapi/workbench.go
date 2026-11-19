@@ -945,7 +945,7 @@ func (s *workbenchSession) call(message workbenchMessage) {
 func allowedMethod(method string) bool {
 	_, ok := map[string]struct{}{
 		"pane.split": {}, "pane.close": {}, "pane.zoom": {}, "pane.focus_direction": {}, "pane.swap": {}, "pane.resize": {}, "pane.rename": {}, "pane.input.set": {},
-		"layout.set_split_ratio": {}, "tab.create": {}, "tab.close": {}, "tab.rename": {}, "workspace.create": {}, "workspace.close": {}, "workspace.rename": {},
+		"layout.set_split_ratio": {}, "tab.create": {}, "tab.close": {}, "tab.rename": {}, "workspace.create": {}, "workspace.close": {}, "workspace.rename": {}, "workspace.move": {},
 		"worktree.list": {}, "worktree.create": {}, "worktree.open": {}, "worktree.remove": {},
 		"pane.send_text": {}, "pane.send_keys": {}, "pane.send_input": {}, "pane.read": {}, "agent.prompt": {}, "agent.wait": {}, "agent.send_keys": {},
 	}[method]

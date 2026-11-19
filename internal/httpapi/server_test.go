@@ -134,7 +134,7 @@ func TestBootstrapTokenPersistsAcrossRestart(t *testing.T) {
 func TestWorkbenchMethodAllowlistIncludesInteractiveMenus(t *testing.T) {
 	for _, method := range []string{
 		"pane.input.set", "pane.send_text", "pane.send_input", "pane.rename", "pane.swap",
-		"tab.create", "tab.rename", "workspace.rename",
+		"tab.create", "tab.rename", "workspace.rename", "workspace.move",
 		"worktree.list", "worktree.create", "worktree.open", "worktree.remove",
 	} {
 		if !allowedMethod(method) {

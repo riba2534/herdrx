@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pane, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
@@ -138,15 +138,62 @@ describe('Web UI mode', () => {
       ],
     }
   }
+  const sessionGroup = (name: string) => within(screen.getByRole('navigation', { name: '会话' })).getByRole('region', { name })
+  const groupDrag = () => {
+    const types: string[] = []
+    return { types, setData: (type: string) => { types.push(type) }, effectAllowed: '', dropEffect: '' }
+  }
+  // jsdom 没有 DragEvent，坐标要手动补上；组头高度为 0，clientY 0 落在上半部分（插到前面），更大就是后面。
+  const dragAt = (kind: 'dragOver' | 'drop', element: Element, dataTransfer: object, clientY: number) => {
+    const event = createEvent[kind](element, { dataTransfer })
+    Object.defineProperty(event, 'clientY', { value: clientY })
+    fireEvent(element, event)
+  }
 
-  it('lists sessions by last activity, and workspaces by their latest session', async () => {
+  it('keeps the Herdr workspace order and lists sessions in a group by last activity', async () => {
     twoWorkspaces()
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     const sessions = screen.getByRole('navigation', { name: '会话' })
-    expect(within(sessions).getAllByRole('region').map((group) => group.getAttribute('aria-label'))).toEqual(['beta', 'alpha', '终端'])
-    const rows = within(within(sessions).getByRole('region', { name: 'alpha' })).getAllByRole('button', { name: /^空闲/ })
+    expect(within(sessions).getAllByRole('region').map((group) => group.getAttribute('aria-label'))).toEqual(['alpha', 'beta', '终端'])
+    const rows = within(sessionGroup('alpha')).getAllByRole('button', { name: /^空闲/ })
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('新会话'), expect.stringContaining('Claude 会话')])
+  })
+
+  it('reorders workspace groups by dragging their header, through Herdr', async () => {
+    twoWorkspaces()
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    dragAt('dragOver', sessionGroup('alpha'), { types: ['Files'], dropEffect: '' }, 0)
+    expect(sessionGroup('alpha').className).not.toContain('session-group-drop')
+    const transfer = groupDrag()
+    fireEvent.dragStart(sessionGroup('alpha').querySelector('.session-group-head')!, { dataTransfer: transfer })
+    expect(sessionGroup('alpha')).toHaveClass('session-group-dragging')
+    // 落到原位不算移动。
+    dragAt('dragOver', sessionGroup('beta'), transfer, 0)
+    expect(sessionGroup('beta').className).not.toContain('session-group-drop')
+    dragAt('dragOver', sessionGroup('beta'), transfer, 10)
+    expect(sessionGroup('beta')).toHaveClass('session-group-drop-after')
+    dragAt('drop', sessionGroup('beta'), transfer, 10)
+    expect(call).toHaveBeenCalledWith('workspace.move', { workspace_id: 'w1', insert_index: 2 })
+    expect(sessionGroup('alpha')).not.toHaveClass('session-group-dragging')
+    call.mockClear()
+    fireEvent.dragStart(sessionGroup('alpha').querySelector('.session-group-head')!, { dataTransfer: transfer })
+    dragAt('drop', sessionGroup('beta'), transfer, 0)
+    expect(call).not.toHaveBeenCalledWith('workspace.move', expect.anything())
+  })
+
+  it('moves a workspace group up or down from its menu', async () => {
+    twoWorkspaces()
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'alpha 的操作' }))
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: '上移' })).toBeDisabled()
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '下移' }))
+    expect(call).toHaveBeenCalledWith('workspace.move', { workspace_id: 'w1', insert_index: 2 })
+    fireEvent.click(screen.getByRole('button', { name: 'beta 的操作' }))
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: '下移' })).toBeDisabled()
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '上移' }))
+    expect(call).toHaveBeenCalledWith('workspace.move', { workspace_id: 'w2', insert_index: 0 })
   })
 
   it('selects the session last used on this host after visiting another host', async () => {

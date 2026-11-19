@@ -4,7 +4,7 @@ import { Input } from '../components/Form'
 import { Select, SelectOption } from '../components/Select'
 import { BrandIcon } from '../components/Brand'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { Button, StatusDot } from '../components/ui'
@@ -13,7 +13,7 @@ import { PaneViewToggle } from '../components/PaneViewToggle'
 import { ModeSwitch } from '../components/workbench-ui/ModeSwitch'
 import { ConsoleSurface, consoleShowsChat } from '../components/workbench-ui/ConsoleSurface'
 import { launcherStorageKey, NewSessionComposer, type SessionLocation } from '../components/workbench-ui/NewSessionComposer'
-import { SessionGroup } from '../components/workbench-ui/SessionGroup'
+import { SessionGroup, type SessionGroupReorder } from '../components/workbench-ui/SessionGroup'
 import { SessionHeader } from '../components/workbench-ui/SessionHeader'
 import { queueFirstMessage, useFirstMessages } from '../components/workbench-ui/firstMessage'
 import { createClientID } from '../lib/workbench'
@@ -178,6 +178,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const pendingWorkspaceSelection = useRef<string | null>(null)
   const userPickedLocation = useRef(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => loadCollapsedGroups(hostID))
+  // 侧栏正在拖动的工作区组，以及悬停的组和落在它前面还是后面。
+  const [groupDrag, setGroupDrag] = useState<{ workspaceID: string; over?: string; after?: boolean } | null>(null)
   const [rightClickTargets, setRightClickTargets] = useState<Record<string, 'herdr' | 'pane'>>(() => loadRightClickTargets(hostID))
   const { gitWorkspaces, workspaceBranches, refreshWorkspaceBranches } = useWorkspaceBranches(client, connection, snapshot?.workspaces || [])
   useFirstMessages(hostID, snapshot?.panes, connection === 'ready', setNotice)
@@ -883,8 +885,11 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     if (target.kind === 'session') return sessionItems(target.pane)
     if (target.kind === 'session-group') {
       const [first, ...rest] = contextItems({ kind: 'workspace', workspace: target.workspace })
+      const index = workspaces.findIndex((item) => item.workspace_id === target.workspace.workspace_id)
       return [
         { id: 'new-session', label: '在此工作区新建会话', icon: <MessageSquarePlus size={15}/>, disabled: connection !== 'ready', onSelect: () => openNewSession(target.workspace.workspace_id) },
+        { id: 'move-up', label: '上移', icon: <ArrowUp size={15}/>, separatorBefore: true, disabled: connection !== 'ready' || index <= 0, onSelect: () => moveWorkspace(target.workspace.workspace_id, index - 1) },
+        { id: 'move-down', label: '下移', icon: <ArrowDown size={15}/>, disabled: connection !== 'ready' || index < 0 || index >= workspaces.length - 1, onSelect: () => moveWorkspace(target.workspace.workspace_id, index + 2) },
         { ...first, separatorBefore: true },
         ...rest,
       ]
@@ -1098,12 +1103,31 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const herdrMayBeDown = host?.transport === 'ssh' && client.errorCode() === 'snapshot_failed'
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === paneID)
   // Web UI 的侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
-  // state_change_seq 在同一个 Herdr 内全局递增，倒序即最后活跃在前；组按其中最新的会话排。
+  // 组沿用 Herdr 的工作区顺序（拖动组头调整）；state_change_seq 在同一个 Herdr 内全局递增，组内倒序即最后活跃在前。
   const agentSeqs = new Map((snapshot?.agents || []).map((agent) => [agent.pane_id, agent.state_change_seq || 0]))
   const agentPaneIDs = new Set(agentSeqs.keys())
   const sessionGroups = workspaces
     .map((workspace) => ({ workspace, panes: (snapshot?.panes || []).filter((pane) => pane.workspace_id === workspace.workspace_id && agentPaneIDs.has(pane.pane_id)).sort((a, b) => agentSeqs.get(b.pane_id)! - agentSeqs.get(a.pane_id)!) }))
-    .sort((a, b) => (a.panes.length ? 0 : 1) - (b.panes.length ? 0 : 1) || (agentSeqs.get(b.panes[0]?.pane_id) || 0) - (agentSeqs.get(a.panes[0]?.pane_id) || 0))
+  // Herdr 的 insert_index 是移动前列表里的插入位置：插到第 index 项之前，等于长度时放到最后。
+  const workspaceMoveTarget = (workspaceID: string, index: number) => {
+    const from = workspaces.findIndex((item) => item.workspace_id === workspaceID)
+    return from < 0 || index === from || index === from + 1 ? -1 : index
+  }
+  const moveWorkspace = (workspaceID: string, index: number) => {
+    const target = workspaceMoveTarget(workspaceID, index)
+    if (target >= 0) runAction(async () => { await client.call('workspace.move', { workspace_id: workspaceID, insert_index: target }) })
+  }
+  const groupReorder = (workspace: Workspace, index: number): SessionGroupReorder => ({
+    dragging: groupDrag?.workspaceID === workspace.workspace_id,
+    dropAt: groupDrag?.over === workspace.workspace_id && workspaceMoveTarget(groupDrag.workspaceID, index + (groupDrag.after ? 1 : 0)) >= 0 ? groupDrag.after ? 'after' : 'before' : undefined,
+    onDragStart: () => setGroupDrag({ workspaceID: workspace.workspace_id }),
+    onDragOver: (after) => setGroupDrag((current) => current && (current.over !== workspace.workspace_id || current.after !== after) ? { ...current, over: workspace.workspace_id, after } : current),
+    onDrop: (after) => {
+      if (groupDrag) moveWorkspace(groupDrag.workspaceID, index + (after ? 1 : 0))
+      setGroupDrag(null)
+    },
+    onDragEnd: () => setGroupDrag(null),
+  })
   const plainTerminals = (snapshot?.panes || []).filter((pane) => !agentPaneIDs.has(pane.pane_id))
   const otherPaneBlocked = (snapshot?.panes || []).some((pane) => pane.pane_id !== paneID && pane.agent_status === 'blocked')
   const beginSplitDrag = (event: ReactPointerEvent<HTMLElement>, split: LayoutSplit) => {
@@ -1245,7 +1269,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {!mobile && uiMode && <aside className="workbench-sidebar session-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
       <div className="session-sidebar-top"><button type="button" className="session-new" disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={15} aria-hidden="true"/>新建会话</button></div>
       <nav className="session-list" aria-label="会话">
-        {sessionGroups.map(({ workspace, panes: groupPanes }) => <SessionGroup key={workspace.workspace_id} label={workspace.label} icon={<Folder size={13}/>} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)}>
+        {sessionGroups.map(({ workspace, panes: groupPanes }, index) => <SessionGroup key={workspace.workspace_id} label={workspace.label} icon={<Folder size={13}/>} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)} reorder={groupReorder(workspace, index)}>
           {groupPanes.map((pane) => sessionRow(pane, agentStatusLabel(pane.agent_status)))}
         </SessionGroup>)}
         {plainTerminals.length > 0 && <SessionGroup label="终端" icon={<SquareTerminal size={13}/>} className="session-group-terminals" collapsed={collapsedGroups.has('session:terminals')} onToggle={() => toggleCollapsedGroup('session:terminals')}>
