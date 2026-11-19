@@ -47,7 +47,7 @@ function lastPathSegment(path?: string) {
 }
 
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
-const needsYou = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done'
+const pendingOrWorking = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done' || agent.attention === 'working'
 
 // 和电脑侧栏一致：工作区沿用 Herdr 的顺序，组内最后活跃在前；state_change_seq 只在同一台主机内可比，主机之间按主机列表排。
 function workspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
@@ -229,10 +229,11 @@ export function TaskListPage() {
       ? <TaskGroup id="tasks-terminals" tasks={terminals} {...rowProps}/>
       : <EmptyState icon={<SquareTerminal size={32}/>} title="没有普通终端" detail="没有运行 Agent 的终端会列在这里。"/>
   } else if (filter.view === 'pending') {
-    const pending = asTasks(agents.filter(needsYou))
+    // 不分组，沿用服务端顺序：需要你、完成未看在前，工作中在后，各自最后活跃在前。
+    const pending = asTasks(agents.filter(pendingOrWorking))
     content = pending.length
       ? <TaskGroup id="tasks-pending" tasks={pending} {...rowProps}/>
-      : <EmptyState icon={<Inbox size={32}/>} title="没有待处理的会话" detail="需要你确认或已完成未看的会话会出现在这里。"/>
+      : <EmptyState icon={<Inbox size={32}/>} title="没有待处理或工作中的会话" detail="需要你确认、已完成未看和正在工作的会话会出现在这里。"/>
   } else {
     content = <>
       {workspaceGroups(agents, hosts).map((group, index) => <TaskGroup key={group.key} id={`tasks-workspace-${index}`} title={group.label} detail={showHost ? group.hostName : undefined} tasks={asTasks(group.agents)} collapsed={collapsed.has(group.key)} onToggle={() => toggleCollapsed(group.key)} {...rowProps}/>)}

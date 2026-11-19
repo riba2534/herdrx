@@ -64,12 +64,18 @@ describe('TaskListPage', () => {
     expect(row('修登录').querySelector('small')?.textContent).toBe('herdrx')
     expect(row('reviewer').querySelector('small')).toBeNull()
     expect(screen.queryByText('zsh')).not.toBeInTheDocument()
+  })
 
+  it('lists pending and working sessions flat in server order on the pending view', async () => {
+    await renderPage()
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: /待处理/ }))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('待处理')
-    expect(screen.getByText('修登录')).toBeInTheDocument()
+    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+    expect(screen.getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['跑发布', '修登录', 'reviewer'])
+    // 不分组时行里写全主机、工作区和目录。
     expect(screen.getByText('构建机 · 发布 · herdrx')).toBeInTheDocument()
-    expect(screen.queryByText('reviewer')).not.toBeInTheDocument()
+    expect(row('reviewer').querySelector('small')?.textContent).toBe('开发机 · herdrx')
+    expect(within(row('reviewer')).getByText('工作中')).toBeInTheDocument()
     expect(window.location.search).toBe('?view=pending')
   })
 
