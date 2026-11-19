@@ -165,6 +165,7 @@ export type AgentOverviewItem = {
   workspace_id: string
   tab_id: string
   workspace_label?: string
+  workspace_index: number // 在 Herdr 工作区列表里的位置。
   tab_label?: string
   agent: string
   name?: string

@@ -9,7 +9,7 @@ vi.mock('../lib/api', () => ({ api: { agents: vi.fn() } }))
 vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
 
 const item = (overrides: Partial<AgentOverviewItem>): AgentOverviewItem => ({
-  host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', tab_label: '修复',
+  host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', workspace_index: 0, tab_label: '修复',
   agent: 'claude', agent_status: 'idle', attention: 'seen', state_change_seq: 1, cwd: '/srv/herdrx', ...overrides,
 })
 

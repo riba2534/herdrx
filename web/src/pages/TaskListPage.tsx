@@ -1,5 +1,5 @@
 import { useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { Bot, Ellipsis, Inbox, ListTodo, LoaderCircle, MessageSquare, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { syncAppBadge } from '../components/AgentOverviewLink'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
@@ -15,15 +15,17 @@ import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { writeWorkbenchMode } from '../lib/workbenchMode'
 import { peekWorkbenchSession } from '../lib/workbenchSession'
-import type { AgentOverview, AgentOverviewItem, AgentOverviewTerminal } from '../types'
+import type { AgentOverview, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal } from '../types'
 import './TaskListPage.css'
 
 const REFRESH_MS = 5000
+const COLLAPSED_STORAGE_KEY = 'herdrx.tasks.collapsed'
 
 type View = 'tasks' | 'pending'
 type Filter = { view: View; host: string; terminals: boolean }
 type Task = { kind: 'agent'; item: AgentOverviewItem } | { kind: 'terminal'; item: AgentOverviewTerminal }
 type Menu = { x: number; y: number; task: Task }
+type WorkspaceGroup = { key: string; label: string; hostName: string; agents: AgentOverviewItem[] }
 
 // The filter lives in the URL so going back from a session returns to the same list.
 function readFilter(): Filter {
@@ -47,12 +49,47 @@ function lastPathSegment(path?: string) {
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
 const needsYou = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done'
 
-function TaskRow({ task, showHost, onOpen, onMenu }: { task: Task; showHost: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
+// 和电脑侧栏一致：工作区沿用 Herdr 的顺序，组内最后活跃在前；state_change_seq 只在同一台主机内可比，主机之间按主机列表排。
+function workspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
+  const hostOrder = new Map(hosts.map((host, index) => [host.host_id, index]))
+  const sorted = [...agents].sort((a, b) => hostOrder.get(a.host_id)! - hostOrder.get(b.host_id)! || a.workspace_index - b.workspace_index || b.state_change_seq - a.state_change_seq)
+  const groups = new Map<string, WorkspaceGroup>()
+  for (const agent of sorted) {
+    const key = `${agent.host_id}:${agent.workspace_id}`
+    const group = groups.get(key) || { key, label: agent.workspace_label || agent.workspace_id, hostName: agent.host_name, agents: [] }
+    group.agents.push(agent)
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+}
+
+function loadCollapsed(): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]') as unknown
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0))
+  } catch {
+    return new Set()
+  }
+}
+
+function persistCollapsed(groups: Set<string>) {
+  try {
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...groups]))
+  } catch {
+    // ignore quota or private-mode failures
+  }
+}
+
+function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; showHost: boolean; inGroup: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
   const { item } = task
   const title = overviewTitle(item)
   const longPress = useLongPress((point) => onMenu(task, point))
-  // 工作区默认以目录命名，同名只写一次。
-  const place = [...new Set([showHost && item.host_name, item.workspace_label, lastPathSegment(item.cwd)].filter(Boolean))].join(' · ')
+  const folder = lastPathSegment(item.cwd)
+  // 组头已写主机和工作区；工作区默认以目录命名，同名只写一次。
+  const place = inGroup
+    ? folder === item.workspace_label ? '' : folder
+    : [...new Set([showHost && item.host_name, item.workspace_label, folder].filter(Boolean))].join(' · ')
   const agent = task.kind === 'agent' ? task.item : null
   const openMenuAt = (event: ReactMouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -79,17 +116,19 @@ function TaskRow({ task, showHost, onOpen, onMenu }: { task: Task; showHost: boo
   </li>
 }
 
-function TaskGroup({ id, title, tasks, showHost, onOpen, onMenu, className = '' }: { id: string; title?: string; tasks: Task[]; showHost: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void; className?: string }) {
+function TaskGroup({ id, title, detail, tasks, showHost, collapsed = false, onToggle, onOpen, onMenu }: { id: string; title?: string; detail?: string; tasks: Task[]; showHost: boolean; collapsed?: boolean; onToggle?: () => void; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
   if (tasks.length === 0) return null
-  const list = <ul className="task-list">{tasks.map((task) => <TaskRow key={taskKey(task)} task={task} showHost={showHost} onOpen={onOpen} onMenu={onMenu}/>)}</ul>
+  const list = <ul className="task-list">{tasks.map((task) => <TaskRow key={taskKey(task)} task={task} showHost={showHost} inGroup={Boolean(title)} onOpen={onOpen} onMenu={onMenu}/>)}</ul>
   if (!title) return list
-  return <section className={`task-group ${className}`} aria-labelledby={id}>
-    <h2 id={id}>{title}<span className="task-count">{tasks.length}</span></h2>
-    {list}
+  return <section className={`task-group${collapsed ? ' task-group-collapsed' : ''}`} aria-labelledby={id}>
+    <h2 id={id}><button type="button" className="task-group-toggle" aria-expanded={!collapsed} onClick={onToggle}>
+      <ChevronRight className="task-group-chevron" size={14} aria-hidden="true"/><Folder size={14} aria-hidden="true"/><span className="task-group-name">{title}</span>{detail && <small>{detail}</small>}<span className="task-count">{tasks.length}</span>
+    </button></h2>
+    {!collapsed && list}
   </section>
 }
 
-/** 手机的任务列表：所有主机上的会话按是否需要你分组，点开进入会话，长按或 ⋯ 管理。 */
+/** 手机的任务列表：所有主机上的会话按工作区分组，点开进入会话，长按或 ⋯ 管理。 */
 export function TaskListPage() {
   const [overview, setOverview] = useState<AgentOverview | null>(null)
   const [error, setError] = useState('')
@@ -97,6 +136,7 @@ export function TaskListPage() {
   const [filter, setFilter] = useState(readFilter)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [prompt, setPrompt] = useState<PromptState | null>(null)
+  const [collapsed, setCollapsed] = useState(loadCollapsed)
   const { confirm, dialog: confirmationDialog } = useConfirm()
 
   const load = useVisiblePoll(async (signal) => {
@@ -150,6 +190,15 @@ export function TaskListPage() {
 
   const openMenu = (task: Task, point: { x: number; y: number }) => setMenu({ ...point, task })
 
+  const toggleCollapsed = (key: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      persistCollapsed(next)
+      return next
+    })
+  }
+
   const hosts = overview?.hosts || []
   const startNew = () => {
     const known = (id?: string) => Boolean(id && hosts.some((host) => host.host_id === id))
@@ -186,9 +235,7 @@ export function TaskListPage() {
       : <EmptyState icon={<Inbox size={32}/>} title="没有待处理的会话" detail="需要你确认或已完成未看的会话会出现在这里。"/>
   } else {
     content = <>
-      <TaskGroup id="tasks-attention" title="需要你" tasks={asTasks(agents.filter(needsYou))} className="task-group-attention" {...rowProps}/>
-      <TaskGroup id="tasks-working" title="进行中" tasks={asTasks(agents.filter((agent) => agent.attention === 'working'))} {...rowProps}/>
-      <TaskGroup id="tasks-other" title="其他" tasks={asTasks(agents.filter((agent) => agent.attention === 'seen' || agent.attention === 'unknown'))} {...rowProps}/>
+      {workspaceGroups(agents, hosts).map((group, index) => <TaskGroup key={group.key} id={`tasks-workspace-${index}`} title={group.label} detail={showHost ? group.hostName : undefined} tasks={asTasks(group.agents)} collapsed={collapsed.has(group.key)} onToggle={() => toggleCollapsed(group.key)} {...rowProps}/>)}
       {agents.length === 0 && <EmptyState icon={<Bot size={32}/>} title="还没有会话" detail={failedHosts.length === hosts.length ? '暂时无法读取任何主机，请查看下方原因。' : '点下方「新建」开始一个 Claude Code 会话。'}/>}
     </>
   }

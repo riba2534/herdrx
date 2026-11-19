@@ -12,16 +12,17 @@ vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
 vi.mock('../lib/hostCall', () => ({ callHost: vi.fn() }))
 
 const item = (overrides: Partial<AgentOverviewItem>): AgentOverviewItem => ({
-  host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', tab_label: '1',
+  host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', workspace_index: 1, tab_label: '1',
   agent: 'claude', agent_status: 'idle', attention: 'seen', state_change_seq: 1, cwd: '/srv/herdrx', ...overrides,
 })
 
+// 服务端按是否需要你排序；分组不能沿用这个顺序。
 const overview: AgentOverview = {
   agents: [
-    item({ pane_id: 'w1:p1', agent_status: 'blocked', attention: 'needs_you', label: '修登录' }),
-    item({ pane_id: 'w1:p2', agent_status: 'working', attention: 'working', name: 'reviewer', workspace_label: 'herdrx' }),
-    item({ pane_id: 'w1:p3', title: '整理文档' }),
-    item({ host_id: 'h2', host_name: '构建机', pane_id: 'w9:p1', workspace_label: '发布', agent_status: 'done', attention: 'unseen_done', title: '跑发布' }),
+    item({ host_id: 'h2', host_name: '构建机', pane_id: 'w9:p1', workspace_id: 'w9', tab_id: 'w9:t1', workspace_label: '发布', workspace_index: 0, agent_status: 'done', attention: 'unseen_done', title: '跑发布' }),
+    item({ pane_id: 'w1:p1', agent_status: 'blocked', attention: 'needs_you', label: '修登录', state_change_seq: 5 }),
+    item({ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', workspace_label: 'herdrx', workspace_index: 0, agent_status: 'working', attention: 'working', name: 'reviewer' }),
+    item({ pane_id: 'w1:p3', title: '整理文档', state_change_seq: 9 }),
   ],
   terminals: [{ host_id: 'h1', host_name: '开发机', pane_id: 'w1:p9', workspace_id: 'w1', tab_id: 'w1:t2', workspace_label: '后端', title: 'zsh' }],
   hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }, { host_id: 'h2', host_name: '构建机', status: 'ok' }],
@@ -47,26 +48,47 @@ afterEach(() => {
 })
 
 async function renderPage() {
-  render(<TaskListPage/>)
+  const view = render(<TaskListPage/>)
   await act(async () => {})
+  return view
 }
 
+const groupTitles = () => screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)
+
 describe('TaskListPage', () => {
-  it('groups sessions from every host by whether they need the user', async () => {
+  it('groups sessions by workspace in Herdr order, most recently active first', async () => {
     await renderPage()
-    expect(within(group(/^需要你/)).getByText('修登录')).toBeInTheDocument()
-    expect(within(group(/^需要你/)).getByText('跑发布')).toBeInTheDocument()
-    expect(within(group(/^需要你/)).getByText('构建机 · 发布 · herdrx')).toBeInTheDocument()
-    expect(within(group(/^进行中/)).getByText('reviewer')).toBeInTheDocument()
-    expect(within(group(/^进行中/)).getByText('开发机 · herdrx')).toBeInTheDocument()
-    expect(within(group(/^其他/)).getByText('整理文档')).toBeInTheDocument()
+    expect(groupTitles()).toEqual(['herdrx开发机1', '后端开发机2', '发布构建机1'])
+    expect(within(group(/^后端/)).getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['整理文档', '修登录'])
+    // 组头已写主机和工作区，行里只补和工作区不同名的目录。
+    expect(row('修登录').querySelector('small')?.textContent).toBe('herdrx')
+    expect(row('reviewer').querySelector('small')).toBeNull()
     expect(screen.queryByText('zsh')).not.toBeInTheDocument()
 
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: /待处理/ }))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('待处理')
     expect(screen.getByText('修登录')).toBeInTheDocument()
+    expect(screen.getByText('构建机 · 发布 · herdrx')).toBeInTheDocument()
     expect(screen.queryByText('reviewer')).not.toBeInTheDocument()
     expect(window.location.search).toBe('?view=pending')
+  })
+
+  it('collapses a workspace group and remembers it on this device', async () => {
+    const first = await renderPage()
+    const toggle = screen.getByRole('button', { name: /^后端/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('修登录')).not.toBeInTheDocument()
+    expect(screen.getByText('reviewer')).toBeInTheDocument()
+    expect(groupTitles()).toContain('后端开发机2')
+
+    first.unmount()
+    await renderPage()
+    expect(screen.getByRole('button', { name: /^后端/ })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('整理文档')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^后端/ }))
+    expect(screen.getByText('整理文档')).toBeInTheDocument()
   })
 
   it('filters by host and lists plain terminals on their own', async () => {
@@ -75,8 +97,8 @@ describe('TaskListPage', () => {
     fireEvent.click(within(chips).getByRole('button', { name: '构建机' }))
     expect(screen.getByText('跑发布')).toBeInTheDocument()
     expect(screen.queryByText('修登录')).not.toBeInTheDocument()
-    // 只看一台主机时不再重复主机名。
-    expect(screen.getByText('发布 · herdrx')).toBeInTheDocument()
+    // 只看一台主机时组头不再写主机名。
+    expect(groupTitles()).toEqual(['发布1'])
     expect(window.location.search).toBe('?host=h2')
 
     fireEvent.click(within(chips).getByRole('button', { name: '终端' }))
