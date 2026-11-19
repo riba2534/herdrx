@@ -21,6 +21,18 @@ const snapshot = {
     { pane_id: 'p3', workspace_id: 'w1', tab_id: 't1', terminal_id: 'c', cwd: '/home/user/notes', agent_status: 'idle', focused: false, revision: 1 },
   ],
 } as Snapshot
+// w2 的活动标签是 t2、焦点在 p6；p4 在另一个标签。
+const otherPane = { agent_status: 'idle', focused: false, revision: 1 } as const
+const twoWorkspaces = {
+  ...snapshot,
+  workspaces: [...snapshot.workspaces, { workspace_id: 'w2', label: 'beta', number: 2, active_tab_id: 't2', agent_status: 'idle', focused: false, pane_count: 3, tab_count: 2 }],
+  layouts: [{ workspace_id: 'w2', tab_id: 't2', focused_pane_id: 'p6' }],
+  panes: [...snapshot.panes,
+    { ...otherPane, pane_id: 'p4', workspace_id: 'w2', tab_id: 't3', terminal_id: 'd', cwd: '/srv/beta-old' },
+    { ...otherPane, pane_id: 'p5', workspace_id: 'w2', tab_id: 't2', terminal_id: 'e', cwd: '/srv/beta/web' },
+    { ...otherPane, pane_id: 'p6', workspace_id: 'w2', tab_id: 't2', terminal_id: 'f', cwd: '/srv/beta' },
+  ],
+} as Snapshot
 const launchers: LaunchersResult = { supported: true, launchers: [
   { name: 'ccplain', bypass: false, fullscreen: false, teammate: false },
   { name: 'xcc', bypass: true, fullscreen: true, teammate: true },
@@ -114,23 +126,24 @@ describe('NewSessionComposer', () => {
 
   it('defaults to the directory of the given workspace, not the selected pane or the last new session', async () => {
     localStorage.setItem('herdrx.recent-dirs.v1.host', JSON.stringify(['/opt/last-session']))
-    const pane = { agent_status: 'idle', focused: false, revision: 1 } as const
-    const two = {
-      ...snapshot,
-      workspaces: [...snapshot.workspaces, { workspace_id: 'w2', label: 'beta', number: 2, active_tab_id: 't2', agent_status: 'idle', focused: false, pane_count: 3, tab_count: 2 }],
-      layouts: [{ workspace_id: 'w2', tab_id: 't2', focused_pane_id: 'p6' }],
-      panes: [...snapshot.panes,
-        { ...pane, pane_id: 'p4', workspace_id: 'w2', tab_id: 't3', terminal_id: 'd', cwd: '/srv/beta-old' },
-        { ...pane, pane_id: 'p5', workspace_id: 'w2', tab_id: 't2', terminal_id: 'e', cwd: '/srv/beta/web' },
-        { ...pane, pane_id: 'p6', workspace_id: 'w2', tab_id: 't2', terminal_id: 'f', cwd: '/srv/beta' },
-      ],
-    } as Snapshot
-    open({ snapshot: two, workspaceID: 'w2', defaultCwd: '/opt/last-session' })
+    open({ snapshot: twoWorkspaces, workspaceID: 'w2', defaultCwd: '/opt/last-session' })
     await screen.findByRole('radio', { name: /xcc/ })
     expect(cwdField()).toHaveValue('/srv/beta')
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     expect(sentInput()).toMatchObject({ cwd: '/srv/beta', target: { kind: 'tab', workspace_id: 'w2' } })
+  })
+
+  it('moves the directory along with the chosen location', async () => {
+    open({ snapshot: twoWorkspaces, defaultCwd: '/opt/last-session' })
+    await screen.findByRole('radio', { name: /xcc/ })
+    expect(cwdField()).toHaveValue('/opt/last-session')
+    chooseLocation('beta（新标签）')
+    expect(cwdField()).toHaveValue('/srv/beta')
+    chooseLocation('alpha（新标签）')
+    expect(cwdField()).toHaveValue('/srv/app')
+    chooseLocation('新工作区')
+    expect(cwdField()).toHaveValue('/opt/last-session')
   })
 
   it('starts from the message box: Enter starts on a computer, Return adds a line on a phone', async () => {

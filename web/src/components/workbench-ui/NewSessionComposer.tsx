@@ -42,10 +42,10 @@ function workspaceCwd(snapshot: Snapshot | null, workspaceID: string) {
   return (panes.find((pane) => pane.pane_id === focused) || panes.find((pane) => pane.tab_id === workspace.active_tab_id) || panes[0])?.cwd
 }
 
-/** 目录建议：目标工作区（或当前 pane）的目录在前，然后是这台主机最近新建会话用过的，其余按快照顺序，去重。 */
-function cwdSuggestions(hostID: string, snapshot: Snapshot | null, first?: string) {
+/** 目录建议：所选工作区的目录（取不到时用 fallback）在前，然后是这台主机最近新建会话用过的，其余按快照顺序，去重。第一项是默认目录。 */
+function cwdSuggestions(hostID: string, snapshot: Snapshot | null, workspaceID: string, fallback?: string) {
   const seen = new Set<string>()
-  for (const cwd of [first, ...recentDirectories(hostID), ...(snapshot?.panes || []).map((pane) => pane.cwd)]) if (cwd?.startsWith('/')) seen.add(cwd)
+  for (const cwd of [workspaceCwd(snapshot, workspaceID) || fallback, ...recentDirectories(hostID), ...(snapshot?.panes || []).map((pane) => pane.cwd)]) if (cwd?.startsWith('/')) seen.add(cwd)
   return [...seen]
 }
 
@@ -188,15 +188,15 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const ids = { cwd: useId(), launcher: useId(), label: useId(), message: useId(), host: useId(), target: useId() }
   // 上一次提交用的编号和它对应的请求体。
   const request = useRef<{ id: string; body: string } | null>(null)
+  const workspaces = snapshot?.workspaces || []
+  const [target, setTarget] = useState(workspaceID || NEW_WORKSPACE)
   // 侧栏选中的 pane 在新建后就是上一个新会话，不能拿它当指定工作区的默认目录。
-  const suggestions = useMemo(() => cwdSuggestions(hostID, snapshot, workspaceCwd(snapshot, workspaceID) || defaultCwd), [hostID, snapshot, workspaceID, defaultCwd])
+  const suggestions = useMemo(() => cwdSuggestions(hostID, snapshot, target, defaultCwd), [hostID, snapshot, target, defaultCwd])
   const [cwd, setCwd] = useState(() => suggestions[0] || '')
   // 远程主机的主目录：列过一次目录后才知道，用来展开 ~。
   const [home, setHome] = useState('')
   const [browsing, setBrowsing] = useState(false)
   useEffect(() => setHome(''), [hostID])
-  const workspaces = snapshot?.workspaces || []
-  const [target, setTarget] = useState(workspaceID || NEW_WORKSPACE)
   const [launchers, setLaunchers] = useState<LaunchersState>({ phase: 'loading' })
   const [reload, setReload] = useState(0)
   const [launcher, setLauncher] = useState('')
@@ -283,6 +283,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const clearError = (field: keyof FieldErrors) => setErrors((current) => ({ ...current, [field]: undefined }))
   const chooseLauncher = (name: string) => { setLauncher(name); clearError('launcher') }
   const chooseAgent = (value: SessionAgent) => { setAgent(value); clearError('launcher'); setFailure(null) }
+  // 换位置时目录跟着换成那个位置的默认目录。
+  const chooseTarget = (value: string) => { setTarget(value); setCwd(cwdSuggestions(hostID, snapshot, value, defaultCwd)[0] || ''); clearError('cwd') }
   const hint = launcherHint(launchers)
   const otherHosts = hosts.length > 1 && onHostChange
   const typedCwd = expandHome(cwd.trim(), home)
@@ -337,7 +339,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
           </div>}
           <div className="console-field">
             <label className="console-label" htmlFor={ids.target}>位置</label>
-            <Select id={ids.target} aria-label="新会话的位置" className="console-input" value={effectiveTarget} onChange={(event) => setTarget(event.target.value)}>
+            <Select id={ids.target} aria-label="新会话的位置" className="console-input" value={effectiveTarget} onChange={(event) => chooseTarget(event.target.value)}>
               <SelectOption value={NEW_WORKSPACE}>新工作区</SelectOption>
               {workspaces.map((item) => <SelectOption key={item.workspace_id} value={item.workspace_id}>{`${item.label}（新标签）`}</SelectOption>)}
             </Select>
