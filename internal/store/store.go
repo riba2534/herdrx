@@ -295,6 +295,41 @@ CREATE TABLE IF NOT EXISTS agent_launches (
   created_at TEXT NOT NULL,
   PRIMARY KEY(host_id, session_id)
 );
+CREATE TABLE IF NOT EXISTS host_hibernation (
+  host_id TEXT PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  idle_minutes INTEGER NOT NULL DEFAULT 60 CHECK(idle_minutes > 0),
+  allow_unknown_launcher INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_hibernations (
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  pane_id TEXT NOT NULL,
+  terminal_id TEXT NOT NULL DEFAULT '',
+  workspace_id TEXT NOT NULL DEFAULT '',
+  tab_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL,
+  cwd TEXT NOT NULL DEFAULT '',
+  launcher TEXT NOT NULL DEFAULT '',
+  bypass INTEGER NOT NULL DEFAULT 0,
+  allow_bypass INTEGER NOT NULL DEFAULT 0,
+  permission_mode TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  agent_status TEXT NOT NULL DEFAULT '',
+  state_change_seq INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK(state IN ('hibernating','hibernated','failed','waking','wake_failed')),
+  error_code TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(host_id, pane_id)
+);
+CREATE TABLE IF NOT EXISTS agent_keep_awake (
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  pane_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(host_id, pane_id)
+);
 CREATE TABLE IF NOT EXISTS user_workbench_writers (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   writer_id TEXT NOT NULL,
