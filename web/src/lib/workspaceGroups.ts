@@ -150,10 +150,10 @@ export function worktreeListEntries(result: unknown): WorktreeListItem[] {
 }
 
 // Herdr fixes a workspace's Git source when the workspace is created and refreshes it
-// only while its own TUI is attached, so open_workspace_id may name a workspace that
-// has since left the checkout; trust it only when one of its panes is still inside.
+// only while its own TUI is attached, so open_workspace_id and worktree.checkout_path
+// may name a checkout the workspace has since left; trust them only when one of its
+// panes is still inside.
 function workspaceInCheckout(workspace: Workspace, panes: Pane[], path: string): boolean {
-  if (workspace.worktree?.checkout_path === path) return true
   const prefix = path.endsWith('/') ? path : `${path}/`
   return panes.some((pane) => pane.workspace_id === workspace.workspace_id
     && [pane.cwd, pane.foreground_cwd].some((cwd) => cwd === path || cwd?.startsWith(prefix)))
@@ -166,7 +166,7 @@ function checkoutWorkspace(item: WorktreeListItem, workspaces: Workspace[], pane
     const byID = workspaces.find((workspace) => workspace.workspace_id === item.open_workspace_id)
     if (byID && workspaceInCheckout(byID, panes, path)) return byID
   }
-  return workspaces.find((workspace) => workspace.worktree?.checkout_path === path)
+  return workspaces.find((workspace) => workspace.worktree?.checkout_path === path && workspaceInCheckout(workspace, panes, path))
 }
 
 export function worktreeListWorkspaceIDs(result: unknown, workspaces: Workspace[], panes: Pane[]): string[] {

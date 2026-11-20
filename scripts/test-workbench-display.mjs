@@ -415,6 +415,7 @@ try {
         number: 2, pane_count: 1, tab_count: 1, agent_status: 'idle',
         worktree: { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example/.herdr/worktrees/example/feat-long', is_linked_worktree: true },
       })
+      labels.panes.push({ ...labels.panes[1], pane_id: 'p3', workspace_id: 'w2', cwd: '/workspace/example/.herdr/worktrees/example/feat-long' })
       labels.agents = [{ pane_id: 'p1', workspace_id: 'w1', tab_id: 't1', agent: 'codex', name: 'Agent-with-a-long-name-中文测试', agent_status: 'blocked' }]
       const sidebar = await fixture(browser, { viewport: { width: 1024, height: 768 } }, labels)
       await expect(sidebar.page.getByRole('button', { name: '新建工作区', exact: true })).toBeVisible()
@@ -438,6 +439,8 @@ try {
         { workspace_id: 'w-child', active_tab_id: 't1', label: 'codex-reset-cards', number: 3, pane_count: 1, tab_count: 1, agent_status: 'idle', worktree: { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example/.herdr/worktrees/example/feat-codex-reset', is_linked_worktree: true } },
         { workspace_id: 'w-other', active_tab_id: 't1', label: 'herdrx', number: 4, pane_count: 1, tab_count: 1, agent_status: 'idle', worktree: { repo_key: '/workspace/herdrx/.git', repo_name: 'herdrx', repo_root: '/workspace/herdrx', checkout_path: '/workspace/herdrx', is_linked_worktree: false } },
       ]
+      // A workspace shows its branch only while one of its panes is inside the checkout.
+      treeSnapshot.panes.push(...treeSnapshot.workspaces.filter((workspace) => workspace.worktree).map((workspace) => ({ ...snapshot.panes[0], pane_id: `p-${workspace.workspace_id}`, workspace_id: workspace.workspace_id, cwd: workspace.worktree.checkout_path })))
       const tree = await fixture(browser, { viewport: { width: 1024, height: 768 } }, treeSnapshot)
       await expect(tree.page.locator('.workspace-row strong')).toHaveText(['~', 'astergate', 'codex-reset-cards', 'herdrx'])
       await expect(tree.page.locator('.workspace-row-child strong')).toHaveText('codex-reset-cards')

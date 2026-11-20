@@ -245,6 +245,7 @@ describe('worktree.list branch join', () => {
     number: 5,
     worktree: { ...exampleWorktree, checkout_path: '/workspace/example/.herdr/worktrees/example/feat-codex-reset', is_linked_worktree: true },
   })
+  const pane = (workspaceID: string, cwd: string): Pane => ({ pane_id: `${workspaceID}:p1`, workspace_id: workspaceID, tab_id: `${workspaceID}:t1`, terminal_id: `term-${workspaceID}`, agent_status: 'idle', focused: false, revision: 1, cwd })
 
   it('reads worktrees from the protocol wrapper or a bare array', () => {
     expect(worktreeListEntries({ type: 'worktree_list', worktrees: [{ path: '/workspace/example', branch: 'main' }] })).toHaveLength(1)
@@ -270,7 +271,7 @@ describe('worktree.list branch join', () => {
         { open_workspace_id: 'missing', path: '/tmp/ignored', branch: 'nope' },
         { open_workspace_id: 'w3', path: '/workspace/example', branch: '   ' },
       ],
-    }, [parent, child], [])
+    }, [parent, child], [pane('w3', '/workspace/example'), pane('w5', child.worktree!.checkout_path)])
     expect(branches).toEqual({
       w3: 'feat/overview-tps-m',
       w5: 'feat/codex-reset-credits',
@@ -289,5 +290,13 @@ describe('worktree.list branch join', () => {
     expect(worktreeListWorkspaceIDs(result, [notes], panes('/workspace/notes'))).toEqual([])
     expect(branchesFromWorktreeList(result, [notes], panes('/workspace/notes', '/workspace/herdrx/web'))).toEqual({ w4: 'feat/topic' })
     expect(worktreeListWorkspaceIDs(result, [notes], [{ ...panes('/workspace/notes')[0], foreground_cwd: '/workspace/herdrx' }])).toEqual(['w4'])
+  })
+
+  it('ignores the checkout Herdr recorded for a workspace once all its panes have left it', () => {
+    const listed = { open_workspace_id: 'w5', path: child.worktree!.checkout_path, branch: 'feat/codex-reset-credits' }
+    const away = [pane('w5', '/workspace/notes')]
+    expect(branchesFromWorktreeList({ worktrees: [listed] }, [parent, child], away)).toEqual({})
+    expect(worktreeListWorkspaceIDs({ worktrees: [listed] }, [parent, child], away)).toEqual([])
+    expect(branchesFromWorktreeList({ worktrees: [{ ...listed, open_workspace_id: null }] }, [parent, child], away)).toEqual({})
   })
 })

@@ -662,7 +662,7 @@ describe('workbench workspace groups', () => {
       { workspace_id: 'w4', label: 'herdrx', number: 4, active_tab_id: 'w4:t1', agent_status: 'idle', focused: false, pane_count: 1, tab_count: 1, worktree: { repo_key: '/workspace/herdrx/.git', repo_name: 'herdrx', repo_root: '/workspace/herdrx', checkout_path: '/workspace/herdrx', is_linked_worktree: false } },
     ]
     snapshot.tabs = snapshot.workspaces.map((workspace) => ({ tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: '1', number: 1, pane_count: 1, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1' }))
-    snapshot.panes = snapshot.workspaces.map((workspace) => ({ pane_id: `${workspace.workspace_id}:p1`, workspace_id: workspace.workspace_id, tab_id: workspace.active_tab_id, terminal_id: `term-${workspace.workspace_id}`, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1', revision: 1 }))
+    snapshot.panes = snapshot.workspaces.map((workspace) => ({ pane_id: `${workspace.workspace_id}:p1`, workspace_id: workspace.workspace_id, tab_id: workspace.active_tab_id, terminal_id: `term-${workspace.workspace_id}`, cwd: workspace.worktree?.checkout_path, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1', revision: 1 }))
     snapshot.agents = [{ name: 'agent1', agent: 'codex', agent_status: 'idle', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', focused: true }]
     call.mockImplementation(async (method: string) => {
       if (method === 'worktree.list') {

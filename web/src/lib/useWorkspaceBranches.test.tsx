@@ -18,7 +18,7 @@ describe('live workspace branches', () => {
   it('fetches a changed snapshot branch without retaining the initial cache', async () => {
     const call = vi.fn().mockResolvedValue(listed('main'))
     const client = { call }
-    const { result, rerender } = renderHook(({ branch }) => useWorkspaceBranches(client, 'ready', [{ ...workspace, branch }], []), { initialProps: { branch: 'main' } })
+    const { result, rerender } = renderHook(({ branch }) => useWorkspaceBranches(client, 'ready', [{ ...workspace, branch }], [pane('/workspace/example')]), { initialProps: { branch: 'main' } })
     await settle()
     expect(result.current.workspaceBranches.w1).toBe('main')
     call.mockResolvedValue(listed('feature/new'))
@@ -31,7 +31,7 @@ describe('live workspace branches', () => {
   it('refreshes branchless snapshots while visible and clears detached HEAD on reconnect', async () => {
     const call = vi.fn().mockResolvedValue(listed('main'))
     const client = { call }
-    const { result, rerender } = renderHook(({ connection }) => useWorkspaceBranches(client, connection, [workspace], []), { initialProps: { connection: 'ready' } })
+    const { result, rerender } = renderHook(({ connection }) => useWorkspaceBranches(client, connection, [workspace], [pane('/workspace/example')]), { initialProps: { connection: 'ready' } })
     await settle()
     call.mockResolvedValue(listed('feature/new'))
     await act(() => vi.advanceTimersByTimeAsync(WORKSPACE_BRANCH_REFRESH_MS))
@@ -47,7 +47,7 @@ describe('live workspace branches', () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     const call = vi.fn().mockResolvedValue(listed('main'))
     const client = { call }
-    const { result } = renderHook(() => useWorkspaceBranches(client, 'ready', [workspace], []))
+    const { result } = renderHook(() => useWorkspaceBranches(client, 'ready', [workspace], [pane('/workspace/example')]))
     await settle()
     visibility.mockReturnValue('hidden')
     await act(() => vi.advanceTimersByTimeAsync(WORKSPACE_BRANCH_REFRESH_MS * 2))
@@ -64,7 +64,7 @@ describe('live workspace branches', () => {
     const call = vi.fn().mockImplementation(() => new Promise((resolve) => { resolveOld = resolve }))
     const first = { call }
     const second = { call: vi.fn().mockResolvedValue(listed('new-host')) }
-    const { result, rerender, unmount } = renderHook(({ client }) => useWorkspaceBranches(client, 'ready', [workspace], []), { initialProps: { client: first } })
+    const { result, rerender, unmount } = renderHook(({ client }) => useWorkspaceBranches(client, 'ready', [workspace], [pane('/workspace/example')]), { initialProps: { client: first } })
     act(() => window.dispatchEvent(new Event('focus')))
     await act(() => vi.advanceTimersByTimeAsync(WORKSPACE_BRANCH_REFRESH_MS * 2))
     expect(call).toHaveBeenCalledTimes(1)
@@ -99,7 +99,7 @@ describe('live workspace branches', () => {
   it('retains the last known branch on failure and retries on the next refresh', async () => {
     const call = vi.fn().mockResolvedValueOnce(listed('main')).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(listed('recovered'))
     const client = { call }
-    const { result } = renderHook(() => useWorkspaceBranches(client, 'ready', [workspace], []))
+    const { result } = renderHook(() => useWorkspaceBranches(client, 'ready', [workspace], [pane('/workspace/example')]))
     await settle()
     await act(() => vi.advanceTimersByTimeAsync(WORKSPACE_BRANCH_REFRESH_MS))
     expect(result.current.workspaceBranches.w1).toBe('main')
