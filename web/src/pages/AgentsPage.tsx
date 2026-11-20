@@ -8,7 +8,7 @@ import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { useCompactLayout } from '../lib/displayPreferences'
 import { agentAttentionLabels } from '../lib/labels'
-import { navigate } from '../lib/navigation'
+import { cameFromApp, navigate, navigateBack } from '../lib/navigation'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import type { AgentOverview, AgentOverviewItem } from '../types'
 import { TaskListPage } from './TaskListPage'
@@ -82,8 +82,8 @@ function AgentOverviewPage() {
   const idle = agents.filter((agent) => agent.attention === 'seen' || agent.attention === 'unknown')
   const failedHosts = overview?.hosts.filter((host) => host.status === 'error') || []
   // 从站内入口进来时退回原页面，工作台回到原会话；直接打开时没有上一页，去主机列表。
-  const fromApp = (window.history.state as { from?: string } | null)?.from === 'app'
-  const back = () => fromApp ? window.history.back() : navigate('/')
+  const fromApp = cameFromApp()
+  const back = () => navigateBack('/')
 
   let content
   if (!overview) {

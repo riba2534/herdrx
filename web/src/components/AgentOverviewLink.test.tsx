@@ -15,7 +15,7 @@ it('shows how many agents need the user and opens the overview', async () => {
   const link = screen.getByRole('link', { name: 'Agent 总览，3 个需要你处理' })
   expect(link).toHaveTextContent('3')
   fireEvent.click(link)
-  expect(navigate).toHaveBeenCalledWith('/agents', { state: { from: 'app' } })
+  expect(navigate).toHaveBeenCalledWith('/agents')
 })
 
 it('stays a plain entry when the overview cannot be read', async () => {

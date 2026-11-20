@@ -6,7 +6,7 @@ import type { AgentOverview, AgentOverviewItem } from '../types'
 import { AgentsPage, agentPaneURL } from './AgentsPage'
 
 vi.mock('../lib/api', () => ({ api: { agents: vi.fn() } }))
-vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
+vi.mock('../lib/navigation', async (importOriginal) => ({ ...await importOriginal<typeof import('../lib/navigation')>(), navigate: vi.fn() }))
 
 const item = (overrides: Partial<AgentOverviewItem>): AgentOverviewItem => ({
   host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', workspace_index: 0, tab_label: '修复',
@@ -128,11 +128,11 @@ describe('AgentsPage', () => {
 
   it('goes back to the page it was opened from', async () => {
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-    window.history.replaceState({ from: 'app' }, '', '/agents')
+    window.history.replaceState({ inApp: true }, '', '/agents')
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '返回' }))
     expect(back).toHaveBeenCalledTimes(1)
-    expect(navigate).not.toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/agents')
   })
 
   it('offers the host list when there is no page to go back to', async () => {
@@ -140,7 +140,7 @@ describe('AgentsPage', () => {
     window.history.replaceState(null, '', '/agents')
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '返回主机' }))
-    expect(navigate).toHaveBeenCalledWith('/')
+    expect(window.location.pathname).toBe('/')
     expect(back).not.toHaveBeenCalled()
   })
 

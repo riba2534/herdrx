@@ -143,7 +143,7 @@ export function TaskListPage() {
   }
 
   // 「打开」进对话，「在 Shell 中打开」进终端：只管这一次，不改设备上记的模式。
-  const go = (task: Task, mode: WorkbenchMode) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id), mode), { state: { from: 'tasks' } })
+  const go = (task: Task, mode: WorkbenchMode) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id), mode))
   const open = (task: Task) => go(task, 'ui')
 
   const run = (action: () => Promise<unknown>) => {
@@ -189,7 +189,7 @@ export function TaskListPage() {
     const last = peekWorkbenchSession()?.host_id
     const host = [filter.host, last].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
     if (!host) { navigate('/'); return }
-    navigate(`/h/${encodeURIComponent(host)}?new=1`, { state: { from: 'tasks' } })
+    navigate(`/h/${encodeURIComponent(host)}?new=1`)
   }
 
   const inHost = <T extends { host_id: string }>(items: T[]) => filter.host ? items.filter((item) => item.host_id === filter.host) : items

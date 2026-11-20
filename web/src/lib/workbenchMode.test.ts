@@ -39,13 +39,13 @@ describe('workbench mode', () => {
   })
 
   it('opens this visit in a mode through the address without storing it', () => {
-    window.history.replaceState({ from: 'tasks' }, '', '/h/demo?pane=w1%3Ap1')
+    window.history.replaceState({ inApp: true }, '', '/h/demo?pane=w1%3Ap1')
     let calls = 0
     const off = subscribeWorkbenchMode(() => { calls++ })
     openWorkbenchMode('shell')
     off()
     expect(window.location.search).toBe('?pane=w1%3Ap1&mode=shell')
-    expect(window.history.state).toEqual({ from: 'tasks' })
+    expect(window.history.state).toEqual({ inApp: true })
     expect(readWorkbenchMode()).toBe('shell')
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
     expect(calls).toBe(1)

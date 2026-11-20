@@ -342,11 +342,11 @@ describe('Web UI mode', () => {
   it('opens the new-session page in Web UI for the task list link and drops the parameter', async () => {
     localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
     resetWorkbenchModeForTest()
-    window.history.replaceState({ from: 'tasks' }, '', '/h/host?new=1')
+    window.history.replaceState({ inApp: true }, '', '/h/host?new=1')
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '新建会话' })).toBeInTheDocument()
     expect(window.location.search).toBe('?mode=ui')
-    expect(window.history.state).toEqual({ from: 'tasks' })
+    expect(window.history.state).toEqual({ inApp: true })
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
   })
 
@@ -380,6 +380,17 @@ describe('Web UI mode', () => {
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }))
     expect(window.location.pathname).toBe('/agents')
+  })
+
+  it('goes back from a phone session to whichever in-app page opened it', async () => {
+    phone()
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    window.history.replaceState({ inApp: true }, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }))
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/h/host')
   })
 
   it('switches to Shell and back on the same pane without calling Herdr, and remembers the choice', async () => {
