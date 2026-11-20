@@ -142,7 +142,7 @@ export const api = {
   panePrompt: (hostID: string, paneID: string, input: PanePromptInput) =>
     request<PanePromptResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/prompt`, { method: 'POST', body: JSON.stringify(input) }),
   paneDialog: (hostID: string, paneID: string, init?: RequestInit) =>
-    request<{ dialog: PaneDialog | null }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog`, init),
+    request<{ dialog: PaneDialog | null; input_ready?: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog`, init),
   answerPaneDialog: (hostID: string, paneID: string, fingerprint: string, option_index: number) =>
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog/answer`, { method: 'POST', body: JSON.stringify({ fingerprint, option_index }) }),
   // 读启动器会在远程主机上跑一段 zsh：服务端和写接口一样要求 CSRF 头。
