@@ -598,7 +598,9 @@ try {
       await expect.poll(async () => (await metrics(page)).font).toBe(22)
       await clickPaneTool(page, '完整显示')
       await expect.poll(async () => { const m = await metrics(page); return m.screenWidth <= m.width && m.screenHeight <= m.height }).toBe(true)
-      await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+      // WebKit on macOS does not focus a clicked button, so open settings from the keyboard: the case focus return protects.
+      await page.getByRole('button', { name: '工作台设置', exact: true }).focus()
+      await page.keyboard.press('Enter')
       await page.getByRole('button', { name: '关闭设置' }).focus()
       await page.keyboard.press('Shift+Tab')
       await expect(page.getByRole('button', { name: '完成', exact: true })).toBeFocused()
