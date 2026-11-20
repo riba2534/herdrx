@@ -16,7 +16,6 @@ export const DEFAULT_DISPLAY: DisplayProfiles = {
   mobile: { fontSize: 13, zoom: 100, mode: 'auto' },
   mobileLandscape: { fontSize: 13, zoom: 100, mode: 'auto' },
 }
-export const LEGACY_DESKTOP_DEFAULT: TerminalDisplay = { fontSize: 14, zoom: 100, mode: 'fit' }
 
 function bounded(value: unknown, fallback: number, min: number, max: number) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback

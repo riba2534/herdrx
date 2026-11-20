@@ -102,11 +102,6 @@ export function readComposerDraft(hostID: string, paneID: string) {
   }
 }
 
-export function composerDraftRevision(hostID: string, paneID: string) {
-  readComposerDraft(hostID, paneID)
-  return drafts.get(liveKey(hostID, paneID))?.revision || 0
-}
-
 export function writeComposerDraft(hostID: string, paneID: string, text: string) {
   ensureAuthListener()
   const sessionID = currentSessionID()
