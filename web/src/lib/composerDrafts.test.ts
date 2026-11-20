@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APIError, api, invalidateAuthentication } from './api'
 import { clearComposerDrafts, composerInFlight, idleComposerSend, readComposerDraft, readComposerSend, retainComposerDrafts, runComposerPrompt, writeComposerDraft } from './composerDrafts'
+import { resetWakesForTest, wakePane } from './wake'
 
 const user = { id: 'user', email: 'user@example.test', role: 'user', display_name: 'User' }
 
@@ -12,6 +13,7 @@ async function login(sessionID: string) {
 beforeEach(async () => {
   invalidateAuthentication()
   clearComposerDrafts()
+  resetWakesForTest()
   localStorage.clear()
   sessionStorage.clear()
   await login('sess-a')
@@ -135,11 +137,66 @@ describe('composer guarded send', () => {
       new APIError(404, 'host_not_found', '主机不存在'),
       new APIError(502, 'host_unreachable', '连不上主机', { code: 'host_unreachable', retryable: true }),
       new APIError(429, 'prompt_busy', '同时进行中的发送太多'),
+      new APIError(409, 'pane_busy', '这个会话正在处理另一个操作'),
     ]) {
       prompt.mockRejectedValueOnce(error)
       await runComposerPrompt('host', 'p1')
       expect(readComposerSend('host', 'p1').status).toBe('failed')
     }
+  })
+
+  it('wakes a hibernated session and sends once more with the same id', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockRejectedValueOnce(new APIError(409, 'pane_hibernated', '这个会话已休眠')).mockResolvedValueOnce({ delivered: 'sent' })
+    const wake = vi.spyOn(api, 'wake').mockResolvedValue({ state: 'awake', pane_id: 'p1' })
+    writeComposerDraft('host', 'p1', '继续')
+    await expect(runComposerPrompt('host', 'p1')).resolves.toEqual({ kind: 'sent' })
+    expect(wake).toHaveBeenCalledTimes(1)
+    expect(wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
+    expect(prompt).toHaveBeenCalledTimes(2)
+    expect(prompt.mock.calls[1][2].client_msg_id).toBe(prompt.mock.calls[0][2].client_msg_id)
+    expect(readComposerDraft('host', 'p1')).toBe('')
+  })
+
+  it('keeps the draft and says why when a hibernated session cannot be woken', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockRejectedValue(new APIError(409, 'pane_hibernated', '这个会话已休眠'))
+    vi.spyOn(api, 'wake').mockRejectedValue(new APIError(409, 'wake_needs_new_tab', '原来终端的输入行可能有内容。可以在新标签页恢复', { reason: 'prompt_changed' }))
+    writeComposerDraft('host', 'p1', '继续')
+    await expect(runComposerPrompt('host', 'p1')).resolves.toEqual({ kind: 'failed' })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(readComposerSend('host', 'p1')).toMatchObject({ status: 'failed', error: '原来终端的输入行可能有内容。可以在新标签页恢复' })
+    expect(readComposerDraft('host', 'p1')).toBe('继续')
+  })
+
+  it('waits for a wake already under way and sends only if it worked', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
+    let finish: (value: { state: 'awake'; pane_id: string }) => void = () => {}
+    const wake = vi.spyOn(api, 'wake').mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    void wakePane('host', 'p1')
+    writeComposerDraft('host', 'p1', '聚焦时已在唤醒')
+    const sent = runComposerPrompt('host', 'p1')
+    await Promise.resolve()
+    expect(prompt).not.toHaveBeenCalled()
+    finish({ state: 'awake', pane_id: 'p1' })
+    await expect(sent).resolves.toEqual({ kind: 'sent' })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(wake).toHaveBeenCalledTimes(1)
+
+    wake.mockRejectedValueOnce(new APIError(502, 'wake_failed', '恢复命令已输入，但 Claude 没有启动起来'))
+    void wakePane('host', 'p1')
+    writeComposerDraft('host', 'p1', '这次没醒')
+    await expect(runComposerPrompt('host', 'p1')).resolves.toEqual({ kind: 'failed' })
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(readComposerSend('host', 'p1').status).toBe('failed')
+  })
+
+  it('sends nothing into the old shell once the session was resumed in a new tab', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
+    vi.spyOn(api, 'wake').mockResolvedValue({ state: 'awake', workspace_id: 'w1', tab_id: 't5', pane_id: 'p5' })
+    void wakePane('host', 'p1', { newTab: true })
+    writeComposerDraft('host', 'p1', '恢复时打的字')
+    await expect(runComposerPrompt('host', 'p1')).resolves.toEqual({ kind: 'failed' })
+    expect(prompt).not.toHaveBeenCalled()
+    expect(readComposerSend('host', 'p1').error).toMatch(/新标签页/)
   })
 
   it('keeps the message id across a page reload until the draft changes', async () => {

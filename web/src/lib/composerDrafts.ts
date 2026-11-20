@@ -1,5 +1,6 @@
 import { APIError, api, currentSessionID, onAuthEvent } from './api'
-import type { PaneDialog } from '../types'
+import { wakeInFlight, wakePane, type WakeOutcome } from './wake'
+import type { PaneDialog, PanePromptInput } from '../types'
 
 const STORAGE_PREFIX = 'herdrx.composer.v1.'
 
@@ -244,7 +245,7 @@ function forgetMessageID(key: string, sessionID: string, hostID: string, paneID:
  * 服务端明确拒绝、什么都没有送进终端的错误码。其余错误（包括反代返回的非 JSON 5xx）
  * 都可能发生在打字之后，按结果未知处理并保留同一个 id。
  */
-const NOT_SENT_CODES = new Set(['pane_send_failed', 'pane_read_failed', 'empty_prompt', 'host_not_found', 'pane_not_found', 'prompt_busy', 'unauthenticated', 'auth_unavailable', 'auth_busy', 'csrf_failed', 'origin_forbidden', 'json_required', 'rate_limited', 'request_too_large'])
+const NOT_SENT_CODES = new Set(['pane_send_failed', 'pane_read_failed', 'empty_prompt', 'host_not_found', 'pane_not_found', 'prompt_busy', 'unauthenticated', 'auth_unavailable', 'auth_busy', 'csrf_failed', 'origin_forbidden', 'json_required', 'rate_limited', 'request_too_large', 'pane_hibernated', 'pane_busy'])
 
 function notSent(error: APIError) {
   if (NOT_SENT_CODES.has(error.code) || error.code.startsWith('invalid_')) return true
@@ -259,6 +260,31 @@ export function refuseComposerSend(hostID: string, paneID: string, reason: strin
   if (!key || inflight.has(key)) return
   sends.set(key, { status: 'refused', error: reason, revision: drafts.get(key)?.revision || 0 })
   notify()
+}
+
+// 在新标签页恢复的会话已不在原来的 pane：那里只剩 shell，发过去会被当成命令。
+function wakeFailure(woke: WakeOutcome, paneID: string) {
+  if (!woke.ok) return woke.error
+  return woke.location.pane_id === paneID ? '' : '会话已在新标签页恢复，这段文字没有发到原来的终端，请到新标签页里发送'
+}
+
+/**
+ * 会话休眠时先唤醒再发：服务端以 pane_hibernated 拒绝（什么都没打）就唤醒一次、再发一次；聚焦输入框时
+ * 已开始的唤醒先等它结束。唤醒失败时不发，返回原因。
+ */
+async function promptAwake(hostID: string, paneID: string, input: PanePromptInput) {
+  const waking = wakeInFlight(hostID, paneID)
+  const before = waking && wakeFailure(await waking, paneID)
+  if (before) return before
+  try {
+    await api.panePrompt(hostID, paneID, input)
+  } catch (error) {
+    if (!(error instanceof APIError) || error.code !== 'pane_hibernated') throw error
+    const failure = wakeFailure(await wakePane(hostID, paneID), paneID)
+    if (failure) return failure
+    await api.panePrompt(hostID, paneID, input)
+  }
+  return ''
 }
 
 export type ComposerPromptResult =
@@ -292,7 +318,11 @@ export async function runComposerPrompt(hostID: string, paneID: string, options:
   try {
     const clientMsgID = messageIDFor(key, sessionID, hostID, paneID, text)
     try {
-      await api.panePrompt(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined })
+      const wakeError = await promptAwake(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined })
+      if (wakeError) {
+        settle('failed', wakeError)
+        return { kind: 'failed' }
+      }
     } catch (error) {
       if (!(error instanceof APIError)) {
         // 请求可能已到达服务端：结果未知，保留同一个 id 供用户手动重试时去重。

@@ -152,6 +152,8 @@ export type SeenRounds = Record<string, number>
 export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
 export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; keep_awake: string[] }
 export type HibernationSettings = { enabled: boolean; idle_minutes: number; allow_unknown_launcher: boolean; updated_at: string }
+// 唤醒成功（POST /api/hosts/{id}/panes/{pane}/wake）：在新标签页恢复时 pane 是新建的那个。
+export type WakeResult = { state: 'awake'; workspace_id?: string; tab_id?: string; pane_id: string }
 
 export type Pagination = { offset: number; limit: number; next_offset: number; has_more: boolean }
 export type AdminUser = User & { disabled: boolean; created_at: string; active_sessions: number }

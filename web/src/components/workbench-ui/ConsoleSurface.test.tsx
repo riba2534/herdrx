@@ -3,13 +3,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pane } from '../../types'
 import type { WorkbenchClient } from '../../lib/workbench'
-import { api } from '../../lib/api'
-import { clearComposerDrafts, readComposerDraft } from '../../lib/composerDrafts'
+import { APIError, api } from '../../lib/api'
+import { clearComposerDrafts, readComposerDraft, writeComposerDraft } from '../../lib/composerDrafts'
+import { resetWakesForTest } from '../../lib/wake'
 import { ConsoleSurface, type ConsoleSurfaceProps } from './ConsoleSurface'
 import { queueFirstMessage, resetFirstMessagesForTest } from './firstMessage'
 
 vi.mock('../../lib/api', () => ({
-  api: { panePrompt: vi.fn(), paneDialog: vi.fn() },
+  api: { panePrompt: vi.fn(), paneDialog: vi.fn(), wake: vi.fn() },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
   },
@@ -19,7 +20,7 @@ vi.mock('../../lib/api', () => ({
 // 对话视图和画面视图各有自己的测试；这里只确认控制台把哪个 pane 交给谁、带什么参数。
 vi.mock('../ChatView', () => ({
   ChatView: (props: { pane: Pane; variant?: string; compact: boolean; onSwitchToTerminal: () => void; renderHeader?: (items: unknown[]) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-compact={String(props.compact)}>
-    {props.renderHeader?.([])}{props.pane.pane_id}<button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
+    {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
 vi.mock('../ScreenView', () => ({
@@ -33,7 +34,7 @@ const claude = pane('p1', { agent: 'claude', label: 'Claude 会话' })
 const shell = pane('p2', { label: '构建', agent_status: 'working' })
 
 function show(props: Partial<ConsoleSurfaceProps> = {}) {
-  const handlers = { onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn() }
+  const handlers = { onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn(), onMoved: vi.fn() }
   const view = render(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} compact={false} connected connectionEpoch={0} loading={false} {...handlers} {...props}/>)
   return { ...handlers, ...view }
 }
@@ -41,6 +42,8 @@ function show(props: Partial<ConsoleSurfaceProps> = {}) {
 beforeEach(() => {
   clearComposerDrafts()
   resetFirstMessagesForTest()
+  resetWakesForTest()
+  vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
 })
@@ -92,9 +95,9 @@ describe('ConsoleSurface', () => {
     const renderHeader = vi.fn((target: Pane | undefined, extra: { actions?: ReactNode }) => <header aria-label="会话标题栏">{target?.pane_id ?? '没有会话'}{extra.actions}</header>)
     const { rerender } = show({ renderHeader })
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p1')
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} renderHeader={renderHeader}/>)
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p2画面工具')
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} renderHeader={renderHeader}/>)
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('没有会话')
   })
 
@@ -125,5 +128,58 @@ describe('ConsoleSurface', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消自动发送' }))
     expect(screen.queryByText(/首条消息会在 Claude 就绪/)).not.toBeInTheDocument()
     expect(readComposerDraft('host', 'p1')).toBe('先读 README')
+  })
+
+  it('resumes a hibernated session in place from its banner and hides the buttons meanwhile', async () => {
+    let finish: (value: { state: 'awake'; pane_id: string }) => void = () => {}
+    vi.mocked(api.wake).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const { onMoved } = show({ hibernation: 'hibernated' })
+    expect(screen.getByText(/发消息或点「恢复」会在原来的终端里恢复它/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }))
+    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
+    expect(await screen.findByText('正在恢复会话…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '恢复' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '在新标签页恢复' })).not.toBeInTheDocument()
+    finish({ state: 'awake', pane_id: 'p1' })
+    await waitFor(() => expect(screen.getByRole('button', { name: '恢复' })).toBeInTheDocument())
+    expect(onMoved).not.toHaveBeenCalled()
+  })
+
+  it('says why it did not resume in place and moves the draft along to a new tab', async () => {
+    vi.mocked(api.wake)
+      .mockRejectedValueOnce(new APIError(409, 'wake_needs_new_tab', '原来终端的输入行可能有内容。可以在新标签页恢复', { reason: 'prompt_changed' }))
+      .mockResolvedValueOnce({ state: 'awake', workspace_id: 'w1', tab_id: 't5', pane_id: 'p5' })
+    writeComposerDraft('host', 'p1', '继续写')
+    const { onMoved } = show({ hibernation: 'hibernated' })
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }))
+    expect(await screen.findByText('原来终端的输入行可能有内容。可以在新标签页恢复')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '在新标签页恢复' }))
+    expect(api.wake).toHaveBeenLastCalledWith('host', 'p1', { new_tab: true, retry: undefined })
+    await waitFor(() => expect(onMoved).toHaveBeenCalledWith({ workspace_id: 'w1', tab_id: 't5', pane_id: 'p5' }))
+    expect(readComposerDraft('host', 'p5')).toBe('继续写')
+    expect(readComposerDraft('host', 'p1')).toBe('')
+  })
+
+  it('types the resume command again only when the user retries a failed wake', async () => {
+    show({ hibernation: 'wake_failed' })
+    expect(screen.getByText(/上一次恢复没有确认成功/)).toBeInTheDocument()
+    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
+    expect(api.wake).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }))
+    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: true })
+  })
+
+  it('starts waking a hibernated session as soon as its composer gets focus', async () => {
+    const { rerender } = show({ hibernation: 'hibernating' })
+    expect(screen.queryByRole('button', { name: '恢复' })).not.toBeInTheDocument()
+    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
+    expect(api.wake).not.toHaveBeenCalled()
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} hibernation="hibernated" compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()}/>)
+    fireEvent.focus(screen.getByRole('button', { name: '对话里的切到终端' }))
+    expect(api.wake).not.toHaveBeenCalled()
+    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
+    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
+    expect(api.wake).toHaveBeenCalledTimes(1)
+    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
   })
 })

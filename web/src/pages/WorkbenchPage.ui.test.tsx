@@ -9,6 +9,7 @@ import { clearPaneViewModes, readPaneViewMode, writePaneViewMode } from '../lib/
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
+import { resetWakesForTest } from '../lib/wake'
 
 const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void> }))
 let snapshot: Snapshot
@@ -44,6 +45,7 @@ vi.mock('../lib/api', () => ({
     startSession: vi.fn(),
     markAgentSeen: vi.fn(),
     setKeepAwake: vi.fn(),
+    wake: vi.fn(),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -81,6 +83,7 @@ beforeEach(() => {
   resetWorkbenchModeForTest()
   resetWorkbenchSessionCache()
   resetFirstMessagesForTest()
+  resetWakesForTest()
   clearComposerDrafts()
   clearPaneViewModes()
   snapshotListeners.length = 0
@@ -283,6 +286,26 @@ describe('Web UI mode', () => {
     await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith('host', 'p1', true))
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
     expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /保持唤醒\s*已开启/ })).toBeInTheDocument()
+  })
+
+  it('wakes a hibernated session when its terminal is opened, in place or in Shell', async () => {
+    vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    const hibernate = (state: 'hibernated' | 'wake_failed') => act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: state }, keep_awake: [] })))
+    hibernate('wake_failed')
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    fireEvent.click(screen.getByRole('button', { name: '对话' }))
+    expect(api.wake).not.toHaveBeenCalled()
+    hibernate('hibernated')
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
+    // 关上终端不算打开。
+    fireEvent.click(screen.getByRole('button', { name: '对话' }))
+    await waitFor(() => expect(api.wake).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在 Shell 中打开' }))
+    await waitFor(() => expect(api.wake).toHaveBeenCalledTimes(2))
   })
 
   it('starts a new session in a workspace from its group menu', async () => {

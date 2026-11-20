@@ -31,6 +31,7 @@ import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
+import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
 import { readWorkbenchMode, useWorkbenchMode, writeWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
@@ -1069,9 +1070,15 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setNewSessionOpen(false)
     switchMode('shell')
   }
+  // 打开休眠会话的终端视图就恢复它；恢复失败过的留给用户先看终端。
+  const wakeIfHibernated = (targetPaneID: string) => {
+    if (hibernation?.panes[targetPaneID] === 'hibernated') void wakePane(hostID, targetPaneID)
+  }
   const openPaneInShell = (targetPaneID: string) => {
     const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
-    if (pane) openInShell(pane)
+    if (!pane) return
+    wakeIfHibernated(targetPaneID)
+    openInShell(pane)
   }
   const openNewSession = (targetWorkspace: string) => { setContextMenu(null); setSwitcherOpen(false); setNewSessionWorkspace(targetWorkspace); setNewSessionSeq((value) => value + 1); setNewSessionOpen(true) }
   const selectSession = (pane: Pane) => {
@@ -1204,7 +1211,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       compact={mobile}
       onBack={mobile ? backToTasks : undefined}
       onRename={() => renameSession(pane)}
-      terminal={mobile ? undefined : { open: uiTerminalPane === pane.pane_id, onToggle: () => setUiTerminalPane((current) => current === pane.pane_id ? '' : pane.pane_id) }}
+      terminal={mobile ? undefined : { open: uiTerminalPane === pane.pane_id, onToggle: () => { if (uiTerminalPane !== pane.pane_id) wakeIfHibernated(pane.pane_id); setUiTerminalPane((current) => current === pane.pane_id ? '' : pane.pane_id) } }}
       actions={extra.actions}
       items={items}
     />
@@ -1330,7 +1337,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
       {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true, state: window.history.state ?? {} })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && hibernation?.panes[selectedPane.pane_id]} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && hibernation?.panes[selectedPane.pane_id]} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}
         {visiblePanes?.map((pane) => {

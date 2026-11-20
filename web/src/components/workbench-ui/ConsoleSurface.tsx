@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { ITheme } from '@xterm/xterm'
 import { Clock3, MessageSquarePlus, Moon, SquareTerminal } from 'lucide-react'
 import { ChatView } from '../ChatView'
@@ -9,10 +9,12 @@ import { Button } from '../ui'
 import type { ContextMenuItem } from '../ContextMenu'
 import { composerInFlight, composerStatusText, idleComposerSend, readComposerDraft, readComposerSend, runComposerPrompt, subscribeComposer, writeComposerDraft } from '../../lib/composerDrafts'
 import { useAppearance } from '../../lib/appearance'
+import { clearWakeFailure, readWakeState, useWakeState, wakePane } from '../../lib/wake'
 import { terminalThemes } from '../../lib/themes'
 import type { WorkbenchClient } from '../../lib/workbench'
 import type { HibernationState, Pane, PaneDialog } from '../../types'
 import { cancelFirstMessage, useFirstMessageState } from './firstMessage'
+import type { SessionLocation } from './NewSessionComposer'
 import './workbench-ui.css'
 
 /** Web UI 模式用对话视图显示的 pane（v1 只支持 Claude）；其余 pane 显示只读画面。 */
@@ -109,9 +111,38 @@ function FirstMessageBanner({ hostID, paneID }: { hostID: string; paneID: string
 
 const hibernationNotices: Record<HibernationState, string> = {
   hibernating: 'Claude 空闲已久，正在退出休眠；会话记录仍可查看。',
-  hibernated: '会话已休眠：Claude 已退出，会话记录仍可查看。这里暂不能发消息，需要继续时切到终端处理。',
+  hibernated: '会话已休眠：Claude 已退出，会话记录仍可查看。发消息或点「恢复」会在原来的终端里恢复它。',
   waking: '正在恢复会话…',
-  wake_failed: '会话没能恢复，请切到终端查看。',
+  wake_failed: '上一次恢复没有确认成功。请先切到终端确认 Claude 没在运行，再点「恢复」。',
+}
+
+/** 休眠会话的提示和恢复按钮；本页发起的唤醒的进度和失败原因优先于服务端的状态。 */
+function HibernationBanner({ hostID, paneID, state, onMoved }: { hostID: string; paneID: string; state: HibernationState; onMoved: (location: SessionLocation) => void }) {
+  const wake = useWakeState(hostID, paneID)
+  useEffect(() => clearWakeFailure(hostID, paneID), [hostID, paneID, state])
+  // 上一次可能已经输入过恢复命令：只有用户看过失败、再点按钮才带 retry。
+  const retry = state === 'wake_failed' || wake.code === 'wake_failed'
+  const resume = (newTab: boolean) => void wakePane(hostID, paneID, { newTab, retry }).then((result) => {
+    if (!result.ok || result.location.pane_id === paneID) return
+    const location = result.location
+    // 原来的 pane 成了普通终端：草稿跟着会话走，免得留在它的命令输入里。
+    const draft = readComposerDraft(hostID, paneID)
+    if (draft && !readComposerDraft(hostID, location.pane_id)) {
+      writeComposerDraft(hostID, location.pane_id, draft)
+      writeComposerDraft(hostID, paneID, '')
+    }
+    onMoved({ workspace_id: location.workspace_id || '', tab_id: location.tab_id || '', pane_id: location.pane_id })
+  })
+  const waking = wake.status === 'waking' || state === 'waking'
+  const text = wake.status === 'waking' ? hibernationNotices.waking : wake.status === 'failed' ? wake.error : hibernationNotices[state]
+  return <div className="console-banner" role="status">
+    <Moon size={14} aria-hidden="true"/>
+    <span>{text}</span>
+    {!waking && state !== 'hibernating' && <>
+      <button type="button" className="console-link" onClick={() => resume(false)}>恢复</button>
+      <button type="button" className="console-link" onClick={() => resume(true)}>在新标签页恢复</button>
+    </>}
+  </div>
 }
 
 export type ConsoleSurfaceProps = {
@@ -129,6 +160,8 @@ export type ConsoleSurfaceProps = {
   onOpenInShell: (paneID: string) => void
   onShell: () => void
   onNewSession: () => void
+  /** 会话在新标签页恢复后跳过去。 */
+  onMoved: (location: SessionLocation) => void
   /** 标题栏：对话视图交来会话记录的菜单项，画面视图交来它的工具；没有 pane 时也画，手机靠它返回。 */
   renderHeader?: (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => ReactNode
   /** 就地打开的终端，替换对话或画面。 */
@@ -141,10 +174,15 @@ export type ConsoleSurfaceProps = {
  * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
  * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, pane, hibernation, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, hibernation, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
+  // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
+  const preWake = (event: FocusEvent) => {
+    if (!pane || hibernation !== 'hibernated' || !(event.target as Element).closest?.('.composer-input')) return
+    if (readWakeState(hostID, pane.pane_id).status === 'idle') void wakePane(hostID, pane.pane_id)
+  }
   const banner = pane && <>
-    {hibernation && <div className="console-banner" role="status"><Moon size={14} aria-hidden="true"/><span>{hibernationNotices[hibernation]}</span></div>}
+    {hibernation && <HibernationBanner hostID={hostID} paneID={pane.pane_id} state={hibernation} onMoved={onMoved}/>}
     <FirstMessageBanner hostID={hostID} paneID={pane.pane_id}/>
   </>
   // 首条消息的提示紧跟在标题栏下面，对话视图的标题栏画在它自己里面。
@@ -180,6 +218,6 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, compact, con
     {overlay}
     {header}
     {!renderHeader && banner}
-    <div className="console-main">{content}</div>
+    <div className="console-main" onFocus={preWake}>{content}</div>
   </section>
 }
