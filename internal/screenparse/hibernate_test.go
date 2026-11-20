@@ -90,3 +90,17 @@ func TestExitBlockedByBackgroundWork(t *testing.T) {
 		}
 	}
 }
+
+func TestLastLine(t *testing.T) {
+	// Claude 退出后的 oh-my-zsh 提示符，取自 2.1.311 的真实画面，目录与分支已脱敏。
+	prompt := "\x1b[1m\x1b[38;5;2m➜  \x1b[0m\x1b[1m\x1b[38;5;6mproj\x1b[0m \x1b[0m\x1b[1m\x1b[38;5;4mgit:(\x1b[0m\x1b[1m\x1b[38;5;1mmain\x1b[0m\x1b[1m\x1b[38;5;4m)\x1b[0m "
+	for name, test := range map[string][2]string{
+		"prompt after exit": {"Resume this session with:\r\nclaude --resume 4720c859-4662-4415-ad2d-8cb5e4ff2ecc\r\n" + prompt + "\n\n\n", "➜  proj git:(main)"},
+		"typed after it":    {prompt + "ls -l  \n", "➜  proj git:(main) ls -l"},
+		"blank":             {"\n  \n", ""},
+	} {
+		if got := LastLine(test[0]); got != test[1] {
+			t.Errorf("%s: LastLine = %q, want %q", name, got, test[1])
+		}
+	}
+}

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,12 +26,20 @@ const (
 	// hibernateTestMarker stands in for whatever an alias expansion puts on the
 	// command line; it must never reach the database or the audit log.
 	hibernateTestMarker = "argv-marker-not-for-storage"
+	hibernateTestPrompt = "user@host ~/proj $ "
 )
+
+func promptHash(line string) string {
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:])
+}
 
 // hibernateTestEndpoint plays one Claude pane w1:p2 whose zsh (pid 41) runs
 // Claude (pid 52) until /exit and Enter arrive. exitTo picks what that does:
 // "shell" returns to zsh, "blocked" shows the background-work confirmation,
 // "stuck" changes nothing. Esc on the confirmation restores the idle screen.
+// hintReads keeps Claude's resume hint as the last line for that many reads
+// after the exit, before the shell draws its prompt.
 type hibernateTestEndpoint struct {
 	mu         sync.Mutex
 	snapshot   herdr.Snapshot
@@ -41,6 +51,7 @@ type hibernateTestEndpoint struct {
 	exitTo     string
 	rejectExit bool
 	typed      string
+	hintReads  int
 	calls      []promptCall
 }
 
@@ -76,7 +87,13 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 	e.calls = append(e.calls, promptCall{method, values})
 	switch method {
 	case "pane.read":
-		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": e.screen}})
+		screen := e.screen
+		if !e.running && e.hintReads > 0 {
+			if e.hintReads--; e.hintReads == 0 {
+				e.screen = hibernateTestPrompt
+			}
+		}
+		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": screen}})
 	case "pane.process_info":
 		group, leader := 41, map[string]any{"pid": 41, "name": "zsh", "argv": []string{"-zsh"}}
 		if e.running {
@@ -92,7 +109,10 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 			if e.typed == "/exit" {
 				switch e.exitTo {
 				case "shell":
-					e.running, e.screen = false, "user@host ~/proj $ "
+					e.running, e.screen = false, hibernateTestPrompt
+					if e.hintReads > 0 {
+						e.screen = "Resume this session with:\nclaude --resume " + hibernateTestSession + "\n"
+					}
 				case "blocked":
 					e.screen = e.blocked
 				}
@@ -197,9 +217,11 @@ func (f *hibernateFixture) assertNoArgv(t *testing.T) {
 
 func shortenHibernationWaits(t *testing.T, wait time.Duration) {
 	t.Helper()
-	savedWait, savedPoll := hibernationExitWait, hibernationExitPoll
-	hibernationExitWait, hibernationExitPoll = wait, 10*time.Millisecond
-	t.Cleanup(func() { hibernationExitWait, hibernationExitPoll = savedWait, savedPoll })
+	savedWait, savedPoll, savedSettle := hibernationExitWait, hibernationExitPoll, hibernationPromptSettle
+	hibernationExitWait, hibernationExitPoll, hibernationPromptSettle = wait, 10*time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() {
+		hibernationExitWait, hibernationExitPoll, hibernationPromptSettle = savedWait, savedPoll, savedSettle
+	})
 }
 
 var hibernateOn = store.HibernationSettings{Enabled: true, IdleMinutes: 60}
@@ -425,7 +447,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			row, err := f.row(t)
 			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
-				row.PermissionMode != mode || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
+				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			audits := f.audits(t)
@@ -507,6 +529,19 @@ func TestHibernatePaneSkipsWhatItCannotRestore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHibernatePaneKeepsThePromptOnlyOnceTheShellDrewIt(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	// Long enough to look settled; the hint names the session, so it is not the prompt.
+	f.endpoint.hintReads = 20
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	if row, err := f.row(t); err != nil || row.ShellPrompt != promptHash("user@host ~/proj $") {
+		t.Fatalf("row %+v, %v", row, err)
 	}
 }
 

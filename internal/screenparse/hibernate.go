@@ -59,3 +59,12 @@ func ExitBlockedByBackgroundWork(ansi string) bool {
 	}
 	return false
 }
+
+// LastLine 是画面最后一个非空行的纯文本，去掉右侧空白；唤醒前拿它比对 shell 提示符行。
+func LastLine(ansi string) string {
+	plain, _ := splitLines(ansi)
+	if len(plain) == 0 {
+		return ""
+	}
+	return plain[len(plain)-1]
+}

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -38,10 +40,11 @@ const (
 	hibernationMaxMinutes  = 7 * 24 * 60
 )
 
-// /exit 之后等前台回到 shell，Esc 之后等确认框消失。只有测试会缩短这两个值。
+// /exit 之后等前台回到 shell，Esc 之后等确认框消失；提示符行要这么久不变才算画完。只有测试会缩短这些值。
 var (
-	hibernationExitWait = 15 * time.Second
-	hibernationExitPoll = 200 * time.Millisecond
+	hibernationExitWait     = 15 * time.Second
+	hibernationExitPoll     = 200 * time.Millisecond
+	hibernationPromptSettle = 2 * time.Second
 )
 
 const hibernatedInputMessage = "这个会话已休眠，输入没有发出去，免得落进 shell。需要时可切到终端视图直接操作"
@@ -495,6 +498,9 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 		return again
 	}
 	state, code := exitClaude(ctx, endpoint, paneID, process.shellPID)
+	if state == store.HibernationHibernated {
+		row.ShellPrompt = settledShellPrompt(ctx, endpoint, paneID, sessionID)
+	}
 	// 退出的结果必须记下来，不随预算或访问授权取消。
 	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
 	defer cancelRecord()
@@ -554,6 +560,43 @@ func exitClaude(ctx context.Context, endpoint herdr.Endpoint, paneID string, she
 			return store.HibernationFailed, "exit_timeout"
 		}
 	}
+}
+
+// settledShellPrompt 等 shell 画出提示符，返回那一行的哈希；等不到为空。Herdr 读屏不带光标，
+// 唤醒时靠最后一行和它相同确认 shell 输入行是空的。Claude 退出时留下的 `claude --resume <会话>` 不算。
+func settledShellPrompt(ctx context.Context, endpoint herdr.Endpoint, paneID, sessionID string) string {
+	var last string
+	var since time.Time
+	deadline := time.Now().Add(hibernationExitWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(hibernationExitPoll):
+		}
+		screen, err := readVisibleScreen(ctx, endpoint, paneID)
+		if err != nil {
+			continue
+		}
+		line := screenparse.LastLine(screen)
+		if line == "" || strings.Contains(line, sessionID) {
+			last = ""
+			continue
+		}
+		if line != last {
+			last, since = line, time.Now()
+			continue
+		}
+		if time.Since(since) >= hibernationPromptSettle {
+			return shellPromptHash(line)
+		}
+	}
+	return ""
+}
+
+func shellPromptHash(line string) string {
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:])
 }
 
 // cancelExit 处理 /exit 弹出的确认框（核对之后才开始的后台任务）：默认选项会结束后台任务，
