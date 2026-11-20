@@ -58,6 +58,7 @@ func (a *API) hostRoutes(router chi.Router) {
 		router.Get("/hibernation", a.hostHibernation)
 		router.With(a.requireCSRF).Put("/hibernation", a.setHostHibernation)
 		router.With(a.requireCSRF).Put("/panes/{paneID}/keep-awake", a.setPaneKeepAwake)
+		router.With(a.requireCSRF).Post("/panes/{paneID}/wake", a.wakePane)
 		router.With(a.requireCSRF).Delete("/", a.deleteHost)
 		router.With(a.requireCSRF).Post("/panes/{paneID}/paste-image", a.pasteImage)
 		router.Get("/panes/{paneID}/transcript", a.readTranscript)

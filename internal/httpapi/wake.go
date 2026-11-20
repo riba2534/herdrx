@@ -1,0 +1,315 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/riba2534/herdrx/internal/herdr"
+	"github.com/riba2534/herdrx/internal/hostruntime"
+	"github.com/riba2534/herdrx/internal/screenparse"
+	"github.com/riba2534/herdrx/internal/store"
+)
+
+// 唤醒休眠的会话：在 shell 里输入一行 `<启动器> [--allow-dangerously-skip-permissions] --permission-mode <模式>
+// --resume <会话>` 并回车，等 Claude 画出输入框。--dangerously-skip-permissions 会压过 --permission-mode，
+// 恢复时绝不输入它。
+//
+// 原处恢复先确认原来的 shell 能原样接住这一行：前台是 shell、目录没变、最后一行和休眠时记下的提示符行相同
+// （Herdr 读屏不带光标，提示符行没变才说明输入行是空的）。任一不符就什么都不输入，由用户选「在新标签页恢复」。
+// 输入结果不确定或 Claude 没起来时行记为 wake_failed，之后只有用户显式重试才再输入。
+
+const hibernationWakeTimeout = 90 * time.Second // 整个唤醒的预算，含等锁；要短于 hibernationWakeStale
+
+// 输入恢复命令后等 Claude 画出输入框。只有测试会缩短。
+var hibernationWakeWait = 45 * time.Second
+
+var wakeNeedsNewTabMessages = map[string]string{
+	"terminal_changed": "原来的终端已不是休眠时那一个，没有在原处恢复。可以在新标签页恢复",
+	"shell_busy":       "原来的终端里正在运行别的程序，没有在原处恢复。可以在新标签页恢复",
+	"cwd_changed":      "原来的终端已不在会话的目录，没有在原处恢复。可以在新标签页恢复",
+	"prompt_unknown":   "无法确认原来终端的输入行是空的，没有在原处恢复，免得和已有内容拼在一起。可以在新标签页恢复",
+	"prompt_changed":   "原来终端的输入行可能有内容，没有在原处恢复，免得和已有内容拼在一起。可以在新标签页恢复",
+}
+
+// resumeCommand 是恢复会话输入的一行；启动器未知时用 claude。
+func resumeCommand(row store.AgentHibernation) (launcher, line string) {
+	launcher = row.Launcher
+	if launcher == "" {
+		launcher = "claude"
+	}
+	line = launcher
+	if row.AllowBypass {
+		line += " --allow-dangerously-skip-permissions"
+	}
+	if row.PermissionMode != "" {
+		line += " --permission-mode " + row.PermissionMode
+	}
+	return launcher, line + " --resume " + row.SessionID
+}
+
+// wakeReply 是一次唤醒的响应和审计结果。
+type wakeReply struct {
+	status   int
+	body     any
+	result   string
+	code     string
+	target   string // 输入恢复命令的 pane，和原来的不同时才有
+	modeSeen string // Claude 起来后模式行上的模式，和记下的不同时才有
+}
+
+func wakeError(status int, code, message string) wakeReply {
+	return wakeReply{status: status, body: apiError{Error: message, Code: code}, result: "unchanged", code: code}
+}
+
+func awakeBody(pane herdr.Pane) map[string]any {
+	return map[string]any{"state": "awake", "workspace_id": pane.WorkspaceID, "tab_id": pane.TabID, "pane_id": pane.ID}
+}
+
+func (a *API) wakePane(writer http.ResponseWriter, request *http.Request) {
+	host, paneID, ok := a.paneTarget(writer, request)
+	if !ok {
+		return
+	}
+	var input struct {
+		NewTab bool `json:"new_tab"`
+		Retry  bool `json:"retry"`
+	}
+	if err := decodeJSON(request, &input); err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "请求内容无效，请刷新页面后重试")
+		return
+	}
+	// 要往终端里打字：不随浏览器断开截断，但随访问授权撤销停止。
+	ctx, release, err := a.inputContext(request, host.ID, hibernationWakeTimeout)
+	if err != nil {
+		a.authenticationError(writer, err)
+		return
+	}
+	defer release()
+	// 和休眠循环、发送共用 pane 锁；同一会话的几次唤醒依次进行，后来的看到已经醒了直接返回。
+	unlock, err := a.prompts.answers.lock(ctx, host.ID+"\x00"+paneID)
+	if err != nil {
+		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，请稍后重试")
+		return
+	}
+	defer unlock()
+	row, err := a.store.AgentHibernation(ctx, host.ID, paneID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeJSON(writer, http.StatusOK, map[string]any{"state": "awake", "pane_id": paneID})
+		return
+	} else if err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法读取会话状态，什么都没有输入，请重试")
+		return
+	}
+	switch row.State {
+	case store.HibernationFailed:
+		// 退出没成功，Claude 多半还在。
+		writeJSON(writer, http.StatusOK, map[string]any{"state": "awake", "pane_id": paneID})
+		return
+	case store.HibernationHibernating:
+		writeError(writer, http.StatusConflict, "pane_hibernating", "这个会话正在休眠，请几秒后再恢复")
+		return
+	case store.HibernationWaking, store.HibernationWakeFailed:
+		// 上一次输入过恢复命令：再输入一次可能重复，只在用户点「恢复」时才做。
+		if !input.Retry {
+			writeError(writer, http.StatusConflict, "wake_failed", "上一次恢复没有确认成功，这次什么都没有输入。请切到终端视图查看，确认 Claude 没在运行后再点「恢复」")
+			return
+		}
+	}
+	reply := a.runWake(ctx, host, row, input.NewTab)
+	launcher, _ := resumeCommand(row)
+	details := map[string]any{"pane_id": paneID, "session_id": row.SessionID, "launcher": launcher, "permission_mode": row.PermissionMode, "new_tab": input.NewTab, "result": reply.result}
+	if reply.code != "" {
+		details["error_code"] = reply.code
+	}
+	if reply.target != "" {
+		details["target_pane_id"] = reply.target
+	}
+	if reply.modeSeen != "" {
+		details["permission_mode_seen"] = reply.modeSeen
+	}
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
+	defer cancel()
+	a.audit(request.WithContext(auditCtx), "agent.wake", "host", host.ID, details)
+	writeJSON(writer, reply.status, reply.body)
+}
+
+func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHibernation, newTab bool) wakeReply {
+	endpoint, err := a.hosts.Open(ctx, host)
+	if err != nil {
+		return wakeError(http.StatusBadGateway, "herdr_unavailable", "无法连接远程主机上的 Herdr，什么都没有输入："+hostruntime.DescribeError(err).Error())
+	}
+	defer endpoint.Close()
+	snapshot, err := endpoint.Snapshot(ctx)
+	if err != nil {
+		return wakeError(http.StatusBadGateway, "herdr_unavailable", "读取远程主机上的 Herdr 状态失败，什么都没有输入。请检查主机连接后重试")
+	}
+	pane, agent := hibernationTarget(snapshot, row.PaneID)
+	if pane == nil {
+		return wakeError(http.StatusNotFound, "pane_not_found", "原来的终端已经关闭，无法恢复这个会话")
+	}
+	// Claude 已经回来了（在终端里手动恢复过，或 Herdr 的状态晚一拍）：只删记录。
+	if agent != nil || pane.Agent != "" {
+		if process, err := readPaneProcess(ctx, endpoint, row.PaneID); err == nil && process.claudeRunning() {
+			a.dropHibernation(ctx, host.ID, row.PaneID)
+			return wakeReply{status: http.StatusOK, body: awakeBody(*pane), result: "already_awake"}
+		}
+	}
+	if newTab {
+		return a.wakeInNewTab(ctx, endpoint, host, row)
+	}
+	reason, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
+	if err != nil {
+		return wakeError(http.StatusBadGateway, "check_failed", "没能核对原来的终端，什么都没有输入，请重试")
+	}
+	if reason != "" {
+		body := map[string]any{"code": "wake_needs_new_tab", "error": wakeNeedsNewTabMessages[reason], "details": map[string]string{"reason": reason}}
+		return wakeReply{status: http.StatusConflict, body: body, result: "needs_new_tab", code: reason}
+	}
+	return a.resumeIn(ctx, endpoint, host, row, *pane)
+}
+
+// wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因。
+func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) (string, error) {
+	if pane.TerminalID != row.TerminalID {
+		return "terminal_changed", nil
+	}
+	process, err := readPaneProcess(ctx, endpoint, row.PaneID)
+	if err != nil {
+		return "", err
+	}
+	if process.claudeRunning() {
+		return "shell_busy", nil
+	}
+	if row.CWD == "" || (pane.CWD != row.CWD && pane.ForegroundCWD != row.CWD) {
+		return "cwd_changed", nil
+	}
+	if row.ShellPrompt == "" {
+		return "prompt_unknown", nil
+	}
+	screen, err := readVisibleScreen(ctx, endpoint, row.PaneID)
+	if err != nil {
+		return "", err
+	}
+	if shellPromptHash(screenparse.LastLine(screen)) != row.ShellPrompt {
+		return "prompt_changed", nil
+	}
+	return "", nil
+}
+
+// wakeInNewTab 在会话的工作区新开一个标签页恢复。任何失败都不关闭已经建好的 pane。
+func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation) wakeReply {
+	raw, err := endpoint.Call(ctx, "tab.create", map[string]any{"workspace_id": row.WorkspaceID, "cwd": row.CWD, "focus": false})
+	if err != nil {
+		var rejected *herdr.APIError
+		if errors.As(err, &rejected) {
+			return wakeError(http.StatusBadGateway, "start_failed", "Herdr 拒绝新建标签页（"+rejected.Message+"），什么都没有创建。请检查远程主机上的 Herdr 后重试")
+		}
+		return wakeReply{status: http.StatusBadGateway, body: apiError{Error: "创建结果不确定，不会自动重试。请先在工作台查看是否已出现新的标签页", Code: "start_failed"}, result: "create_unknown", code: "create_unknown"}
+	}
+	var created struct {
+		Tab      herdr.Tab  `json:"tab"`
+		RootPane herdr.Pane `json:"root_pane"`
+	}
+	_ = json.Unmarshal(raw, &created)
+	launcher, _ := resumeCommand(row)
+	result := startSessionResult{WorkspaceID: created.Tab.WorkspaceID, TabID: created.Tab.ID, PaneID: created.RootPane.ID, SessionID: row.SessionID, Launcher: launcher}
+	if result.WorkspaceID == "" {
+		result.WorkspaceID = row.WorkspaceID
+	}
+	if !safePaneID.MatchString(result.PaneID) {
+		return wakeReply{status: http.StatusBadGateway, body: apiError{Error: "Herdr 的回应里没有新终端，不会自动重试。请先在工作台查看是否已出现新的标签页", Code: "start_failed"}, result: "pane_missing", code: "pane_missing"}
+	}
+	waitForShell(ctx, endpoint, result.PaneID)
+	if outcome, reply := verifyNewPane(ctx, endpoint, startSessionInput{CWD: row.CWD, Launcher: launcher}, result); reply != nil {
+		return wakeReply{status: reply.status, body: reply.body, result: outcome, code: outcome, target: result.PaneID}
+	}
+	target := herdr.Pane{ID: result.PaneID, WorkspaceID: result.WorkspaceID, TabID: result.TabID, TerminalID: created.RootPane.TerminalID}
+	return a.resumeIn(ctx, endpoint, host, row, target)
+}
+
+// resumeIn 在 target 里输入恢复命令并等 Claude 起来。输入前行记为 waking，发往原 pane 的输入照样拦住；
+// 结果不确定或 Claude 没起来时记为 wake_failed。
+func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation, target herdr.Pane) wakeReply {
+	moved := ""
+	if target.ID != row.PaneID {
+		moved = target.ID
+	}
+	launcher, line := resumeCommand(row)
+	waking := row
+	waking.State, waking.ErrorCode = store.HibernationWaking, ""
+	if err := a.store.PutAgentHibernation(ctx, waking); err != nil {
+		return wakeError(http.StatusInternalServerError, "database_error", "无法记录会话状态，什么都没有输入，请重试")
+	}
+	launch := store.AgentLaunch{HostID: host.ID, SessionID: row.SessionID, PaneID: target.ID, TerminalID: target.TerminalID, Launcher: launcher}
+	if err := a.store.RecordAgentLaunch(ctx, launch); err != nil {
+		a.logger.Warn("record agent launch", "error", err, "host_id", host.ID) // 记不下只是之后休眠时按未知启动器处理
+	}
+	// 输入的结果必须记下来，不随预算或访问授权取消。
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
+	defer cancelRecord()
+	failed := func(code, message string) wakeReply {
+		row.State, row.ErrorCode = store.HibernationWakeFailed, code
+		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {
+			a.logger.Warn("record wake", "error", err, "host_id", host.ID, "pane_id", row.PaneID)
+		}
+		body := map[string]any{"code": "wake_failed", "error": message}
+		if moved != "" {
+			body["details"] = map[string]string{"workspace_id": target.WorkspaceID, "tab_id": target.TabID, "pane_id": target.ID}
+		}
+		return wakeReply{status: http.StatusBadGateway, body: body, result: "wake_failed", code: code, target: moved}
+	}
+	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": target.ID, "text": line, "keys": []string{"Enter"}}); err != nil {
+		var rejected *herdr.APIError
+		if !errors.As(err, &rejected) {
+			return failed("input_unknown", "恢复命令是否送达不确定，不会自动重试。请切到终端视图查看")
+		}
+		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {
+			a.logger.Warn("record wake", "error", err, "host_id", host.ID, "pane_id", row.PaneID)
+		}
+		reply := wakeError(http.StatusBadGateway, "wake_send_failed", "Herdr 拒绝输入恢复命令（"+rejected.Message+"），什么都没有输入，请重试")
+		reply.target = moved
+		return reply
+	}
+	mode, started := waitForResume(ctx, endpoint, target.ID)
+	if !started {
+		return failed("resume_failed", "恢复命令已输入，但 Claude 没有启动起来。请切到终端视图查看原因")
+	}
+	a.dropHibernation(recordCtx, host.ID, row.PaneID)
+	reply := wakeReply{status: http.StatusOK, body: awakeBody(target), result: "awake", target: moved}
+	if mode != "" && mode != row.PermissionMode {
+		reply.modeSeen = mode
+	}
+	return reply
+}
+
+// waitForResume 等恢复的 Claude 画出输入框或对话框，返回模式行上的模式。Claude 起来过又退回 shell，或到时
+// 都没起来，started 为 false；到时 Claude 还在跑但没认出输入框也算起来了。
+func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID string) (mode string, started bool) {
+	deadline := time.Now().Add(hibernationWakeWait)
+	for {
+		select {
+		case <-ctx.Done():
+			return "", started
+		case <-time.After(hibernationExitPoll):
+		}
+		if process, err := readPaneProcess(ctx, endpoint, paneID); err == nil {
+			if process.claudeRunning() {
+				started = true
+			} else if started {
+				return "", false
+			}
+		}
+		if started {
+			if screen, err := readVisibleScreen(ctx, endpoint, paneID); err == nil && (screenparse.HasInputBox(screen) || screenparse.LooksLikeDialog(screen)) {
+				mode, _ = screenparse.PermissionMode(screen)
+				return mode, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", started
+		}
+	}
+}
