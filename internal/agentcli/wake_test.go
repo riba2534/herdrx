@@ -114,6 +114,25 @@ func TestWakeReportsTheWorkbenchRefusalWithoutWaiting(t *testing.T) {
 	}
 }
 
+func TestWakeOfAnOldAddressWhoseSessionWasWokenElsewhere(t *testing.T) {
+	env := wakeTestEnv(t)
+	oldPath := writeClaudeSession(t, env, wakeTestSession, false)
+	serveWakeIPC(t, env, func(agent.WakeRequest) agent.WakeReply {
+		return agent.WakeReply{SessionID: wakeTestSession, Code: "awake"}
+	})
+	started := time.Now()
+	if code, stdout, stderr := runWakeCommand(env, "uds:"+oldPath); code != 1 || stdout != "" || !strings.Contains(stderr, wakeTestSession) || !strings.Contains(stderr, "HerdRx 网页") {
+		t.Fatalf("not running: %d %q %q", code, stdout, stderr)
+	}
+	if elapsed := time.Since(started); elapsed > wakeSocketWait/2 {
+		t.Fatalf("took %v", elapsed)
+	}
+	newPath := writeClaudeSession(t, env, wakeTestSession, true)
+	if code, stdout, stderr := runWakeCommand(env, "uds:"+oldPath); code != 0 || stdout != "uds:"+newPath+"\n" {
+		t.Fatalf("running: %d %q %q", code, stdout, stderr)
+	}
+}
+
 func TestWakeRejectsATargetItCannotName(t *testing.T) {
 	env := wakeTestEnv(t)
 	for _, args := range [][]string{{}, {"login-fix"}, {"uds:/tmp/example.sock"}, {wakeTestSession, "extra"}} {

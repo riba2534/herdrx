@@ -107,13 +107,23 @@ func runWake(args []string, stdout, stderr io.Writer, env Environment) int {
 		fmt.Fprintf(stderr, "无法经受控端唤醒（%v）。请确认受控端服务在运行、版本支持唤醒，或在 HerdRx 网页上唤醒\n", err)
 		return 1
 	}
+	woken := func(session claudeSession) bool { return session.SessionID == reply.SessionID }
+	if reply.Code == "awake" {
+		// 会话早已在别处唤醒，换了地址；不在运行就是已经退出，不用等。
+		if session, ok := liveClaudeSession(sessionsDir, woken); ok {
+			fmt.Fprintln(stdout, "uds:"+session.SocketPath)
+			return 0
+		}
+		fmt.Fprintf(stderr, "这个地址原来属于会话 %s，它没有休眠，本机也没有找到它在运行，可能已经退出。请在 HerdRx 网页上查看\n", reply.SessionID)
+		return 1
+	}
 	if reply.Code != "" {
 		fmt.Fprintln(stderr, reply.Message)
 		return 1
 	}
 	deadline := time.Now().Add(wakeSocketWait)
 	for {
-		if session, ok := liveClaudeSession(sessionsDir, func(session claudeSession) bool { return session.SessionID == reply.SessionID }); ok {
+		if session, ok := liveClaudeSession(sessionsDir, woken); ok {
 			fmt.Fprintln(stdout, "uds:"+session.SocketPath)
 			return 0
 		}
