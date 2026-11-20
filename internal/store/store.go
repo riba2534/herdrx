@@ -285,6 +285,16 @@ CREATE TABLE IF NOT EXISTS agent_seen (
   seen_at TEXT NOT NULL,
   PRIMARY KEY(user_id, host_id, pane_id)
 );
+CREATE TABLE IF NOT EXISTS agent_launches (
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  pane_id TEXT NOT NULL,
+  terminal_id TEXT NOT NULL DEFAULT '',
+  launcher TEXT NOT NULL,
+  bypass INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(host_id, session_id)
+);
 CREATE TABLE IF NOT EXISTS user_workbench_writers (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   writer_id TEXT NOT NULL,

@@ -53,6 +53,9 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 	if keys, _ := sends[0].params["keys"].([]string); len(keys) != 1 || keys[0] != "Enter" {
 		t.Fatalf("keys = %#v", sends[0].params["keys"])
 	}
+	if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.PaneID != "w9:p1" || launch.TerminalID != "term_9" || launch.Launcher != "xcc" || launch.Bypass {
+		t.Fatalf("launch = %+v, %v", launch, err)
+	}
 	// After the prompt and before typing: the directory, then the foreground process.
 	var order []string
 	for _, call := range f.endpoint.calls {
@@ -113,6 +116,9 @@ func TestStartSessionBypassAddsTheFlagForClaudeOnly(t *testing.T) {
 	sends := f.endpoint.callsOf("pane.send_input")
 	if len(sends) != 1 || sends[0].params["text"] != "claude --dangerously-skip-permissions --session-id "+sessionID {
 		t.Fatalf("sends = %+v", sends)
+	}
+	if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Launcher != "claude" || !launch.Bypass {
+		t.Fatalf("launch = %+v, %v", launch, err)
 	}
 	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
 	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"bypass_permissions":true`) {

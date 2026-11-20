@@ -123,7 +123,7 @@ func (e *sessionTestEndpoint) Call(ctx context.Context, method string, params an
 		if e.createRaw != "" {
 			return json.RawMessage(e.createRaw), nil
 		}
-		return json.RawMessage(`{"type":"workspace_created","workspace":{"workspace_id":"w9"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1"}}`), nil
+		return json.RawMessage(`{"type":"workspace_created","workspace":{"workspace_id":"w9"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1","terminal_id":"term_9"}}`), nil
 	case "tab.create":
 		if e.createErr != nil {
 			return nil, e.createErr

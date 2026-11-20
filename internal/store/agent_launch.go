@@ -1,0 +1,45 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// AgentLaunch records a Claude session started from the Web client, so an
+// idle session that was exited to save resources can be resumed through the
+// same launcher. Only the launcher name and the permission switch are kept;
+// the alias body never leaves the remote host.
+type AgentLaunch struct {
+	HostID     string
+	SessionID  string
+	PaneID     string
+	TerminalID string
+	Launcher   string
+	// Bypass: started with --dangerously-skip-permissions; otherwise with
+	// --allow-dangerously-skip-permissions.
+	Bypass    bool
+	CreatedAt time.Time
+}
+
+func (s *Store) RecordAgentLaunch(ctx context.Context, launch AgentLaunch) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_launches(host_id,session_id,pane_id,terminal_id,launcher,bypass,created_at) VALUES(?,?,?,?,?,?,?)`,
+		launch.HostID, launch.SessionID, launch.PaneID, launch.TerminalID, launch.Launcher, launch.Bypass, now())
+	return err
+}
+
+func (s *Store) AgentLaunch(ctx context.Context, hostID, sessionID string) (AgentLaunch, error) {
+	launch := AgentLaunch{HostID: hostID, SessionID: sessionID}
+	var created string
+	err := s.db.QueryRowContext(ctx, `SELECT pane_id,terminal_id,launcher,bypass,created_at FROM agent_launches WHERE host_id=? AND session_id=?`, hostID, sessionID).
+		Scan(&launch.PaneID, &launch.TerminalID, &launch.Launcher, &launch.Bypass, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentLaunch{}, ErrNotFound
+	}
+	if err != nil {
+		return AgentLaunch{}, err
+	}
+	launch.CreatedAt = parseTime(created)
+	return launch, nil
+}
