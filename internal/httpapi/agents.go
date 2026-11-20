@@ -61,6 +61,14 @@ type agentOverviewTerminal struct {
 	CWD            string `json:"cwd,omitempty"`
 }
 
+// agentOverviewClosed is a hibernated session whose pane closed with it; phones
+// offer to resume it in a new tab.
+type agentOverviewClosed struct {
+	HostID   string `json:"host_id"`
+	HostName string `json:"host_name"`
+	closedHibernation
+}
+
 type agentOverviewHost struct {
 	HostID   string `json:"host_id"`
 	HostName string `json:"host_name"`
@@ -122,7 +130,13 @@ func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 			attention++
 		}
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"agents": items, "terminals": terminalItems, "hosts": results, "attention_count": attention})
+	closed := []agentOverviewClosed{}
+	for _, host := range hosts {
+		for _, item := range a.closedHibernations(ctx, host.ID) {
+			closed = append(closed, agentOverviewClosed{HostID: host.ID, HostName: host.Name, closedHibernation: item})
+		}
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"agents": items, "terminals": terminalItems, "hosts": results, "attention_count": attention, "closed": closed})
 }
 
 func (a *API) collectHostAgents(ctx context.Context, userID string, host store.Host, seen map[string]store.AgentSeen, now time.Time) (agentOverviewHost, []agentOverviewItem, []agentOverviewTerminal) {

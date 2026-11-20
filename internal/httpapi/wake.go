@@ -26,6 +26,8 @@ const hibernationWakeTimeout = 90 * time.Second // 整个唤醒的预算，含�
 // 输入恢复命令后等 Claude 画出输入框。只有测试会缩短。
 var hibernationWakeWait = 45 * time.Second
 
+const paneClosedMessage = "原来的终端已经关闭，可以在新标签页恢复这个会话"
+
 var wakeNeedsNewTabMessages = map[string]string{
 	"terminal_changed": "原来的终端已不是休眠时那一个，没有在原处恢复。可以在新标签页恢复",
 	"shell_busy":       "原来的终端里正在运行别的程序，没有在原处恢复。可以在新标签页恢复",
@@ -105,6 +107,13 @@ func (a *API) wakePane(writer http.ResponseWriter, request *http.Request) {
 	}
 	switch row.State {
 	case store.HibernationFailed:
+		if row.ErrorCode == hibernationPaneClosed {
+			if !input.NewTab {
+				writeError(writer, http.StatusConflict, hibernationPaneClosed, paneClosedMessage)
+				return
+			}
+			break
+		}
 		// 退出没成功，Claude 多半还在。
 		writeJSON(writer, http.StatusOK, map[string]any{"state": "awake", "pane_id": paneID})
 		return
@@ -148,7 +157,10 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	}
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
-		return wakeError(http.StatusNotFound, "pane_not_found", "原来的终端已经关闭，无法恢复这个会话")
+		if newTab {
+			return a.wakeInNewTab(ctx, endpoint, host, row)
+		}
+		return wakeError(http.StatusNotFound, "pane_not_found", paneClosedMessage)
 	}
 	// Claude 已经回来了（在终端里手动恢复过，或 Herdr 的状态晚一拍）：只删记录。
 	if agent != nil || pane.Agent != "" {

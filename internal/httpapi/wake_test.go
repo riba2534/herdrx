@@ -326,6 +326,33 @@ func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 	}
 }
 
+func TestWakeOfASessionWhosePaneClosedOnlyGoesToANewTab(t *testing.T) {
+	f := newWakeFixture(t)
+	f.endpoint.snapshot.Panes = nil
+	delete(f.endpoint.panes, "w1:p2")
+	f.put(t, func(row *store.AgentHibernation) {
+		row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+	})
+	if got := f.wake(t, map[string]any{}, 409); got["code"] != hibernationPaneClosed {
+		t.Fatalf("in place: %v", got)
+	}
+	if typed := f.endpoint.typed(); len(typed) != 0 {
+		t.Fatalf("typed %q", typed)
+	}
+	if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
+		t.Fatalf("new tab: %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p5|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+	if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row stayed: %v", err)
+	}
+	if audits := f.audits(t); len(audits) != 1 || audits[0]["target_pane_id"] != "w1:p5" || audits[0]["result"] != "awake" {
+		t.Fatalf("audits %v", audits)
+	}
+}
+
 func TestWakeThatFailsWaitsForAnExplicitRetry(t *testing.T) {
 	f := newWakeFixture(t)
 	f.endpoint.resumeTo = "quit"

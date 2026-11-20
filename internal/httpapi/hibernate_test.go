@@ -37,7 +37,8 @@ func promptHash(line string) string {
 // hibernateTestEndpoint plays one Claude pane w1:p2 whose zsh (pid 41) runs
 // Claude (pid 52) until /exit and Enter arrive. exitTo picks what that does:
 // "shell" returns to zsh, "blocked" shows the background-work confirmation,
-// "stuck" changes nothing. Esc on the confirmation restores the idle screen.
+// "stuck" changes nothing, "closed" closes the pane with Claude. Esc on the
+// confirmation restores the idle screen.
 // hintReads keeps Claude's resume hint as the last line for that many reads
 // after the exit, before the shell draws its prompt.
 type hibernateTestEndpoint struct {
@@ -49,6 +50,7 @@ type hibernateTestEndpoint struct {
 	running    bool
 	argv       []string
 	exitTo     string
+	closed     bool
 	rejectExit bool
 	typed      string
 	hintReads  int
@@ -87,6 +89,9 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 	defer e.mu.Unlock()
 	values, _ := params.(map[string]any)
 	e.calls = append(e.calls, promptCall{method, values})
+	if e.closed {
+		return nil, &herdr.APIError{Code: "pane_not_found", Message: "pane not found"}
+	}
 	switch method {
 	case "pane.read":
 		screen := e.screen
@@ -117,6 +122,8 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 					}
 				case "blocked":
 					e.screen = e.blocked
+				case "closed":
+					e.closed, e.snapshot.Panes, e.snapshot.Agents = true, nil, nil
 				}
 			}
 			e.typed = ""
@@ -426,6 +433,9 @@ func TestHibernationNextFollowsThePane(t *testing.T) {
 			r.State, r.UpdatedAt = store.HibernationWaking, now.Add(-3*time.Minute)
 		}), pane: shell, state: store.HibernationWakeFailed, code: "wake_timeout", action: hibernationPut},
 		"waking": {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationWaking }), pane: shell, state: store.HibernationWaking, action: hibernationKeep},
+		"pane closed with claude": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }),
+			state: store.HibernationFailed, code: hibernationPaneClosed, action: hibernationKeep},
+		"closed pane id reused": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }), pane: shell, action: hibernationDelete},
 	} {
 		next, action := hibernationNext(test.row, test.pane, test.agent, test.running, now)
 		if action != test.action {
@@ -606,6 +616,95 @@ func TestHibernatePaneNeverPressesEnterTwice(t *testing.T) {
 	// Claude may still leave later, so input to the pane stays refused until the loop sees it.
 	row, err := f.row(t)
 	if err != nil || row.State != store.HibernationFailed || row.ErrorCode != "exit_timeout" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+// The pane's root process was not an interactive shell, so it closed when Claude left.
+func TestHibernatePaneRecordsAPaneThatClosedWithClaude(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.exitTo = "closed"
+	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
+		t.Fatalf("outcome %q", got)
+	}
+	if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"]` {
+		t.Fatalf("inputs %s", got)
+	}
+	row, err := f.row(t)
+	if err != nil || row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed || row.ShellPrompt != "" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	if audits := f.audits(t); len(audits) != 1 || !strings.Contains(string(audits[0].Details), `"error_code":"pane_closed"`) {
+		t.Fatalf("audits %+v", audits)
+	}
+	// The loop keeps the row while the pane stays gone, and never types anywhere.
+	ctx := context.Background()
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := f.db.HibernationHosts(ctx)
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("hosts %+v, %v", hosts, err)
+	}
+	f.api.hibernateHost(ctx, newHibernationState(), hosts[0], time.Now())
+	if row, err := f.row(t); err != nil || row.ErrorCode != hibernationPaneClosed {
+		t.Fatalf("after a visit: row %+v, %v", row, err)
+	}
+	if got := len(f.endpoint.inputs()); got != 2 {
+		t.Fatalf("typed %v", f.endpoint.inputs())
+	}
+}
+
+func TestAPaneClosedWithClaudeIsListedUntilDismissed(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.exitTo = "closed"
+	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
+		t.Fatalf("outcome %q", got)
+	}
+	overview := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)
+	closed := overview["closed"].([]any)
+	if len(closed) != 1 || len(overview["agents"].([]any)) != 0 {
+		t.Fatalf("overview %v", overview)
+	}
+	if item := closed[0].(map[string]any); item["host_id"] != f.host.ID || item["host_name"] != f.host.Name || item["pane_id"] != "w1:p2" || item["workspace_id"] != "w1" ||
+		item["session_id"] != hibernateTestSession || item["title"] != "Fix login" || item["cwd"] != "/srv/proj" || item["closed_at"] == "" {
+		t.Fatalf("closed %v", item)
+	}
+
+	dismiss := f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/hibernation")
+	other := f.addMemberHost(t)
+	if got := requestJSON(t, f.client, "DELETE", f.url(other, "/panes/"+url.PathEscape("w1:p2")+"/hibernation"), f.csrf, nil, 404); got["code"] != "host_not_found" {
+		t.Fatalf("other host: %v", got)
+	}
+	requestJSON(t, f.client, "DELETE", dismiss, f.csrf, nil, 200)
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	if audits := f.audits(t); len(audits) != 2 || !strings.Contains(string(audits[0].Details), `"result":"dismissed"`) {
+		t.Fatalf("audits %+v", audits)
+	}
+	requestJSON(t, f.client, "DELETE", dismiss, f.csrf, nil, 200)
+	if closed := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)["closed"].([]any); len(closed) != 0 {
+		t.Fatalf("closed %v", closed)
+	}
+	if got := len(f.endpoint.inputs()); got != 2 {
+		t.Fatalf("typed %v", f.endpoint.inputs())
+	}
+}
+
+// Only a closed pane's row may go: any other row is what keeps input out of the shell.
+func TestDismissKeepsARowWhosePaneIsStillThere(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	if got := requestJSON(t, f.client, "DELETE", f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/hibernation"), f.csrf, nil, 409); got["code"] != "hibernation_active" {
+		t.Fatalf("reply %v", got)
+	}
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
 		t.Fatalf("row %+v, %v", row, err)
 	}
 }
@@ -870,6 +969,10 @@ func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 		Title: "Fix login", AgentStatus: "idle", StateChangeSeq: 7, State: store.HibernationHibernated}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_closed", WorkspaceID: "w1", SessionID: hibernateTestSession,
+		Title: "Old task", State: store.HibernationFailed, ErrorCode: hibernationPaneClosed}); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
 	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"hibernate-browser-instance"}`)
@@ -879,7 +982,13 @@ func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 	if pane := snapshot["panes"].([]any)[0].(map[string]any); pane["agent"] != "claude" || pane["terminal_title_stripped"] != "Fix login" || len(snapshot["agents"].([]any)) != 1 {
 		t.Fatalf("snapshot %v", snapshot)
 	}
-	if want := map[string]any{"enabled": true, "panes": map[string]any{"p_fixture": store.HibernationHibernated}, "keep_awake": []any{"p_fixture"}}; !reflect.DeepEqual(message["hibernation"], want) {
-		t.Fatalf("hibernation %v", message["hibernation"])
+	hibernation := message["hibernation"].(map[string]any)
+	closed, _ := hibernation["closed"].([]any)
+	delete(hibernation, "closed")
+	if want := map[string]any{"enabled": true, "panes": map[string]any{"p_fixture": store.HibernationHibernated}, "keep_awake": []any{"p_fixture"}}; !reflect.DeepEqual(hibernation, want) {
+		t.Fatalf("hibernation %v", hibernation)
+	}
+	if len(closed) != 1 || closed[0].(map[string]any)["pane_id"] != "p_closed" || closed[0].(map[string]any)["title"] != "Old task" || closed[0].(map[string]any)["workspace_id"] != "w1" {
+		t.Fatalf("closed %v", closed)
 	}
 }
