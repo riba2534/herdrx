@@ -389,7 +389,10 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 		return context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
 	}
 	failed := func(code, message string) wakeReply {
-		row.State, row.ErrorCode = store.HibernationWakeFailed, code
+		// 终端已关闭的会话退回原样，横幅留着可以重试或忽略；记成 wake_failed 会因为原 pane 不在被对账删掉。
+		if row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed {
+			row.State, row.ErrorCode = store.HibernationWakeFailed, code
+		}
 		recordCtx, cancelRecord := recordContext()
 		defer cancelRecord()
 		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {

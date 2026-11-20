@@ -354,6 +354,43 @@ func TestWakeOfASessionWhosePaneClosedOnlyGoesToANewTab(t *testing.T) {
 	}
 }
 
+func TestWakeInANewTabThatFailsKeepsASessionWhosePaneClosed(t *testing.T) {
+	for name, fail := range map[string]func(*wakeTestEndpoint){
+		"claude did not start": func(e *wakeTestEndpoint) { e.resumeTo = "quit" },
+		"input unknown":        func(e *wakeTestEndpoint) { e.loseInput = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			f.endpoint.snapshot.Panes = nil
+			delete(f.endpoint.panes, "w1:p2")
+			f.put(t, func(row *store.AgentHibernation) {
+				row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+			})
+			fail(f.endpoint)
+			if got := f.wake(t, map[string]any{"new_tab": true}, 502); got["code"] != "wake_failed" {
+				t.Fatalf("reply %v", got)
+			}
+			row, err := f.row(t)
+			if err != nil || row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			// The next round keeps it among the sessions whose terminal closed.
+			if !f.api.reconcileHibernation(context.Background(), f.endpoint, f.endpoint.snapshot, row) {
+				t.Fatal("reconcile dropped the session")
+			}
+			audits := f.audits(t)
+			if len(audits) != 1 || audits[0]["result"] != "wake_failed" || audits[0]["new_tab"] != true || audits[0]["target_pane_id"] != "w1:p5" {
+				t.Fatalf("audits %v", audits)
+			}
+			// The user may try again in another new tab.
+			f.endpoint.resumeTo, f.endpoint.loseInput = "claude", false
+			if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" {
+				t.Fatalf("retry %v", got)
+			}
+		})
+	}
+}
+
 func TestWakeThatFailsWaitsForAnExplicitRetry(t *testing.T) {
 	f := newWakeFixture(t)
 	f.endpoint.resumeTo = "quit"
