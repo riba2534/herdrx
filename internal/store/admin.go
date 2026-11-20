@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -161,6 +162,39 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) ([]AuditEntry
 		} else {
 			item.Details = json.RawMessage(`{}`)
 		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// SessionAudit lists a host's audit entries of the given actions that name one Agent session, oldest first.
+func (s *Store) SessionAudit(ctx context.Context, hostID, sessionID string, actions ...string) ([]AuditEntry, error) {
+	if len(actions) == 0 {
+		return []AuditEntry{}, nil
+	}
+	// 超出上限时留最近的。
+	query := `SELECT * FROM (SELECT id,COALESCE(user_id,''),action,target_type,target_id,remote_ip,details,created_at FROM audit_log
+WHERE target_type='host' AND target_id=? AND action IN (?` + strings.Repeat(",?", len(actions)-1) + `)
+AND json_valid(details) AND json_extract(details,'$.session_id')=? ORDER BY id DESC LIMIT 500) ORDER BY id`
+	args := []any{hostID}
+	for _, action := range actions {
+		args = append(args, action)
+	}
+	args = append(args, sessionID)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]AuditEntry, 0)
+	for rows.Next() {
+		var item AuditEntry
+		var created, details string
+		if err := rows.Scan(&item.ID, &item.UserID, &item.Action, &item.TargetType, &item.TargetID, &item.RemoteIP, &details, &created); err != nil {
+			return nil, err
+		}
+		item.CreatedAt = parseTime(created)
+		item.Details = json.RawMessage(details)
 		items = append(items, item)
 	}
 	return items, rows.Err()

@@ -897,6 +897,41 @@ func (a *API) hostHibernation(writer http.ResponseWriter, request *http.Request)
 	writeJSON(writer, http.StatusOK, map[string]any{"settings": settings, "keep_awake": keepAwake})
 }
 
+// sessionHibernations 列出一个会话休眠和恢复的时间，给对话视图画分隔线；时间取自审计，会话记录文件不动。
+func (a *API) sessionHibernations(writer http.ResponseWriter, request *http.Request) {
+	host, err := a.ownedHost(request)
+	if err != nil {
+		writeError(writer, http.StatusNotFound, "host_not_found", "主机不存在或无权访问")
+		return
+	}
+	sessionID := chi.URLParam(request, "sessionID")
+	if !sessionRequestID.MatchString(sessionID) { // Claude 的会话编号也是这个形状
+		writeError(writer, http.StatusBadRequest, "invalid_session_id", "会话编号无效")
+		return
+	}
+	entries, err := a.store.SessionAudit(request.Context(), host.ID, sessionID, "agent.hibernate", "agent.wake")
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法读取休眠记录，请刷新重试")
+		return
+	}
+	events := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		var details struct {
+			Result    string `json:"result"`
+			ErrorCode string `json:"error_code"`
+		}
+		_ = json.Unmarshal(entry.Details, &details)
+		switch {
+		// 终端跟着关掉的也退出过 Claude，同样算休眠。
+		case entry.Action == "agent.hibernate" && (details.Result == store.HibernationHibernated || details.ErrorCode == hibernationPaneClosed):
+			events = append(events, map[string]any{"kind": "hibernated", "at": entry.CreatedAt})
+		case entry.Action == "agent.wake" && details.Result == "awake":
+			events = append(events, map[string]any{"kind": "resumed", "at": entry.CreatedAt})
+		}
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"events": events})
+}
+
 func (a *API) setHostHibernation(writer http.ResponseWriter, request *http.Request) {
 	var input struct {
 		Enabled              bool `json:"enabled"`

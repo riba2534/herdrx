@@ -831,6 +831,42 @@ func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
 	}
 }
 
+func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
+	f := newHibernateFixture(t, "")
+	ctx := context.Background()
+	other := f.addMemberHost(t)
+	for _, entry := range []struct{ action, host, details string }{
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"hibernated"}`},
+		{"transcript.opened", f.host.ID, `{"session_id":"` + hibernateTestSession + `"}`},
+		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"wake_failed"}`},
+		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"awake"}`},
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"exit_timeout"}`},
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"pane_closed"}`},
+		{"agent.hibernate", f.host.ID, `{"session_id":"another-session","result":"hibernated"}`},
+		{"agent.hibernate", other, `{"session_id":"` + hibernateTestSession + `","result":"hibernated"}`},
+	} {
+		f.db.Audit(ctx, f.owner, entry.action, "host", entry.host, "", entry.details)
+	}
+	got := requestJSON(t, f.client, "GET", f.url(f.host.ID, "/sessions/"+hibernateTestSession+"/hibernations"), f.csrf, nil, 200)
+	events := got["events"].([]any)
+	kinds := make([]any, 0, len(events))
+	for _, event := range events {
+		if event.(map[string]any)["at"] == "" {
+			t.Fatalf("events %v", events)
+		}
+		kinds = append(kinds, event.(map[string]any)["kind"])
+	}
+	if !reflect.DeepEqual(kinds, []any{"hibernated", "resumed", "hibernated"}) {
+		t.Fatalf("events %v", events)
+	}
+	if failed := requestJSON(t, f.client, "GET", f.url(other, "/sessions/"+hibernateTestSession+"/hibernations"), f.csrf, nil, 404); failed["code"] != "host_not_found" {
+		t.Fatalf("other host: %v", failed)
+	}
+	if failed := requestJSON(t, f.client, "GET", f.url(f.host.ID, "/sessions/bad!id/hibernations"), f.csrf, nil, 400); failed["code"] != "invalid_session_id" {
+		t.Fatalf("bad id: %v", failed)
+	}
+}
+
 func TestPromptToAHibernatedPaneIsRefusedWithoutTyping(t *testing.T) {
 	f := newPromptFixture(t, idleScreen)
 	ctx := context.Background()
