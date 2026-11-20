@@ -250,7 +250,7 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 		return
 	}
 	for paneID, row := range rows {
-		if !a.reconcileHibernation(ctx, endpoint, snapshot, row) {
+		if !a.reconcileHibernation(ctx, host.OwnerID, endpoint, snapshot, row) {
 			delete(rows, paneID)
 		}
 	}
@@ -553,6 +553,19 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	return outcome
 }
 
+// auditReconciledHibernation 补记对账时才确认的休眠：退出当时没确认，或写结果前服务停了。
+// reconciled_from 让统计能单独数出这类。
+func (a *API) auditReconciledHibernation(ctx context.Context, ownerID string, previous store.AgentHibernation) {
+	from := previous.ErrorCode
+	if from == "" {
+		from = previous.State
+	}
+	details := map[string]any{"pane_id": previous.PaneID, "session_id": previous.SessionID, "launcher": previous.Launcher, "permission_mode": previous.PermissionMode,
+		"result": store.HibernationHibernated, "claude_pid": previous.ClaudePID, "reconciled_from": from}
+	encoded, _ := json.Marshal(details)
+	a.store.Audit(ctx, ownerID, "agent.hibernate", "host", previous.HostID, "", string(encoded))
+}
+
 func (a *API) dropHibernation(ctx context.Context, hostID, paneID string) {
 	if err := a.store.DeleteAgentHibernation(ctx, hostID, paneID); err != nil {
 		a.logger.Warn("drop hibernation", "error", err, "host_id", hostID, "pane_id", paneID)
@@ -724,7 +737,7 @@ func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.
 }
 
 // reconcileHibernation 让一行记录跟上 pane 的现状，返回这行是否还在。读不到进程信息或拿不到锁时原样保留。
-func (a *API) reconcileHibernation(ctx context.Context, endpoint herdr.Endpoint, snapshot herdr.Snapshot, row store.AgentHibernation) bool {
+func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint herdr.Endpoint, snapshot herdr.Snapshot, row store.AgentHibernation) bool {
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	ctx, cancel := context.WithTimeout(ctx, hibernationOpenTimeout)
 	defer cancel()
@@ -760,6 +773,8 @@ func (a *API) reconcileHibernation(ctx context.Context, endpoint herdr.Endpoint,
 	case hibernationPut:
 		if err := a.store.PutAgentHibernation(ctx, next); err != nil {
 			a.logger.Warn("update hibernation", "error", err, "host_id", row.HostID, "pane_id", row.PaneID)
+		} else if next.State == store.HibernationHibernated && current.State != store.HibernationHibernated {
+			a.auditReconciledHibernation(ctx, ownerID, current)
 		}
 	}
 	return true
@@ -927,16 +942,27 @@ func (a *API) sessionHibernations(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	events := make([]map[string]any, 0, len(entries))
+	// 退出没确认的那条审计离 /exit 只差退出等待；之后对账补记的休眠按它的时间画分隔线。
+	var unconfirmedCode string
+	var unconfirmedAt time.Time
 	for _, entry := range entries {
 		var details struct {
-			Result    string `json:"result"`
-			ErrorCode string `json:"error_code"`
+			Result         string `json:"result"`
+			ErrorCode      string `json:"error_code"`
+			ReconciledFrom string `json:"reconciled_from"`
 		}
 		_ = json.Unmarshal(entry.Details, &details)
 		switch {
 		// 终端跟着关掉的也退出过 Claude，同样算休眠。
 		case entry.Action == "agent.hibernate" && (details.Result == store.HibernationHibernated || details.ErrorCode == hibernationPaneClosed):
-			events = append(events, map[string]any{"kind": "hibernated", "at": entry.CreatedAt})
+			at := entry.CreatedAt
+			if details.ReconciledFrom != "" && details.ReconciledFrom == unconfirmedCode {
+				at = unconfirmedAt
+			}
+			unconfirmedCode = ""
+			events = append(events, map[string]any{"kind": "hibernated", "at": at})
+		case entry.Action == "agent.hibernate" && details.Result == store.HibernationFailed:
+			unconfirmedCode, unconfirmedAt = details.ErrorCode, entry.CreatedAt
 		case entry.Action == "agent.wake" && details.Result == "awake":
 			events = append(events, map[string]any{"kind": "resumed", "at": entry.CreatedAt})
 		}

@@ -626,6 +626,55 @@ func TestHibernatePaneNeverPressesEnterTwice(t *testing.T) {
 	}
 }
 
+// Claude left only after the exit wait: a later visit records the hibernation once, and the
+// divider takes the time of the unconfirmed exit, which is what lies close to the /exit.
+func TestAnExitThatFinishesAfterTheWaitIsAuditedWhenReconciled(t *testing.T) {
+	shortenHibernationWaits(t, 100*time.Millisecond)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.exitTo = "stuck"
+	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
+		t.Fatalf("outcome %q", got)
+	}
+	f.endpoint.mu.Lock()
+	f.endpoint.running, f.endpoint.screen = false, hibernateTestPrompt
+	f.endpoint.snapshot.Panes[0].Agent, f.endpoint.snapshot.Agents = "", nil
+	f.endpoint.mu.Unlock()
+	ctx := context.Background()
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := f.db.HibernationHosts(ctx)
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("hosts %+v, %v", hosts, err)
+	}
+	for range 2 {
+		f.api.hibernateHost(ctx, newHibernationState(), hosts[0], time.Now())
+	}
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	audits := f.audits(t)
+	if len(audits) != 2 {
+		t.Fatalf("audits %+v", audits)
+	}
+	var details map[string]any
+	if err := json.Unmarshal(audits[0].Details, &details); err != nil {
+		t.Fatal(err)
+	}
+	if details["result"] != store.HibernationHibernated || details["reconciled_from"] != "exit_timeout" || details["session_id"] != hibernateTestSession ||
+		details["claude_pid"] != float64(52) || details["launcher"] != "xcc" || details["pane_id"] != "w1:p2" {
+		t.Fatalf("reconciled audit %s", audits[0].Details)
+	}
+	got := requestJSON(t, f.client, "GET", f.url(f.host.ID, "/sessions/"+hibernateTestSession+"/hibernations"), f.csrf, nil, 200)
+	events := got["events"].([]any)
+	if len(events) != 1 || events[0].(map[string]any)["kind"] != "hibernated" {
+		t.Fatalf("events %v", events)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, events[0].(map[string]any)["at"].(string)); err != nil || !at.Equal(audits[1].CreatedAt) {
+		t.Fatalf("divider at %v, want the failed exit at %v", events[0], audits[1].CreatedAt)
+	}
+}
+
 // The pane's root process was not an interactive shell, so it closed when Claude left.
 func TestHibernatePaneRecordsAPaneThatClosedWithClaude(t *testing.T) {
 	shortenHibernationWaits(t, 2*time.Second)
@@ -848,6 +897,9 @@ func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
 		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"awake"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"exit_timeout"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"pane_closed"}`},
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"escape_unknown"}`},
+		// A row left hibernating by a restart has no exit audit of its own to borrow a time from.
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"hibernated","reconciled_from":"hibernating"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"another-session","result":"hibernated"}`},
 		{"agent.hibernate", other, `{"session_id":"` + hibernateTestSession + `","result":"hibernated"}`},
 	} {
@@ -862,8 +914,15 @@ func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
 		}
 		kinds = append(kinds, event.(map[string]any)["kind"])
 	}
-	if !reflect.DeepEqual(kinds, []any{"hibernated", "resumed", "hibernated"}) {
+	if !reflect.DeepEqual(kinds, []any{"hibernated", "resumed", "hibernated", "hibernated"}) {
 		t.Fatalf("events %v", events)
+	}
+	entries, err := f.db.SessionAudit(ctx, f.host.ID, hibernateTestSession, "agent.hibernate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, events[3].(map[string]any)["at"].(string)); err != nil || !at.Equal(entries[len(entries)-1].CreatedAt) {
+		t.Fatalf("restart reconciled at %v, want its own time", events[3])
 	}
 	if failed := requestJSON(t, f.client, "GET", f.url(other, "/sessions/"+hibernateTestSession+"/hibernations"), f.csrf, nil, 404); failed["code"] != "host_not_found" {
 		t.Fatalf("other host: %v", failed)
@@ -900,7 +959,7 @@ func TestPromptToAHibernatedPaneIsRefusedWithoutTyping(t *testing.T) {
 func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T) {
 	f := newPromptFixture(t, promptScreen("$ "))
 	ctx := context.Background()
-	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
+	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, ClaudePID: 52, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
 		t.Fatal(err)
 	}
 	f.endpoint.processErr = errors.New("connection reset")
@@ -918,6 +977,11 @@ func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T
 	row, err := f.db.AgentHibernation(ctx, "prompt-host", "w1:p1")
 	if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" {
 		t.Fatalf("row %+v err %v", row, err)
+	}
+	entries, err := f.db.ListAudit(ctx, store.AuditFilter{Page: store.Page{Limit: 20}, Action: "agent.hibernate"})
+	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"result":"hibernated"`) ||
+		!strings.Contains(string(entries[0].Details), `"reconciled_from":"exit_timeout"`) || !strings.Contains(string(entries[0].Details), `"claude_pid":52`) {
+		t.Fatalf("audits %+v, %v", entries, err)
 	}
 }
 

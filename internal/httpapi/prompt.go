@@ -215,9 +215,12 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		if !process.claudeRunning() {
+			previous := row
 			row.State, row.ErrorCode = store.HibernationHibernated, ""
 			if err := a.store.PutAgentHibernation(ctx, row); err != nil {
 				a.logger.Warn("update hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
+			} else {
+				a.auditReconciledHibernation(ctx, host.OwnerID, previous)
 			}
 			writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
 			return
