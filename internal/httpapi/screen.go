@@ -162,6 +162,7 @@ func (s *workbenchSession) kickScreen(paneID string) {
 
 func (s *workbenchSession) runScreen(ctx context.Context, watch *screenWatch) {
 	defer close(watch.done)
+	defer s.api.viewers.enter(s.hostID, watch.paneID)()
 	var previous []string
 	var seq uint64
 	first, unchanged, failures := true, 0, 0

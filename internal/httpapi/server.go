@@ -71,6 +71,8 @@ type API struct {
 	transcriptSnapshots transcriptSnapshots
 	// agentActivity orders the Agent overview by last activity (agents.go).
 	agentActivity agentActivity
+	// viewers counts open screen views and terminals per pane; watched panes are not hibernated (hibernate.go).
+	viewers paneViewers
 }
 
 func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets fs.FS, logger *slog.Logger) (*API, error) {
@@ -149,6 +151,7 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 	background, cancel := context.WithCancel(context.Background())
 	api.stopBackground = cancel
 	go api.monitorPush(background)
+	go api.monitorHibernation(background)
 	return api, nil
 }
 

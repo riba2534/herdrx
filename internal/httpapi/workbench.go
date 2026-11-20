@@ -775,6 +775,7 @@ func readTerminalSource(scanner *bufio.Scanner, sources chan<- terminalSource, s
 }
 
 func (s *workbenchSession) forwardTerminal(stream *terminalStream) {
+	defer s.api.viewers.enter(s.hostID, stream.paneID)()
 	scanner := bufio.NewScanner(stream.process.Stdout())
 	scanner.Buffer(make([]byte, 64*1024), 16<<20)
 	sources := make(chan terminalSource)
@@ -946,6 +947,10 @@ func (s *workbenchSession) call(message workbenchMessage) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
+	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.paneHibernated(ctx, s.hostID, paneID) {
+		s.writeRequestError(message.RequestID, "pane_hibernated", hibernatedInputMessage)
+		return
+	}
 	result, err := s.endpoint.Call(ctx, message.Method, params)
 	if paneID := screenInputPane(message.Method, params); paneID != "" {
 		// Even a failed or uncertain write may have reached the PTY; reread now.

@@ -1,0 +1,747 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"uuid"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/riba2534/herdrx/internal/herdr"
+	"github.com/riba2534/herdrx/internal/screenparse"
+	"github.com/riba2534/herdrx/internal/store"
+)
+
+// 空闲休眠：主机开启后，后台循环把空闲超过阈值、没人在看的 Claude 会话 /exit 掉，释放进程；
+// pane 和 shell 都保留，会话编号、启动器名字和权限模式记进 agent_hibernations，之后在同一个
+// shell 里用 `<启动器> --resume <会话>` 恢复。
+//
+// 只在读屏和进程信息都核对过后输入一次 /exit 加回车，结果不确定不重按。行在 /exit 之前写下，
+// 从那一刻起发往这个 pane 的 Claude 输入一律拦住，免得落进 shell。
+// 前台进程的 argv 可能是 alias 展开后的完整命令（含网关地址和密钥），只在内存里解析启动参数，
+// 不进数据库、日志、审计和错误信息。
+
+const (
+	hibernationInterval = 30 * time.Second
+	hibernationPerRound = 3 // 每台主机每轮最多休眠几个，一次 /exit 要等好几秒
+	// 因画面、进程或配置跳过的会话，这么久内不再尝试；会话有新动静时提前清掉。
+	hibernationBackoff     = 6 * time.Hour
+	hibernationPaneBudget  = 30 * time.Second
+	hibernationOpenTimeout = 20 * time.Second
+	hibernationWakeStale   = 2 * time.Minute
+	hibernationMaxMinutes  = 7 * 24 * 60
+)
+
+// /exit 之后等前台回到 shell，Esc 之后等确认框消失。只有测试会缩短这两个值。
+var (
+	hibernationExitWait = 15 * time.Second
+	hibernationExitPoll = 200 * time.Millisecond
+)
+
+const hibernatedInputMessage = "这个会话已休眠，输入没有发出去，免得落进 shell。需要时可切到终端视图直接操作"
+
+func hibernationKey(hostID, paneID string) string { return hostID + "\x00" + paneID }
+
+// hibernationBlocksInput：除了 failed（Claude 多半还在），其余状态下 Claude 已经或正在离开 pane。
+func hibernationBlocksInput(state string) bool { return state != store.HibernationFailed }
+
+// paneViewers 记着哪些 pane 正开着画面视图或终端；有人在看的不休眠。
+type paneViewers struct {
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+func (v *paneViewers) enter(hostID, paneID string) func() {
+	key := hibernationKey(hostID, paneID)
+	v.mu.Lock()
+	if v.counts == nil {
+		v.counts = make(map[string]int)
+	}
+	v.counts[key]++
+	v.mu.Unlock()
+	return func() {
+		v.mu.Lock()
+		if v.counts[key]--; v.counts[key] <= 0 {
+			delete(v.counts, key)
+		}
+		v.mu.Unlock()
+	}
+}
+
+func (v *paneViewers) watched(hostID, paneID string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.counts[hibernationKey(hostID, paneID)] > 0
+}
+
+type hibernationIdle struct {
+	seq   int64
+	since time.Time
+}
+
+// hibernationState 是循环自己的记忆，只在它的 goroutine 里用：每个空闲会话从哪一刻起没动静，
+// 以及被跳过的会话退避到什么时候。服务重启后从头计时。
+type hibernationState struct {
+	idle    map[string]hibernationIdle
+	backoff map[string]time.Time
+}
+
+func newHibernationState() *hibernationState {
+	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]time.Time)}
+}
+
+func hibernationIdleStatus(status string) bool { return status == "idle" || status == "done" }
+
+// observe 记下这台主机的会话，返回空闲会话（idle/done）各自的起始时间。state_change_seq 变了就重新计时，
+// 并清掉退避。
+func (s *hibernationState) observe(hostID string, agents []herdr.Agent, now time.Time) map[string]time.Time {
+	since := make(map[string]time.Time)
+	live := make(map[string]bool, len(agents))
+	for _, agent := range agents {
+		key := hibernationKey(hostID, agent.PaneID)
+		live[key] = true
+		if !hibernationIdleStatus(agent.AgentStatus) {
+			delete(s.idle, key)
+			continue
+		}
+		previous, ok := s.idle[key]
+		if !ok || previous.seq != agent.StateChangeSeq {
+			if ok {
+				delete(s.backoff, key)
+			}
+			previous = hibernationIdle{seq: agent.StateChangeSeq, since: now}
+			s.idle[key] = previous
+		}
+		since[agent.PaneID] = previous.since
+	}
+	prefix := hostID + "\x00"
+	for key := range s.idle {
+		if strings.HasPrefix(key, prefix) && !live[key] {
+			delete(s.idle, key)
+		}
+	}
+	for key, until := range s.backoff {
+		if strings.HasPrefix(key, prefix) && (!live[key] || !now.Before(until)) {
+			delete(s.backoff, key)
+		}
+	}
+	return since
+}
+
+// forgetHosts 丢掉不再需要访问的主机的记忆。
+func (s *hibernationState) forgetHosts(live map[string]bool) {
+	for key := range s.idle {
+		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
+			delete(s.idle, key)
+		}
+	}
+	for key := range s.backoff {
+		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
+			delete(s.backoff, key)
+		}
+	}
+}
+
+// hibernationCandidates 挑出空闲够久的 Claude 会话，最久没动静的在前，最多 hibernationPerRound 个。
+// Herdr 自己聚焦的标签页可能正开在电脑上，不碰。
+func hibernationCandidates(snapshot herdr.Snapshot, since map[string]time.Time, excluded map[string]bool, idleFor time.Duration, now time.Time) []herdr.Agent {
+	var candidates []herdr.Agent
+	for _, agent := range snapshot.Agents {
+		started, ok := since[agent.PaneID]
+		if !ok || agent.Agent != "claude" || now.Sub(started) < idleFor || agent.TabID == snapshot.FocusedTabID || excluded[agent.PaneID] {
+			continue
+		}
+		candidates = append(candidates, agent)
+	}
+	slices.SortStableFunc(candidates, func(a, b herdr.Agent) int { return since[a.PaneID].Compare(since[b.PaneID]) })
+	return candidates[:min(len(candidates), hibernationPerRound)]
+}
+
+func (a *API) monitorHibernation(ctx context.Context) {
+	ticker := time.NewTicker(hibernationInterval)
+	defer ticker.Stop()
+	state := newHibernationState()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.hibernateHosts(ctx, state, time.Now())
+		}
+	}
+}
+
+// hibernateHosts 依次访问开启了休眠、或还有休眠记录的主机。
+func (a *API) hibernateHosts(ctx context.Context, state *hibernationState, now time.Time) {
+	hosts, err := a.store.HibernationHosts(ctx)
+	if err != nil {
+		a.logger.Warn("list hibernation hosts", "error", err)
+		return
+	}
+	live := make(map[string]bool, len(hosts))
+	for _, item := range hosts {
+		if ctx.Err() != nil {
+			return
+		}
+		live[item.Host.ID] = true
+		a.hibernateHost(ctx, state, item, now)
+	}
+	state.forgetHosts(live)
+}
+
+func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item store.HibernationHost, now time.Time) {
+	host := item.Host
+	lease, err := a.access.attach(ctx, host.OwnerID, "")
+	if err != nil {
+		return
+	}
+	defer lease.release()
+	lease.hostID.Store(&host.ID)
+	ctx = lease.ctx
+	openCtx, cancel := context.WithTimeout(ctx, hibernationOpenTimeout)
+	defer cancel()
+	endpoint, err := a.hosts.Open(openCtx, host)
+	if err != nil {
+		return
+	}
+	defer endpoint.Close()
+	snapshot, err := endpoint.Snapshot(openCtx)
+	if err != nil || lease.check() != nil {
+		return
+	}
+	rows, err := a.store.AgentHibernations(ctx, host.ID)
+	if err != nil {
+		a.logger.Warn("load hibernations", "error", err, "host_id", host.ID)
+		return
+	}
+	for paneID, row := range rows {
+		if !a.reconcileHibernation(ctx, endpoint, snapshot, row) {
+			delete(rows, paneID)
+		}
+	}
+	live := make(map[string]bool, len(snapshot.Panes))
+	for _, pane := range snapshot.Panes {
+		live[pane.ID] = true
+	}
+	if err := a.store.PruneKeepAwake(ctx, host.ID, live); err != nil {
+		a.logger.Warn("prune keep-awake panes", "error", err, "host_id", host.ID)
+	}
+	since := state.observe(host.ID, snapshot.Agents, now)
+	if !item.Settings.Enabled {
+		return
+	}
+	keepAwake, err := a.store.KeepAwakePanes(ctx, host.ID)
+	if err != nil {
+		return
+	}
+	excluded := keepAwake
+	for paneID := range rows {
+		excluded[paneID] = true
+	}
+	for _, agent := range snapshot.Agents {
+		key := hibernationKey(host.ID, agent.PaneID)
+		if _, ok := state.backoff[key]; ok || a.viewers.watched(host.ID, agent.PaneID) {
+			excluded[agent.PaneID] = true
+		}
+	}
+	for _, agent := range hibernationCandidates(snapshot, since, excluded, time.Duration(item.Settings.IdleMinutes)*time.Minute, now) {
+		if ctx.Err() != nil {
+			return
+		}
+		outcome := a.hibernatePane(ctx, host, item.Settings, endpoint, agent)
+		switch outcome {
+		case store.HibernationHibernated, store.HibernationFailed, "busy", "changed", "watched":
+		default:
+			state.backoff[hibernationKey(host.ID, agent.PaneID)] = now.Add(hibernationBackoff)
+			a.logger.Info("hibernation skipped", "host_id", host.ID, "pane_id", agent.PaneID, "reason", outcome)
+		}
+	}
+}
+
+// hibernationScreen 核对画面：有对话框、输入框里有字或有后台任务时返回跳过的原因；
+// 否则返回模式行上的权限模式，读不出模式也跳过（恢复时不能降级）。
+func hibernationScreen(ansi string) (reason, mode string) {
+	switch {
+	case screenparse.ParseDialog(ansi) != nil || screenparse.LooksLikeDialog(ansi):
+		return "dialog", ""
+	case screenparse.HasDraft(ansi):
+		return "draft", ""
+	case screenparse.HasBackgroundWork(ansi):
+		return "background", ""
+	}
+	mode, ok := screenparse.PermissionMode(ansi)
+	if !ok {
+		return "mode_unknown", ""
+	}
+	return "", mode
+}
+
+// paneProcess 是 pane 的前台进程组与根 shell。argv 是前台进程组组长的完整命令行，只在内存里用。
+type paneProcess struct {
+	group, shellPID int
+	argv            []string
+}
+
+func readPaneProcess(ctx context.Context, endpoint herdr.Endpoint, paneID string) (paneProcess, error) {
+	raw, err := endpoint.Call(ctx, "pane.process_info", map[string]any{"pane_id": paneID})
+	if err != nil {
+		return paneProcess{}, err
+	}
+	var reply struct {
+		Info struct {
+			ShellPID  *int `json:"shell_pid"`
+			Group     *int `json:"foreground_process_group_id"`
+			Processes []struct {
+				PID  int      `json:"pid"`
+				Argv []string `json:"argv"`
+			} `json:"foreground_processes"`
+		} `json:"process_info"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return paneProcess{}, errors.New("unreadable process info")
+	}
+	if reply.Info.ShellPID == nil || reply.Info.Group == nil {
+		return paneProcess{}, errors.New("process info without shell or foreground group")
+	}
+	process := paneProcess{group: *reply.Info.Group, shellPID: *reply.Info.ShellPID}
+	for _, item := range reply.Info.Processes {
+		if item.PID == process.group {
+			process.argv = item.Argv
+		}
+	}
+	return process, nil
+}
+
+// claudeRunning：前台进程组不是根 shell，说明 shell 里还跑着程序。
+func (p paneProcess) claudeRunning() bool { return p.group > 0 && p.group != p.shellPID }
+
+// hibernationSessionID 取 Herdr 集成上报的 Claude 会话编号。它之后会拼进 shell 命令行，
+// 只接受规范的小写 UUID。
+func hibernationSessionID(pane herdr.Pane, agent herdr.Agent) string {
+	evidence := pane.AgentSession
+	if evidence == nil {
+		evidence = agent.AgentSession
+	}
+	if evidence == nil || evidence.Source != "herdr:claude" || evidence.Agent != "claude" {
+		return ""
+	}
+	value := evidence.Value
+	switch evidence.Kind {
+	case "id":
+	case "path":
+		value = strings.TrimSuffix(path.Base(value), ".jsonl")
+	default:
+		return ""
+	}
+	if parsed, err := uuid.Parse(value); err != nil || parsed.String() != value {
+		return ""
+	}
+	return value
+}
+
+// hibernationLaunch 是恢复会话要用的启动方式。known 为 false 时启动器未知，恢复时用 claude。
+type hibernationLaunch struct {
+	launcher    string
+	bypass      bool
+	allowBypass bool
+	known       bool
+}
+
+// claudeLaunchFlags 从前台进程的 argv 里读出会话和免授权参数，其余内容不看。
+func claudeLaunchFlags(argv []string) (sessionID, resumeID string, skip, allowSkip bool) {
+	for index, arg := range argv {
+		next := ""
+		if index+1 < len(argv) {
+			next = argv[index+1]
+		}
+		switch {
+		case arg == "--session-id":
+			sessionID = next
+		case strings.HasPrefix(arg, "--session-id="):
+			sessionID = strings.TrimPrefix(arg, "--session-id=")
+		case arg == "--resume" || arg == "-r":
+			resumeID = next
+		case strings.HasPrefix(arg, "--resume="):
+			resumeID = strings.TrimPrefix(arg, "--resume=")
+		case arg == "--dangerously-skip-permissions":
+			skip = true
+		case arg == "--allow-dangerously-skip-permissions":
+			allowSkip = true
+		}
+	}
+	return sessionID, resumeID, skip, allowSkip
+}
+
+// hibernationLauncher 认出这个 Claude 是不是从 Web 新建（或恢复）的：argv 里的 --session-id 有启动记录，
+// 或 --resume 的会话有同一终端里的启动记录。Web 启动的会话总带着两个免授权参数之一。
+func (a *API) hibernationLauncher(ctx context.Context, hostID string, pane herdr.Pane, argv []string) hibernationLaunch {
+	sessionID, resumeID, skip, allowSkip := claudeLaunchFlags(argv)
+	if sessionID != "" {
+		if launch, err := a.store.AgentLaunch(ctx, hostID, sessionID); err == nil {
+			return hibernationLaunch{launcher: launch.Launcher, bypass: launch.Bypass, allowBypass: true, known: true}
+		}
+	}
+	if resumeID != "" {
+		if launch, err := a.store.AgentLaunch(ctx, hostID, resumeID); err == nil && launch.TerminalID != "" && launch.TerminalID == pane.TerminalID {
+			return hibernationLaunch{launcher: launch.Launcher, bypass: launch.Bypass, allowBypass: true, known: true}
+		}
+	}
+	return hibernationLaunch{bypass: skip, allowBypass: skip || allowSkip}
+}
+
+func hibernationTarget(snapshot herdr.Snapshot, paneID string) (*herdr.Pane, *herdr.Agent) {
+	var pane *herdr.Pane
+	var agent *herdr.Agent
+	for index := range snapshot.Panes {
+		if snapshot.Panes[index].ID == paneID {
+			pane = &snapshot.Panes[index]
+		}
+	}
+	for index := range snapshot.Agents {
+		if snapshot.Agents[index].PaneID == paneID {
+			agent = &snapshot.Agents[index]
+		}
+	}
+	return pane, agent
+}
+
+// hibernatePane 核对一个候选会话后让它退出，返回结果：hibernated、failed，或跳过的原因。
+func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store.HibernationSettings, endpoint herdr.Endpoint, candidate herdr.Agent) string {
+	ctx, cancel := context.WithTimeout(ctx, hibernationPaneBudget)
+	defer cancel()
+	paneID := candidate.PaneID
+	// 和带防护的发送、卡片作答共用一把锁：核对画面到输入 /exit 之间不能有别的输入插进来。
+	lockCtx, cancelLock := context.WithTimeout(ctx, time.Second)
+	unlock, err := a.prompts.answers.lock(lockCtx, host.ID+"\x00"+paneID)
+	cancelLock()
+	if err != nil {
+		return "busy"
+	}
+	defer unlock()
+	if _, err := a.store.AgentHibernation(ctx, host.ID, paneID); err == nil {
+		return "changed"
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return "database_error"
+	}
+	snapshot, err := endpoint.Snapshot(ctx)
+	if err != nil {
+		return "read_failed"
+	}
+	pane, agent := hibernationTarget(snapshot, paneID)
+	if pane == nil || agent == nil || agent.Agent != "claude" || agent.StateChangeSeq != candidate.StateChangeSeq || !hibernationIdleStatus(agent.AgentStatus) || pane.TerminalID == "" {
+		return "changed"
+	}
+	screen, err := readVisibleScreen(ctx, endpoint, paneID)
+	if err != nil {
+		return "read_failed"
+	}
+	reason, mode := hibernationScreen(screen)
+	if reason != "" {
+		return reason
+	}
+	process, err := readPaneProcess(ctx, endpoint, paneID)
+	if err != nil {
+		return "read_failed"
+	}
+	// Claude 必须是 shell 里输入启动的，退出后 pane 才会留着。
+	if !process.claudeRunning() {
+		return "not_child"
+	}
+	sessionID := hibernationSessionID(*pane, *agent)
+	if sessionID == "" {
+		return "no_session"
+	}
+	launch := a.hibernationLauncher(ctx, host.ID, *pane, process.argv)
+	if !launch.known && !settings.AllowUnknownLauncher {
+		return "launcher_unknown"
+	}
+	if mode == "bypassPermissions" && !launch.allowBypass {
+		return "bypass_unrestorable"
+	}
+	if a.viewers.watched(host.ID, paneID) {
+		return "watched"
+	}
+	cwd := pane.CWD
+	for _, fallback := range []string{pane.ForegroundCWD, agent.CWD} {
+		if cwd == "" {
+			cwd = fallback
+		}
+	}
+	row := store.AgentHibernation{HostID: host.ID, PaneID: paneID, TerminalID: pane.TerminalID, WorkspaceID: pane.WorkspaceID, TabID: pane.TabID, SessionID: sessionID, CWD: cwd,
+		Launcher: launch.launcher, Bypass: launch.bypass, AllowBypass: launch.allowBypass, PermissionMode: mode, Name: agent.Name, Title: pane.TerminalTitleStripped,
+		AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, State: store.HibernationHibernating}
+	if err := a.store.PutAgentHibernation(ctx, row); err != nil {
+		return "database_error"
+	}
+	// 行写下后 Web 的输入会被拦住；再读一屏，确认核对之后没人往输入框里打过字。
+	if screen, err := readVisibleScreen(ctx, endpoint, paneID); err != nil {
+		a.dropHibernation(ctx, host.ID, paneID)
+		return "read_failed"
+	} else if again, _ := hibernationScreen(screen); again != "" {
+		a.dropHibernation(ctx, host.ID, paneID)
+		return again
+	}
+	state, code := exitClaude(ctx, endpoint, paneID, process.shellPID)
+	// 退出的结果必须记下来，不随预算或访问授权取消。
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
+	defer cancelRecord()
+	outcome := state
+	if state == "" {
+		a.dropHibernation(recordCtx, host.ID, paneID)
+		outcome = code
+	} else {
+		row.State, row.ErrorCode = state, code
+		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {
+			a.logger.Warn("record hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
+		}
+	}
+	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome}
+	if code != "" {
+		details["error_code"] = code
+	}
+	encoded, _ := json.Marshal(details)
+	a.store.Audit(recordCtx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
+	return outcome
+}
+
+func (a *API) dropHibernation(ctx context.Context, hostID, paneID string) {
+	if err := a.store.DeleteAgentHibernation(ctx, hostID, paneID); err != nil {
+		a.logger.Warn("drop hibernation", "error", err, "host_id", hostID, "pane_id", paneID)
+	}
+}
+
+// exitClaude 输入一次 /exit 加回车，等前台回到 shell。返回行的新状态与错误码；状态为空表示
+// 确定什么都没变（Claude 还在，行要删掉）。绝不按第二次回车。
+func exitClaude(ctx context.Context, endpoint herdr.Endpoint, paneID string, shellPID int) (string, string) {
+	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": paneID, "text": "/exit", "keys": []string{}}); err != nil {
+		var rejected *herdr.APIError
+		if errors.As(err, &rejected) {
+			return "", "exit_send_failed"
+		}
+		return store.HibernationFailed, "exit_unknown"
+	}
+	time.Sleep(promptSubmitSettle)
+	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}); err != nil {
+		return store.HibernationFailed, "enter_unknown"
+	}
+	deadline := time.Now().Add(hibernationExitWait)
+	for {
+		select {
+		case <-ctx.Done():
+			return store.HibernationFailed, "exit_timeout"
+		case <-time.After(hibernationExitPoll):
+		}
+		if process, err := readPaneProcess(ctx, endpoint, paneID); err == nil && !process.claudeRunning() {
+			return store.HibernationHibernated, ""
+		}
+		if screen, err := readVisibleScreen(ctx, endpoint, paneID); err == nil && (screenparse.ExitBlockedByBackgroundWork(screen) || screenparse.LooksLikeDialog(screen)) {
+			return cancelExit(ctx, endpoint, paneID)
+		}
+		if time.Now().After(deadline) {
+			return store.HibernationFailed, "exit_timeout"
+		}
+	}
+}
+
+// cancelExit 处理 /exit 弹出的确认框（核对之后才开始的后台任务）：默认选项会结束后台任务，
+// 只按 Esc 取消，等确认框消失、Claude 仍在。
+func cancelExit(ctx context.Context, endpoint herdr.Endpoint, paneID string) (string, string) {
+	if process, err := readPaneProcess(ctx, endpoint, paneID); err != nil {
+		return store.HibernationFailed, "escape_unknown"
+	} else if !process.claudeRunning() {
+		return store.HibernationHibernated, ""
+	}
+	if _, err := endpoint.Call(ctx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"esc"}}); err != nil {
+		return store.HibernationFailed, "escape_unknown"
+	}
+	deadline := time.Now().Add(hibernationExitWait)
+	for {
+		select {
+		case <-ctx.Done():
+			return store.HibernationFailed, "escape_unknown"
+		case <-time.After(hibernationExitPoll):
+		}
+		process, err := readPaneProcess(ctx, endpoint, paneID)
+		if err == nil && !process.claudeRunning() {
+			return store.HibernationHibernated, ""
+		}
+		screen, screenErr := readVisibleScreen(ctx, endpoint, paneID)
+		if err == nil && screenErr == nil && !screenparse.ExitBlockedByBackgroundWork(screen) && !screenparse.LooksLikeDialog(screen) {
+			return "", "exit_blocked"
+		}
+		if time.Now().After(deadline) {
+			return store.HibernationFailed, "escape_unknown"
+		}
+	}
+}
+
+type hibernationAction int
+
+const (
+	hibernationKeep hibernationAction = iota
+	hibernationPut
+	hibernationDelete
+)
+
+// hibernationNext 是一行休眠记录对照 pane 现状的去向。running 只在 Herdr 还报着 Agent 时才查过：
+// Herdr 的 Agent 状态可能比进程退出晚一拍。
+func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.Agent, running bool, now time.Time) (store.AgentHibernation, hibernationAction) {
+	if pane == nil {
+		return row, hibernationDelete
+	}
+	if (agent != nil || pane.Agent != "") && running {
+		if row.State == store.HibernationFailed && agent != nil && agent.StateChangeSeq == row.StateChangeSeq {
+			return row, hibernationKeep
+		}
+		return row, hibernationDelete
+	}
+	action := hibernationKeep
+	if pane.TerminalID != row.TerminalID {
+		// Herdr 重启后 pane 换了终端：shell 还在同一目录才算同一个。
+		if pane.CWD == "" || pane.CWD != row.CWD {
+			return row, hibernationDelete
+		}
+		row.TerminalID = pane.TerminalID
+		action = hibernationPut
+	}
+	switch row.State {
+	case store.HibernationHibernating, store.HibernationFailed:
+		row.State, row.ErrorCode = store.HibernationHibernated, ""
+		action = hibernationPut
+	case store.HibernationWaking:
+		if now.Sub(row.UpdatedAt) > hibernationWakeStale {
+			row.State, row.ErrorCode = store.HibernationWakeFailed, "wake_timeout"
+			action = hibernationPut
+		}
+	}
+	return row, action
+}
+
+// reconcileHibernation 让一行记录跟上 pane 的现状，返回这行是否还在。读不到进程信息或拿不到锁时原样保留。
+func (a *API) reconcileHibernation(ctx context.Context, endpoint herdr.Endpoint, snapshot herdr.Snapshot, row store.AgentHibernation) bool {
+	pane, agent := hibernationTarget(snapshot, row.PaneID)
+	ctx, cancel := context.WithTimeout(ctx, hibernationOpenTimeout)
+	defer cancel()
+	lockCtx, cancelLock := context.WithTimeout(ctx, time.Second)
+	unlock, err := a.prompts.answers.lock(lockCtx, row.HostID+"\x00"+row.PaneID)
+	cancelLock()
+	if err != nil {
+		return true
+	}
+	defer unlock()
+	current, err := a.store.AgentHibernation(ctx, row.HostID, row.PaneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err != nil || !current.UpdatedAt.Equal(row.UpdatedAt) {
+		return true
+	}
+	running := false
+	if pane != nil && (agent != nil || pane.Agent != "") {
+		process, err := readPaneProcess(ctx, endpoint, row.PaneID)
+		if err != nil {
+			return true
+		}
+		running = process.claudeRunning()
+	}
+	next, action := hibernationNext(current, pane, agent, running, time.Now())
+	switch action {
+	case hibernationDelete:
+		if err := a.store.DeleteAgentHibernation(ctx, row.HostID, row.PaneID); err != nil {
+			return true
+		}
+		return false
+	case hibernationPut:
+		if err := a.store.PutAgentHibernation(ctx, next); err != nil {
+			a.logger.Warn("update hibernation", "error", err, "host_id", row.HostID, "pane_id", row.PaneID)
+		}
+	}
+	return true
+}
+
+// paneHibernated：这个 pane 的 Claude 已经或正在退出，发往它的 Claude 输入要拦住。读不了数据库时也拦。
+func (a *API) paneHibernated(ctx context.Context, hostID, paneID string) bool {
+	row, err := a.store.AgentHibernation(ctx, hostID, paneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	return err != nil || hibernationBlocksInput(row.State)
+}
+
+func (a *API) hostHibernation(writer http.ResponseWriter, request *http.Request) {
+	host, err := a.ownedHost(request)
+	if err != nil {
+		writeError(writer, http.StatusNotFound, "host_not_found", "主机不存在或无权访问")
+		return
+	}
+	settings, err := a.store.HibernationSettings(request.Context(), host.OwnerID, host.ID)
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法读取休眠设置，请重试")
+		return
+	}
+	panes, err := a.store.KeepAwakePanes(request.Context(), host.ID)
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法读取休眠设置，请重试")
+		return
+	}
+	keepAwake := make([]string, 0, len(panes))
+	for paneID := range panes {
+		keepAwake = append(keepAwake, paneID)
+	}
+	slices.Sort(keepAwake)
+	writeJSON(writer, http.StatusOK, map[string]any{"settings": settings, "keep_awake": keepAwake})
+}
+
+func (a *API) setHostHibernation(writer http.ResponseWriter, request *http.Request) {
+	var input struct {
+		Enabled              bool `json:"enabled"`
+		IdleMinutes          int  `json:"idle_minutes"`
+		AllowUnknownLauncher bool `json:"allow_unknown_launcher"`
+	}
+	if err := decodeJSON(request, &input); err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "休眠设置无效，请检查后重试")
+		return
+	}
+	if input.IdleMinutes < 1 || input.IdleMinutes > hibernationMaxMinutes {
+		writeError(writer, http.StatusBadRequest, "invalid_idle_minutes", "空闲时间须为 1–10080 分钟")
+		return
+	}
+	settings := store.HibernationSettings{Enabled: input.Enabled, IdleMinutes: input.IdleMinutes, AllowUnknownLauncher: input.AllowUnknownLauncher}
+	saved, err := a.store.SetHibernationSettings(request.Context(), userFromContext(request.Context()).ID, chi.URLParam(request, "hostID"), settings)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(writer, http.StatusNotFound, "host_not_found", "主机不存在或无权修改")
+		return
+	}
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法保存休眠设置，请重试")
+		return
+	}
+	a.audit(request, "host.hibernation", "host", chi.URLParam(request, "hostID"), saved)
+	writeJSON(writer, http.StatusOK, map[string]any{"settings": saved})
+}
+
+func (a *API) setPaneKeepAwake(writer http.ResponseWriter, request *http.Request) {
+	host, paneID, ok := a.paneTarget(writer, request)
+	if !ok {
+		return
+	}
+	var input struct {
+		On bool `json:"on"`
+	}
+	if err := decodeJSON(request, &input); err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid_request", "设置无效，请刷新后重试")
+		return
+	}
+	if err := a.store.SetKeepAwake(request.Context(), host.OwnerID, host.ID, paneID, input.On); err != nil {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法保存「保持唤醒」，请重试")
+		return
+	}
+	a.audit(request, "pane.keep_awake", "host", host.ID, map[string]any{"pane_id": paneID, "on": input.On})
+	writeJSON(writer, http.StatusOK, map[string]any{"pane_id": paneID, "on": input.On})
+}

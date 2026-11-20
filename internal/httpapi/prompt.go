@@ -11,6 +11,7 @@ import (
 
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/screenparse"
+	"github.com/riba2534/herdrx/internal/store"
 )
 
 // 带防护的发送：把 Composer / 对话视图的一段文字送进 pane 之前先读一屏。
@@ -187,6 +188,20 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 
 	ctx, cancel := context.WithTimeout(request.Context(), promptCheckTimeout)
 	defer cancel()
+	// 和休眠循环共用 pane 锁：读屏到发完之间，这个 Claude 不会被 /exit。
+	unlock, err := a.prompts.answers.lock(ctx, host.ID+"\x00"+paneID)
+	if err != nil {
+		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，什么都没有发送，请稍后重试")
+		return
+	}
+	defer unlock()
+	if row, err := a.store.AgentHibernation(ctx, host.ID, paneID); err == nil && hibernationBlocksInput(row.State) {
+		writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法确认会话状态，什么都没有发送，请重试")
+		return
+	}
 	endpoint, text, ok := a.openPaneScreen(ctx, writer, host, paneID)
 	if !ok {
 		return

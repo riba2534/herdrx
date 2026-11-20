@@ -1,0 +1,735 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/riba2534/herdrx/internal/herdr"
+	"github.com/riba2534/herdrx/internal/store"
+)
+
+const (
+	hibernateTestSession = "4720c859-4662-4415-ad2d-8cb5e4ff2ecc"
+	// hibernateTestMarker stands in for whatever an alias expansion puts on the
+	// command line; it must never reach the database or the audit log.
+	hibernateTestMarker = "argv-marker-not-for-storage"
+)
+
+// hibernateTestEndpoint plays one Claude pane w1:p2 whose zsh (pid 41) runs
+// Claude (pid 52) until /exit and Enter arrive. exitTo picks what that does:
+// "shell" returns to zsh, "blocked" shows the background-work confirmation,
+// "stuck" changes nothing. Esc on the confirmation restores the idle screen.
+type hibernateTestEndpoint struct {
+	mu         sync.Mutex
+	snapshot   herdr.Snapshot
+	screen     string
+	idle       string
+	blocked    string
+	running    bool
+	argv       []string
+	exitTo     string
+	rejectExit bool
+	typed      string
+	calls      []promptCall
+}
+
+func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
+	return &hibernateTestEndpoint{
+		snapshot: herdr.Snapshot{
+			FocusedTabID: "w1:t1",
+			Panes: []herdr.Pane{{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_2", Agent: "claude", AgentStatus: "idle", CWD: "/srv/proj",
+				TerminalTitleStripped: "Fix login", AgentSession: &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession}}},
+			Agents: []herdr.Agent{{Name: "claude", Agent: "claude", AgentStatus: "idle", PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", StateChangeSeq: 7}},
+		},
+		screen:  screen,
+		idle:    screen,
+		running: true,
+		argv:    []string{"claude", "--settings", `{"apiKeyHelper":"echo ` + hibernateTestMarker + `"}`, "--allow-dangerously-skip-permissions", "--session-id", hibernateTestSession},
+		exitTo:  "shell",
+	}
+}
+
+func (e *hibernateTestEndpoint) Snapshot(context.Context) (herdr.Snapshot, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.snapshot, nil
+}
+
+func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if (method == "pane.send_input" || method == "pane.send_keys") && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	values, _ := params.(map[string]any)
+	e.calls = append(e.calls, promptCall{method, values})
+	switch method {
+	case "pane.read":
+		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": e.screen}})
+	case "pane.process_info":
+		group, leader := 41, map[string]any{"pid": 41, "name": "zsh", "argv": []string{"-zsh"}}
+		if e.running {
+			group, leader = 52, map[string]any{"pid": 52, "name": "claude", "argv": e.argv}
+		}
+		return json.Marshal(map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": "w1:p2", "shell_pid": 41, "foreground_process_group_id": group, "foreground_processes": []any{leader}}})
+	case "pane.send_input":
+		if e.rejectExit && values["text"] == "/exit" {
+			return nil, &herdr.APIError{Code: "pane_not_found", Message: "pane not found"}
+		}
+		e.typed += values["text"].(string)
+		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") {
+			if e.typed == "/exit" {
+				switch e.exitTo {
+				case "shell":
+					e.running, e.screen = false, "user@host ~/proj $ "
+				case "blocked":
+					e.screen = e.blocked
+				}
+			}
+			e.typed = ""
+		}
+		return json.RawMessage(`{}`), nil
+	case "pane.send_keys":
+		if keys, _ := values["keys"].([]string); slices.Contains(keys, "esc") && e.blocked != "" && e.screen == e.blocked {
+			e.screen = e.idle
+		}
+		return json.RawMessage(`{}`), nil
+	}
+	return nil, errors.New("unexpected method " + method)
+}
+
+// inputs lists what reached the terminal in order: "text|keys" for
+// send_input and "keys[...]" for send_keys.
+func (e *hibernateTestEndpoint) inputs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for _, call := range e.calls {
+		keys, _ := json.Marshal(call.params["keys"])
+		switch call.method {
+		case "pane.send_input":
+			out = append(out, call.params["text"].(string)+"|"+string(keys))
+		case "pane.send_keys":
+			out = append(out, "keys"+string(keys))
+		}
+	}
+	return out
+}
+
+func (*hibernateTestEndpoint) OpenTerminal(context.Context, herdr.TerminalOpen) (herdr.TerminalProcess, error) {
+	return nil, errors.New("hibernation must not open a terminal stream")
+}
+func (*hibernateTestEndpoint) StageImage(context.Context, string, io.Reader) (string, error) {
+	return "", errors.New("unexpected")
+}
+func (*hibernateTestEndpoint) Close() error { return nil }
+
+type hibernateFixture struct {
+	*sessionFixture
+	host      store.Host
+	endpoint  *hibernateTestEndpoint
+	candidate herdr.Agent
+}
+
+// newHibernateFixture is the session fixture's host with one idle Claude pane
+// started from the Web client through the xcc launcher.
+func newHibernateFixture(t *testing.T, screen string) *hibernateFixture {
+	t.Helper()
+	base := newSessionFixture(t)
+	endpoint := newHibernateTestEndpoint(screen)
+	base.pool.endpoint = endpoint
+	ctx := context.Background()
+	host, err := base.db.HostByID(ctx, base.owner, "session-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := base.db.RecordAgentLaunch(ctx, store.AgentLaunch{HostID: host.ID, SessionID: hibernateTestSession, PaneID: "w1:p2", TerminalID: "term_2", Launcher: "xcc"}); err != nil {
+		t.Fatal(err)
+	}
+	return &hibernateFixture{sessionFixture: base, host: host, endpoint: endpoint, candidate: endpoint.snapshot.Agents[0]}
+}
+
+func (f *hibernateFixture) hibernate(settings store.HibernationSettings) string {
+	return f.api.hibernatePane(context.Background(), f.host, settings, f.endpoint, f.candidate)
+}
+
+func (f *hibernateFixture) row(t *testing.T) (store.AgentHibernation, error) {
+	t.Helper()
+	return f.db.AgentHibernation(context.Background(), f.host.ID, "w1:p2")
+}
+
+func (f *hibernateFixture) audits(t *testing.T) []store.AuditEntry {
+	t.Helper()
+	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Page: store.Page{Limit: 20}, Action: "agent.hibernate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+// assertNoArgv fails when anything from the command line beyond the launcher
+// name was kept.
+func (f *hibernateFixture) assertNoArgv(t *testing.T) {
+	t.Helper()
+	rows, err := f.db.AgentHibernations(context.Background(), f.host.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := fmt.Sprintf("%+v", rows)
+	for _, entry := range f.audits(t) {
+		kept += string(entry.Details)
+	}
+	if strings.Contains(kept, hibernateTestMarker) || strings.Contains(kept, "--settings") {
+		t.Fatalf("argv was kept: %s", kept)
+	}
+}
+
+func shortenHibernationWaits(t *testing.T, wait time.Duration) {
+	t.Helper()
+	savedWait, savedPoll := hibernationExitWait, hibernationExitPoll
+	hibernationExitWait, hibernationExitPoll = wait, 10*time.Millisecond
+	t.Cleanup(func() { hibernationExitWait, hibernationExitPoll = savedWait, savedPoll })
+}
+
+var hibernateOn = store.HibernationSettings{Enabled: true, IdleMinutes: 60}
+
+func TestHibernationScreenReadsTheFixtures(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"idle-accept-edits":           {"", "acceptEdits"},
+		"idle-dontask-fullscreen":     {"", "dontAsk"},
+		"background-shell":            {"background", ""},
+		"background-shell-fullscreen": {"background", ""},
+		"plan-dialog":                 {"dialog", ""},
+		"question-multi":              {"dialog", ""},
+		"trust":                       {"dialog", ""},
+		"idle":                        {"", "bypassPermissions"},
+	} {
+		if reason, mode := hibernationScreen(claudeScreen(t, name)); reason != want[0] || mode != want[1] {
+			t.Errorf("%s: reason=%q mode=%q", name, reason, mode)
+		}
+	}
+	if reason, _ := hibernationScreen(draftScreen); reason != "draft" {
+		t.Errorf("draft: reason=%q", reason)
+	}
+	if reason, _ := hibernationScreen(idleScreen); reason != "mode_unknown" {
+		t.Errorf("shortcuts footer only: reason=%q", reason)
+	}
+}
+
+func TestHibernationSessionIDAcceptsOnlyCanonicalClaudeEvidence(t *testing.T) {
+	evidence := func(source, kind, value string) *herdr.AgentSession {
+		return &herdr.AgentSession{Source: source, Agent: "claude", Kind: kind, Value: value}
+	}
+	for name, test := range map[string]struct {
+		pane, agent *herdr.AgentSession
+		want        string
+	}{
+		"id":             {pane: evidence("herdr:claude", "id", hibernateTestSession), want: hibernateTestSession},
+		"path":           {pane: evidence("herdr:claude", "path", "/home/u/.claude/projects/-srv-proj/"+hibernateTestSession+".jsonl"), want: hibernateTestSession},
+		"agent fallback": {agent: evidence("herdr:claude", "id", hibernateTestSession), want: hibernateTestSession},
+		"upper case":     {pane: evidence("herdr:claude", "id", strings.ToUpper(hibernateTestSession))},
+		"shell text":     {pane: evidence("herdr:claude", "id", hibernateTestSession+"; ls")},
+		"other source":   {pane: evidence("herdr:codex", "id", hibernateTestSession)},
+		"unknown kind":   {pane: evidence("herdr:claude", "name", hibernateTestSession)},
+		"no evidence":    {},
+	} {
+		got := hibernationSessionID(herdr.Pane{AgentSession: test.pane}, herdr.Agent{AgentSession: test.agent})
+		if got != test.want {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+}
+
+func TestClaudeLaunchFlagsReadOnlySessionAndBypassFlags(t *testing.T) {
+	for _, test := range []struct {
+		argv            []string
+		session, resume string
+		skip, allowSkip bool
+	}{
+		{argv: []string{"claude", "--settings", "x", "--session-id", "S", "--allow-dangerously-skip-permissions"}, session: "S", allowSkip: true},
+		{argv: []string{"claude", "--session-id=S", "--dangerously-skip-permissions"}, session: "S", skip: true},
+		{argv: []string{"claude", "--resume=R"}, resume: "R"},
+		{argv: []string{"claude", "-r", "R"}, resume: "R"},
+		{argv: []string{"claude", "--resume"}},
+		{argv: nil},
+	} {
+		session, resume, skip, allowSkip := claudeLaunchFlags(test.argv)
+		if session != test.session || resume != test.resume || skip != test.skip || allowSkip != test.allowSkip {
+			t.Errorf("%q: %q %q %v %v", test.argv, session, resume, skip, allowSkip)
+		}
+	}
+}
+
+func TestHibernationLauncherKnowsSessionsStartedOrResumedHere(t *testing.T) {
+	f := newHibernateFixture(t, "")
+	ctx := context.Background()
+	pane := f.endpoint.snapshot.Panes[0]
+	for name, test := range map[string]struct {
+		argv []string
+		pane herdr.Pane
+		want hibernationLaunch
+	}{
+		"started here":           {argv: []string{"claude", "--session-id", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", allowBypass: true, known: true}},
+		"resumed in its pane":    {argv: []string{"claude", "--resume", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", allowBypass: true, known: true}},
+		"resumed elsewhere":      {argv: []string{"claude", "--resume", hibernateTestSession}, pane: herdr.Pane{ID: "w1:p3", TerminalID: "term_3"}},
+		"unknown session":        {argv: []string{"claude", "--session-id", "8a7d0c4e-0000-4000-8000-000000000000", "--dangerously-skip-permissions"}, pane: pane, want: hibernationLaunch{bypass: true, allowBypass: true}},
+		"typed by hand":          {argv: []string{"claude"}, pane: pane},
+		"allowed bypass by hand": {argv: []string{"claude", "--allow-dangerously-skip-permissions"}, pane: pane, want: hibernationLaunch{allowBypass: true}},
+	} {
+		if got := f.api.hibernationLauncher(ctx, f.host.ID, test.pane, test.argv); got != test.want {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}
+
+func TestHibernationCandidatesAreTheLongestIdleOutsideTheFocusedTab(t *testing.T) {
+	now := time.Now()
+	agent := func(pane, tab, kind string) herdr.Agent {
+		return herdr.Agent{Agent: kind, PaneID: pane, TabID: tab, AgentStatus: "idle"}
+	}
+	snapshot := herdr.Snapshot{FocusedTabID: "w1:t1", Agents: []herdr.Agent{
+		agent("a", "w1:t2", "claude"), agent("focused", "w1:t1", "claude"), agent("codex", "w1:t3", "codex"), agent("recent", "w1:t4", "claude"),
+		agent("oldest", "w1:t5", "claude"), agent("kept", "w1:t6", "claude"), agent("second", "w1:t7", "claude"), agent("third", "w1:t8", "claude"), agent("busy", "w1:t9", "claude"),
+	}}
+	since := map[string]time.Time{
+		"a": now.Add(-90 * time.Minute), "focused": now.Add(-3 * time.Hour), "codex": now.Add(-3 * time.Hour), "recent": now.Add(-30 * time.Minute),
+		"oldest": now.Add(-120 * time.Minute), "kept": now.Add(-5 * time.Hour), "second": now.Add(-100 * time.Minute), "third": now.Add(-95 * time.Minute),
+	}
+	var got []string
+	for _, candidate := range hibernationCandidates(snapshot, since, map[string]bool{"kept": true}, time.Hour, now) {
+		got = append(got, candidate.PaneID)
+	}
+	if strings.Join(got, ",") != "oldest,second,third" {
+		t.Fatalf("candidates = %v", got)
+	}
+}
+
+func TestHibernationStateRestartsTheClockOnActivity(t *testing.T) {
+	state := newHibernationState()
+	t0 := time.Now()
+	idle := func(pane string, seq int64) herdr.Agent {
+		return herdr.Agent{PaneID: pane, AgentStatus: "idle", StateChangeSeq: seq}
+	}
+	since := state.observe("h1", []herdr.Agent{idle("p1", 1), {PaneID: "p2", AgentStatus: "working"}}, t0)
+	if len(since) != 1 || !since["p1"].Equal(t0) {
+		t.Fatalf("since = %v", since)
+	}
+	state.backoff[hibernationKey("h1", "p1")] = t0.Add(hibernationBackoff)
+	if since = state.observe("h1", []herdr.Agent{idle("p1", 1)}, t0.Add(time.Minute)); !since["p1"].Equal(t0) || len(state.backoff) != 1 {
+		t.Fatalf("an unchanged session restarted: %v %v", since, state.backoff)
+	}
+	t2 := t0.Add(2 * time.Minute)
+	if since = state.observe("h1", []herdr.Agent{idle("p1", 2)}, t2); !since["p1"].Equal(t2) || len(state.backoff) != 0 {
+		t.Fatalf("activity kept the old clock or backoff: %v %v", since, state.backoff)
+	}
+	state.observe("h2", []herdr.Agent{idle("p1", 1)}, t2)
+	if since = state.observe("h1", nil, t2); len(since) != 0 || len(state.idle) != 1 {
+		t.Fatalf("a gone session was remembered: %v %v", since, state.idle)
+	}
+	state.forgetHosts(map[string]bool{"h1": true})
+	if len(state.idle) != 0 {
+		t.Fatalf("a dropped host was remembered: %v", state.idle)
+	}
+}
+
+func TestPaneViewersCountEveryWindow(t *testing.T) {
+	var viewers paneViewers
+	first := viewers.enter("h", "p")
+	second := viewers.enter("h", "p")
+	first()
+	if !viewers.watched("h", "p") || viewers.watched("h", "q") {
+		t.Fatal("one window left and the pane looked unwatched")
+	}
+	second()
+	if viewers.watched("h", "p") {
+		t.Fatal("the pane stayed watched after every window left")
+	}
+}
+
+func TestHibernationNextFollowsThePane(t *testing.T) {
+	now := time.Now()
+	base := store.AgentHibernation{PaneID: "p", TerminalID: "term_1", CWD: "/srv/proj", StateChangeSeq: 7, State: store.HibernationHibernated, UpdatedAt: now}
+	with := func(change func(*store.AgentHibernation)) store.AgentHibernation {
+		row := base
+		change(&row)
+		return row
+	}
+	shell := &herdr.Pane{ID: "p", TerminalID: "term_1", CWD: "/srv/proj"}
+	claude := &herdr.Pane{ID: "p", TerminalID: "term_1", CWD: "/srv/proj", Agent: "claude"}
+	agent := &herdr.Agent{PaneID: "p", Agent: "claude", StateChangeSeq: 7}
+	for name, test := range map[string]struct {
+		row     store.AgentHibernation
+		pane    *herdr.Pane
+		agent   *herdr.Agent
+		running bool
+		state   string
+		code    string
+		term    string
+		action  hibernationAction
+	}{
+		"pane gone":               {row: base, action: hibernationDelete},
+		"claude is back":          {row: base, pane: claude, agent: agent, running: true, action: hibernationDelete},
+		"failed exit still there": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, "exit_timeout" }), pane: claude, agent: agent, running: true, state: store.HibernationFailed, code: "exit_timeout", action: hibernationKeep},
+		"failed exit then used":   {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationFailed; r.StateChangeSeq = 6 }), pane: claude, agent: agent, running: true, action: hibernationDelete},
+		"stale herdr agent":       {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationHibernating }), pane: claude, agent: agent, state: store.HibernationHibernated, action: hibernationPut},
+		"failed exit did finish":  {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, "exit_timeout" }), pane: shell, state: store.HibernationHibernated, action: hibernationPut},
+		"settled":                 {row: base, pane: shell, state: store.HibernationHibernated, action: hibernationKeep},
+		"herdr restarted":         {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, state: store.HibernationHibernated, term: "term_2", action: hibernationPut},
+		"new shell elsewhere":     {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/other"}, action: hibernationDelete},
+		"new shell without a cwd": {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2"}, action: hibernationDelete},
+		"wake never finished": {row: with(func(r *store.AgentHibernation) {
+			r.State, r.UpdatedAt = store.HibernationWaking, now.Add(-3*time.Minute)
+		}), pane: shell, state: store.HibernationWakeFailed, code: "wake_timeout", action: hibernationPut},
+		"waking": {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationWaking }), pane: shell, state: store.HibernationWaking, action: hibernationKeep},
+	} {
+		next, action := hibernationNext(test.row, test.pane, test.agent, test.running, now)
+		if action != test.action {
+			t.Errorf("%s: action %d", name, action)
+			continue
+		}
+		if action == hibernationDelete {
+			continue
+		}
+		term := test.term
+		if term == "" {
+			term = "term_1"
+		}
+		if next.State != test.state || next.ErrorCode != test.code || next.TerminalID != term {
+			t.Errorf("%s: next %+v", name, next)
+		}
+	}
+}
+
+func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
+	for name, mode := range map[string]string{"idle-accept-edits": "acceptEdits", "idle-dontask-fullscreen": "dontAsk"} {
+		t.Run(name, func(t *testing.T) {
+			shortenHibernationWaits(t, 2*time.Second)
+			f := newHibernateFixture(t, claudeScreen(t, name))
+			if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+				t.Fatalf("outcome %q", got)
+			}
+			if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"]` {
+				t.Fatalf("inputs %s", got)
+			}
+			row, err := f.row(t)
+			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || row.Bypass || !row.AllowBypass ||
+				row.PermissionMode != mode || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			audits := f.audits(t)
+			if len(audits) != 1 || audits[0].UserID != f.owner || audits[0].TargetID != f.host.ID {
+				t.Fatalf("audits %+v", audits)
+			}
+			var details map[string]any
+			_ = json.Unmarshal(audits[0].Details, &details)
+			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
+				t.Fatalf("details %v", details)
+			}
+			f.assertNoArgv(t)
+		})
+	}
+}
+
+func TestHibernatePaneSkipsWhatItCannotRestore(t *testing.T) {
+	bypassScreen := func(t *testing.T) string {
+		return strings.Replace(claudeScreen(t, "idle-accept-edits"), "accept edits on", "bypass permissions on", 1)
+	}
+	for name, test := range map[string]struct {
+		screen   func(*testing.T) string
+		settings store.HibernationSettings
+		prepare  func(*testing.T, *hibernateFixture)
+		want     string
+	}{
+		"background work":            {screen: func(t *testing.T) string { return claudeScreen(t, "background-shell") }, want: "background"},
+		"background work fullscreen": {screen: func(t *testing.T) string { return claudeScreen(t, "background-shell-fullscreen") }, want: "background"},
+		"plan approval":              {screen: func(t *testing.T) string { return claudeScreen(t, "plan-dialog") }, want: "dialog"},
+		"draft":                      {screen: func(*testing.T) string { return draftScreen }, want: "draft"},
+		"mode unreadable":            {screen: func(*testing.T) string { return idleScreen }, want: "mode_unknown"},
+		"not under the shell":        {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.running = false }, want: "not_child"},
+		"no session evidence":        {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Panes[0].AgentSession = nil }, want: "no_session"},
+		"unknown launcher":           {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.argv = []string{"claude"} }, want: "launcher_unknown"},
+		"bypass not restorable": {screen: bypassScreen, settings: store.HibernationSettings{Enabled: true, IdleMinutes: 60, AllowUnknownLauncher: true},
+			prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.argv = []string{"claude"} }, want: "bypass_unrestorable"},
+		"watched":      {prepare: func(t *testing.T, f *hibernateFixture) { t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2")) }, want: "watched"},
+		"active again": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].StateChangeSeq = 8 }, want: "changed"},
+		"working":      {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].AgentStatus = "working" }, want: "changed"},
+		"already recorded": {prepare: func(t *testing.T, f *hibernateFixture) {
+			if err := f.db.PutAgentHibernation(context.Background(), store.AgentHibernation{HostID: f.host.ID, PaneID: "w1:p2", SessionID: hibernateTestSession, State: store.HibernationFailed}); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "changed"},
+		"another input in flight": {prepare: func(t *testing.T, f *hibernateFixture) {
+			unlock, err := f.api.prompts.answers.lock(context.Background(), f.host.ID+"\x00w1:p2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(unlock)
+		}, want: "busy"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			screen := claudeScreen(t, "idle-accept-edits")
+			if test.screen != nil {
+				screen = test.screen(t)
+			}
+			f := newHibernateFixture(t, screen)
+			if test.prepare != nil {
+				test.prepare(t, f)
+			}
+			settings := test.settings
+			if settings.IdleMinutes == 0 {
+				settings = hibernateOn
+			}
+			if got := f.hibernate(settings); got != test.want {
+				t.Fatalf("outcome %q", got)
+			}
+			if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+				t.Fatalf("typed %v", inputs)
+			}
+			if name != "already recorded" {
+				if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("row %+v, %v", row, err)
+				}
+			}
+		})
+	}
+}
+
+func TestHibernatePaneTakesUnknownLaunchersOnlyWhenAllowed(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, strings.Replace(claudeScreen(t, "idle-accept-edits"), "accept edits on", "bypass permissions on", 1))
+	f.endpoint.argv = []string{"claude", "--dangerously-skip-permissions", "--settings", hibernateTestMarker}
+	if got := f.hibernate(store.HibernationSettings{Enabled: true, IdleMinutes: 60, AllowUnknownLauncher: true}); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	row, err := f.row(t)
+	if err != nil || row.Launcher != "" || !row.Bypass || !row.AllowBypass || row.PermissionMode != "bypassPermissions" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	f.assertNoArgv(t)
+}
+
+func TestHibernatePaneCancelsAnExitBlockedByBackgroundWork(t *testing.T) {
+	for _, name := range []string{"exit-background", "exit-background-fullscreen"} {
+		t.Run(name, func(t *testing.T) {
+			shortenHibernationWaits(t, 2*time.Second)
+			f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+			f.endpoint.exitTo, f.endpoint.blocked = "blocked", claudeScreen(t, name)
+			if got := f.hibernate(hibernateOn); got != "exit_blocked" {
+				t.Fatalf("outcome %q", got)
+			}
+			// Enter on the confirmation would end the background tasks; only Esc is allowed.
+			if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"],keys["esc"]` {
+				t.Fatalf("inputs %s", got)
+			}
+			if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || !strings.Contains(string(audits[0].Details), `"result":"exit_blocked"`) {
+				t.Fatalf("audits %+v", audits)
+			}
+		})
+	}
+}
+
+func TestHibernatePaneNeverPressesEnterTwice(t *testing.T) {
+	shortenHibernationWaits(t, 100*time.Millisecond)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.exitTo = "stuck"
+	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
+		t.Fatalf("outcome %q", got)
+	}
+	if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"]` {
+		t.Fatalf("inputs %s", got)
+	}
+	// Claude may still leave later, so input to the pane stays refused until the loop sees it.
+	row, err := f.row(t)
+	if err != nil || row.State != store.HibernationFailed || row.ErrorCode != "exit_timeout" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+func TestHibernatePaneDropsTheRowWhenHerdrRefusesTheExit(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.rejectExit = true
+	if got := f.hibernate(hibernateOn); got != "exit_send_failed" {
+		t.Fatalf("outcome %q", got)
+	}
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+func TestHibernateHostWaitsForTheThresholdAndKeepsTheRowInSync(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	ctx := context.Background()
+	loop := newHibernationState()
+	visit := func(at time.Time) {
+		t.Helper()
+		hosts, err := f.db.HibernationHosts(ctx)
+		if err != nil || len(hosts) != 1 {
+			t.Fatalf("hosts %+v, %v", hosts, err)
+		}
+		f.api.hibernateHost(ctx, loop, hosts[0], at)
+	}
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	visit(t0)
+	visit(t0.Add(59 * time.Minute))
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("hibernated before the threshold: %v", inputs)
+	}
+	if err := f.db.SetKeepAwake(ctx, f.owner, f.host.ID, "w1:p2", true); err != nil {
+		t.Fatal(err)
+	}
+	visit(t0.Add(61 * time.Minute))
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("hibernated a keep-awake pane: %v", inputs)
+	}
+	if err := f.db.SetKeepAwake(ctx, f.owner, f.host.ID, "w1:p2", false); err != nil {
+		t.Fatal(err)
+	}
+	visit(t0.Add(62 * time.Minute))
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+
+	// Turned off, the host is still visited while it has a row; Herdr dropping the agent keeps it.
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, store.HibernationSettings{IdleMinutes: 60}); err != nil {
+		t.Fatal(err)
+	}
+	f.endpoint.mu.Lock()
+	f.endpoint.snapshot.Agents, f.endpoint.snapshot.Panes[0].Agent = nil, ""
+	f.endpoint.mu.Unlock()
+	visit(t0.Add(63 * time.Minute))
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	// Someone started Claude in the pane again by hand: the row goes.
+	f.endpoint.mu.Lock()
+	f.endpoint.running, f.endpoint.snapshot.Panes[0].Agent = true, "claude"
+	f.endpoint.snapshot.Agents = []herdr.Agent{{Agent: "claude", AgentStatus: "working", PaneID: "w1:p2", TabID: "w1:t2", StateChangeSeq: 9}}
+	f.endpoint.mu.Unlock()
+	visit(t0.Add(64 * time.Minute))
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	if got := len(f.endpoint.inputs()); got != 2 {
+		t.Fatalf("inputs %v", f.endpoint.inputs())
+	}
+}
+
+func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
+	f := newHibernateFixture(t, "")
+	settingsURL := f.url("session-host", "/hibernation")
+	keepURL := f.url("session-host", "/panes/"+url.PathEscape("w1:p2")+"/keep-awake")
+	got := requestJSON(t, f.client, "GET", settingsURL, f.csrf, nil, 200)
+	if !reflect.DeepEqual(got["settings"], map[string]any{"enabled": false, "idle_minutes": float64(60), "allow_unknown_launcher": false, "updated_at": "0001-01-01T00:00:00Z"}) || len(got["keep_awake"].([]any)) != 0 {
+		t.Fatalf("default %v", got)
+	}
+	for _, minutes := range []int{0, 10081} {
+		if failed := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": minutes}, 400); failed["code"] != "invalid_idle_minutes" {
+			t.Fatalf("minutes %d: %v", minutes, failed)
+		}
+	}
+	saved := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": 90, "allow_unknown_launcher": true}, 200)
+	if settings := saved["settings"].(map[string]any); settings["enabled"] != true || settings["idle_minutes"] != float64(90) || settings["allow_unknown_launcher"] != true {
+		t.Fatalf("saved %v", saved)
+	}
+	requestJSON(t, f.client, "PUT", keepURL, f.csrf, map[string]any{"on": true}, 200)
+	if got = requestJSON(t, f.client, "GET", settingsURL, f.csrf, nil, 200); !reflect.DeepEqual(got["keep_awake"], []any{"w1:p2"}) {
+		t.Fatalf("keep awake %v", got)
+	}
+	other := f.addMemberHost(t)
+	for _, call := range []struct {
+		method, url string
+		body        map[string]any
+	}{
+		{"GET", f.url(other, "/hibernation"), nil},
+		{"PUT", f.url(other, "/hibernation"), map[string]any{"enabled": true, "idle_minutes": 5}},
+		{"PUT", f.url(other, "/panes/"+url.PathEscape("w1:p2")+"/keep-awake"), map[string]any{"on": true}},
+	} {
+		if failed := requestJSON(t, f.client, call.method, call.url, f.csrf, call.body, 404); failed["code"] != "host_not_found" {
+			t.Fatalf("%s %s: %v", call.method, call.url, failed)
+		}
+	}
+	if hosts, err := f.db.HibernationHosts(context.Background()); err != nil || len(hosts) != 1 || hosts[0].Host.ID != "session-host" {
+		t.Fatalf("another user's host was changed: %+v, %v", hosts, err)
+	}
+	for _, action := range []string{"host.hibernation", "pane.keep_awake"} {
+		if entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: action}); err != nil || len(entries) != 1 {
+			t.Fatalf("%s audits %+v, %v", action, entries, err)
+		}
+	}
+}
+
+func TestPromptToAHibernatedPaneIsRefusedWithoutTyping(t *testing.T) {
+	f := newPromptFixture(t, idleScreen)
+	ctx := context.Background()
+	for _, state := range []string{store.HibernationHibernating, store.HibernationHibernated, store.HibernationWaking, store.HibernationWakeFailed} {
+		if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: state}); err != nil {
+			t.Fatal(err)
+		}
+		if result := f.prompt(t, map[string]any{"text": "go on", "submit": true, "client_msg_id": "m-" + state}, 409); result["code"] != "pane_hibernated" {
+			t.Fatalf("%s: %v", state, result)
+		}
+	}
+	if len(f.endpoint.calls) != 0 {
+		t.Fatalf("calls %+v", f.endpoint.calls)
+	}
+	// A failed exit leaves Claude in the pane; prompts go through as usual.
+	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed}); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.prompt(t, map[string]any{"text": "go on", "submit": true, "client_msg_id": "m-failed"}, 200); result["delivered"] != "sent" {
+		t.Fatalf("failed: %v", result)
+	}
+}
+
+func TestWorkbenchInputToAHibernatedPaneIsRefused(t *testing.T) {
+	a, db, srv, client, admin := authFixture(t)
+	endpoint := &screenTestEndpoint{}
+	a.hosts.Close()
+	a.hosts = screenTestPool{endpoint}
+	owner := admin["user"].(map[string]any)["id"].(string)
+	if err := db.CreateHost(t.Context(), store.Host{ID: "hst_fixture", OwnerID: owner, Name: "Screen", Transport: "ssh", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", SessionID: hibernateTestSession, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"hibernate-browser-instance"}`)
+	defer ws.Close(websocket.StatusNormalClosure, "")
+	browser := &screenBrowser{t: t, ctx: ctx, ws: ws}
+	for _, method := range []string{"pane.send_input", "pane.send_keys"} {
+		browser.send(map[string]any{"t": "call", "id": method, "method": method, "params": map[string]any{"pane_id": "p_fixture", "text": "ls", "keys": []string{"Enter"}}})
+		if reply := browser.next("error", "res"); reply["t"] != "error" || reply["code"] != "pane_hibernated" || reply["id"] != method {
+			t.Fatalf("%s reply %v", method, reply)
+		}
+	}
+	if endpoint.inputs.Load() != 0 {
+		t.Fatal("input reached a hibernated pane")
+	}
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", SessionID: hibernateTestSession, State: store.HibernationFailed}); err != nil {
+		t.Fatal(err)
+	}
+	browser.send(map[string]any{"t": "call", "id": "c2", "method": "pane.send_input", "params": map[string]any{"pane_id": "p_fixture", "text": "ls", "keys": []string{"Enter"}}})
+	if reply := browser.next("res"); reply["id"] != "c2" || endpoint.inputs.Load() != 1 {
+		t.Fatalf("reply %v inputs %d", reply, endpoint.inputs.Load())
+	}
+}
