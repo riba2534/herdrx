@@ -253,6 +253,23 @@ it('continues the last workbench after switching devices', async () => {
   window.history.replaceState({}, '', '/')
 })
 
+it('swaps itself for the Agent overview and pushes the workbench', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [host] })
+  window.history.replaceState(null, '', '/')
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  const length = window.history.length
+  fireEvent.click(screen.getByRole('link', { name: 'Agent 总览' }))
+  expect(window.location.pathname).toBe('/agents')
+  expect(window.history.length).toBe(length)
+
+  window.history.replaceState(null, '', '/')
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname).toBe('/h/hst_test')
+  expect(window.history.length).toBe(length + 1)
+  window.history.replaceState({}, '', '/')
+})
+
 it('encodes the host ID in the workbench path', async () => {
   vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ ...host, id: 'hst/a?b' }] })
   render(<HostsPage/>)

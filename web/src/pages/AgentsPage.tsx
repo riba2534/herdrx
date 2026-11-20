@@ -91,7 +91,7 @@ function AgentOverviewPage() {
       ? <EmptyState icon={<Bot size={32}/>} title="无法读取 Agent 状态，请检查网络后重试" detail={error} action={<Button className="button-primary" onClick={() => void load()}>重试</Button>}/>
       : <div role="status" className="skeleton-status"><LoaderCircle className="spin" size={16} aria-hidden="true"/>正在读取各主机的 Agent…</div>
   } else if (overview.hosts.length === 0) {
-    content = <EmptyState icon={<Server size={32}/>} title="还没有主机" detail="添加并接入一台运行 Herdr 的远程主机后，这里会汇总它上面的 Agent。" action={<Button className="button-primary" onClick={() => navigate('/')}>去添加主机</Button>}/>
+    content = <EmptyState icon={<Server size={32}/>} title="还没有主机" detail="添加并接入一台运行 Herdr 的远程主机后，这里会汇总它上面的 Agent。" action={<Button className="button-primary" onClick={() => navigate('/', { replace: true })}>去添加主机</Button>}/>
   } else {
     content = <>
       {error && <div className="notice notice-error" role="alert">刷新失败：{error}。显示的是上一次读取的状态。</div>}
@@ -118,7 +118,7 @@ function AgentOverviewPage() {
 
   return <div className="app-shell">
     <header className="topbar">
-      <a className="brand" href="/" onClick={followLink('/')}><BrandLogo/></a>
+      <a className="brand" href="/" onClick={followLink('/', { replace: true })}><BrandLogo/></a>
       <div className="topbar-actions"><AppearanceToggle/><Button className="button-ghost" onClick={back}><ArrowLeft size={16}/>{fromApp ? '返回' : '返回主机'}</Button></div>
     </header>
     <main className="page page-agents">

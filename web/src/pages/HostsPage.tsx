@@ -380,7 +380,7 @@ export function HostsPage() {
       <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigate('/') }}><BrandLogo/></a>
       <div className="topbar-actions">
         <AppearanceToggle/>
-        <AgentOverviewLink/>
+        <AgentOverviewLink replace/>
         <Button className="button-ghost topbar-nav-action" aria-label="密钥" data-tooltip="密钥管理" onClick={() => navigate('/keys')}><KeyRound size={16}/><span className="nav-action-label">密钥</span></Button>
         <span className="user-chip"><span data-tooltip={auth.user?.display_name}>{auth.user?.display_name}</span><small>{auth.user?.role === 'admin' ? '管理员' : '普通用户'}</small></span>
         <Button className="button-ghost topbar-nav-action" aria-label="账号" data-tooltip="修改密码" onClick={() => navigate('/account')}><UserRound size={16}/><span className="nav-action-label">账号</span></Button>

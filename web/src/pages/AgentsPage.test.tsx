@@ -117,7 +117,9 @@ describe('AgentsPage', () => {
     vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [], attention_count: 0 })
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '去添加主机' }))
-    expect(navigate).toHaveBeenCalledWith('/')
+    expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
+    fireEvent.click(screen.getByRole('link', { name: 'herdrx' }))
+    expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
   })
 
   it('explains that Herdr has not detected agents yet', async () => {

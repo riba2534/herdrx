@@ -49,6 +49,8 @@ function lastPathSegment(path?: string) {
 
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
 const pendingOrWorking = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done' || agent.attention === 'working'
+// 主机列表和任务列表都是顶层页：互相切换时换掉当前页，系统返回不会在两页之间来回跳。
+const toHosts = () => navigate('/', { replace: true })
 
 // 和电脑侧栏一致：工作区沿用 Herdr 的顺序，组内最后活跃在前；state_change_seq 只在同一台主机内可比，主机之间按主机列表排。
 function workspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
@@ -188,7 +190,7 @@ export function TaskListPage() {
     const known = (id?: string) => Boolean(id && hosts.some((host) => host.host_id === id))
     const last = peekWorkbenchSession()?.host_id
     const host = [filter.host, last].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
-    if (!host) { navigate('/'); return }
+    if (!host) { toHosts(); return }
     navigate(`/h/${encodeURIComponent(host)}?new=1`)
   }
 
@@ -206,7 +208,7 @@ export function TaskListPage() {
       ? <EmptyState icon={<Bot size={32}/>} title="无法读取任务，请检查网络后重试" detail={error} action={<Button className="button-primary" onClick={() => void load()}>重试</Button>}/>
       : <div role="status" className="skeleton-status"><LoaderCircle className="spin" size={16} aria-hidden="true"/>正在读取各主机的任务…</div>
   } else if (hosts.length === 0) {
-    content = <EmptyState icon={<Server size={32}/>} title="还没有主机" detail="添加并接入一台运行 Herdr 的远程主机后，这里会列出它上面的会话。" action={<Button className="button-primary" onClick={() => navigate('/')}>去添加主机</Button>}/>
+    content = <EmptyState icon={<Server size={32}/>} title="还没有主机" detail="添加并接入一台运行 Herdr 的远程主机后，这里会列出它上面的会话。" action={<Button className="button-primary" onClick={toHosts}>去添加主机</Button>}/>
   } else if (filter.terminals) {
     const terminals: Task[] = inHost(overview.terminals).map((item) => ({ kind: 'terminal', item }))
     content = terminals.length
@@ -228,7 +230,7 @@ export function TaskListPage() {
   return <div className="task-page">
     <header className="task-header">
       <h1>{filter.view === 'pending' ? '待处理' : '任务'}</h1>
-      <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={() => navigate('/')}><Server size={18} aria-hidden="true"/></Button>
+      <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={toHosts}><Server size={18} aria-hidden="true"/></Button>
     </header>
     {hosts.length > 0 && <nav className="task-chips" aria-label="筛选">
       <button type="button" className="task-chip" aria-pressed={!filter.host && !filter.terminals} onClick={() => update({ host: '', terminals: false })}>全部</button>

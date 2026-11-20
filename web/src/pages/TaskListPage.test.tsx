@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../lib/api'
 import { callHost } from '../lib/hostCall'
@@ -163,6 +163,21 @@ describe('TaskListPage', () => {
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '清除名称' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('主机暂时不可用')
     expect(screen.getByText('修登录')).toBeInTheDocument()
+  })
+
+  it('swaps itself for the host list instead of stacking it', async () => {
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '管理主机' }))
+    expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
+    cleanup()
+
+    vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [], attention_count: 0 })
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '去添加主机' }))
+    expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
+    vi.mocked(navigate).mockClear()
+    fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: '新建' }))
+    expect(navigate).toHaveBeenCalledWith('/', { replace: true })
   })
 
   it('starts a new session on the filtered host, else the first reachable one', async () => {
