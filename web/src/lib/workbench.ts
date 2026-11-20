@@ -2,6 +2,7 @@ import type { HibernationStatus, SeenRounds, Snapshot } from '../types'
 import { APIError, api, authenticationGeneration, invalidateAuthentication } from './api'
 import type { ScreenFrame } from './ansiScreen'
 import { installForegroundResume } from './foregroundResume'
+import { noHibernation } from './hibernation'
 
 const KIND = 0x74
 const VERSION = 1
@@ -514,7 +515,7 @@ export class WorkbenchClient {
       this.connectionError = ''
       this.connectionErrorCode = ''
       this.emitState('ready')
-      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || { enabled: false, panes: {}, keep_awake: [] }) as HibernationStatus)
+      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || noHibernation) as HibernationStatus)
     } else if (message.t === 'conn') {
       this.emitState(message.state as ConnectionState, message.message as string | undefined)
     } else if (message.t === 'server_info') {

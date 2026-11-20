@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Pane } from '../../types'
+import type { ClosedHibernation, Pane } from '../../types'
 import type { WorkbenchClient } from '../../lib/workbench'
 import { APIError, api } from '../../lib/api'
 import { clearComposerDrafts, readComposerDraft, writeComposerDraft } from '../../lib/composerDrafts'
@@ -10,7 +10,7 @@ import { ConsoleSurface, type ConsoleSurfaceProps } from './ConsoleSurface'
 import { queueFirstMessage, resetFirstMessagesForTest } from './firstMessage'
 
 vi.mock('../../lib/api', () => ({
-  api: { panePrompt: vi.fn(), paneDialog: vi.fn(), wake: vi.fn() },
+  api: { panePrompt: vi.fn(), paneDialog: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn() },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
   },
@@ -32,6 +32,7 @@ vi.mock('../ScreenView', () => ({
 const pane = (id: string, patch: Partial<Pane> = {}): Pane => ({ pane_id: id, workspace_id: 'w1', tab_id: 't1', terminal_id: id, focused: false, revision: 1, agent_status: 'idle', ...patch })
 const claude = pane('p1', { agent: 'claude', label: 'Claude 会话' })
 const shell = pane('p2', { label: '构建', agent_status: 'working' })
+const closedSession: ClosedHibernation = { pane_id: 'p7', workspace_id: 'w1', session_id: 'session-7', title: '修登录', cwd: '/srv/proj', closed_at: '2026-11-20T08:00:00Z' }
 
 function show(props: Partial<ConsoleSurfaceProps> = {}) {
   const handlers = { onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn(), onMoved: vi.fn() }
@@ -46,6 +47,7 @@ beforeEach(() => {
   vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
+  vi.mocked(api.dismissHibernation).mockReset().mockResolvedValue({ pane_id: 'p7' })
 })
 
 describe('ConsoleSurface', () => {
@@ -181,5 +183,31 @@ describe('ConsoleSurface', () => {
     fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
     expect(api.wake).toHaveBeenCalledTimes(1)
     expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
+  })
+
+  it('offers a session whose terminal closed while hibernated only a new tab, even with no session open', async () => {
+    vi.mocked(api.wake).mockResolvedValueOnce({ state: 'awake', workspace_id: 'w1', tab_id: 't8', pane_id: 'p8' })
+    const onClosedGone = vi.fn()
+    const { onMoved } = show({ pane: undefined, closed: [closedSession], onClosedGone })
+    expect(screen.getByText('「修登录」休眠时终端跟着关掉了，会话记录还在，可以在新标签页恢复。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '恢复' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '在新标签页恢复' }))
+    expect(api.wake).toHaveBeenCalledWith('host', 'p7', { new_tab: true, retry: undefined })
+    expect(await screen.findByText('「修登录」正在新标签页恢复…')).toBeInTheDocument()
+    await waitFor(() => expect(onMoved).toHaveBeenCalledWith({ workspace_id: 'w1', tab_id: 't8', pane_id: 'p8' }))
+    expect(onClosedGone).toHaveBeenCalledWith('p7')
+  })
+
+  it('dismisses a session whose terminal closed, and says so when that fails', async () => {
+    vi.mocked(api.dismissHibernation).mockRejectedValueOnce(new APIError(500, 'database_error', '无法删除休眠记录，请重试'))
+    const onClosedGone = vi.fn()
+    show({ closed: [closedSession], onClosedGone })
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
+    expect(api.dismissHibernation).toHaveBeenCalledWith('host', 'p7')
+    expect(await screen.findByText('「修登录」无法删除休眠记录，请重试')).toBeInTheDocument()
+    expect(onClosedGone).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
+    await waitFor(() => expect(onClosedGone).toHaveBeenCalledWith('p7'))
+    expect(api.wake).not.toHaveBeenCalled()
   })
 })

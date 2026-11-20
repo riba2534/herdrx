@@ -5,10 +5,10 @@ import { callHost } from '../lib/hostCall'
 import { navigate } from '../lib/navigation'
 import { readWorkbenchMode, resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, rememberHostLocation, resetWorkbenchSessionCache } from '../lib/workbenchSession'
-import type { AgentOverview, AgentOverviewItem } from '../types'
+import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem } from '../types'
 import { TaskListPage } from './TaskListPage'
 
-vi.mock('../lib/api', () => ({ api: { agents: vi.fn() } }))
+vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn() } }))
 vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
 vi.mock('../lib/hostCall', () => ({ callHost: vi.fn() }))
 
@@ -16,6 +16,8 @@ const item = (overrides: Partial<AgentOverviewItem>): AgentOverviewItem => ({
   host_id: 'h1', host_name: '开发机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '后端', workspace_index: 1, tab_label: '1',
   agent: 'claude', agent_status: 'idle', attention: 'seen', state_change_seq: 1, cwd: '/srv/herdrx', ...overrides,
 })
+
+const closedSession: AgentOverviewClosed = { host_id: 'h1', host_name: '开发机', pane_id: 'w1:p7', workspace_id: 'w1', session_id: 'session-7', title: '旧会话', cwd: '/srv/herdrx', closed_at: '2026-11-20T08:00:00Z' }
 
 // 服务端按是否需要你排序；分组不能沿用这个顺序。
 const overview: AgentOverview = {
@@ -28,6 +30,7 @@ const overview: AgentOverview = {
   terminals: [{ host_id: 'h1', host_name: '开发机', pane_id: 'w1:p9', workspace_id: 'w1', tab_id: 'w1:t2', workspace_label: '后端', title: 'zsh' }],
   hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }, { host_id: 'h2', host_name: '构建机', status: 'ok' }],
   attention_count: 2,
+  closed: [],
 }
 
 const group = (name: RegExp) => screen.getByRole('region', { name })
@@ -46,6 +49,8 @@ afterEach(() => {
   vi.mocked(api.agents).mockReset()
   vi.mocked(callHost).mockReset()
   vi.mocked(navigate).mockReset()
+  vi.mocked(api.wake).mockReset()
+  vi.mocked(api.dismissHibernation).mockReset()
 })
 
 async function renderPage() {
@@ -72,6 +77,31 @@ describe('TaskListPage', () => {
     await renderPage()
     expect(within(row('整理文档')).getByText('已休眠')).toBeInTheDocument()
     expect(within(row('修登录')).queryByText('已休眠')).not.toBeInTheDocument()
+  })
+
+  it('lists a session whose terminal closed while hibernated and resumes it in a new tab', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, closed: [closedSession] })
+    vi.mocked(api.wake).mockResolvedValue({ state: 'awake', workspace_id: 'w1', tab_id: 'w1:t8', pane_id: 'w1:p8' })
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    await renderPage()
+    const closed = within(group(/^终端已关闭的会话/))
+    expect(closed.getByText('旧会话')).toBeInTheDocument()
+    expect(closed.getByText(/休眠时终端跟着关掉了/)).toHaveTextContent('开发机 · 休眠时终端跟着关掉了，会话记录还在，可以在新标签页恢复。')
+    fireEvent.click(closed.getByRole('button', { name: '在新标签页恢复' }))
+    expect(api.wake).toHaveBeenCalledWith('h1', 'w1:p7', { new_tab: true, retry: undefined })
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap8&mode=ui'))
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+  })
+
+  it('drops a dismissed session whose terminal closed on the next read', async () => {
+    vi.mocked(api.agents).mockResolvedValueOnce({ ...overview, closed: [closedSession] }).mockResolvedValue(overview)
+    vi.mocked(api.dismissHibernation).mockResolvedValue({ pane_id: 'w1:p7' })
+    await renderPage()
+    fireEvent.click(within(group(/^终端已关闭的会话/)).getByRole('button', { name: '忽略' }))
+    expect(api.dismissHibernation).toHaveBeenCalledWith('h1', 'w1:p7')
+    await waitFor(() => expect(screen.queryByText('旧会话')).not.toBeInTheDocument())
+    expect(api.wake).not.toHaveBeenCalled()
   })
 
   it('lists pending and working sessions flat in server order on the pending view', async () => {
@@ -172,7 +202,7 @@ describe('TaskListPage', () => {
     expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
     cleanup()
 
-    vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], hosts: [], attention_count: 0 })
+    vi.mocked(api.agents).mockResolvedValue({ agents: [], terminals: [], closed: [], hosts: [], attention_count: 0 })
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '去添加主机' }))
     expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })

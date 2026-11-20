@@ -41,6 +41,9 @@
 .task-host-error { align-items: center; gap: 10px; padding: 10px 12px 10px 14px; }
 .task-host-error > svg { flex-shrink: 0; color: var(--ui-danger); }
 .task-host-error small { white-space: normal; }
+.task-closed { flex-wrap: wrap; }
+.task-closed > svg { color: var(--ui-muted); }
+.task-closed .task-row-text { min-width: 12em; }
 .task-tabbar { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); height: calc(var(--task-tabbar-height) + env(safe-area-inset-bottom)); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-top: 1px solid var(--ui-border); background: var(--ui-panel); }
 .task-tabbar > button { display: grid; place-items: center; align-content: center; gap: 2px; border: 0; background: transparent; color: var(--ui-muted); font: inherit; font-size: 11px; }
 .task-tabbar > button[aria-current="page"] { color: var(--ui-text); font-weight: 600; }

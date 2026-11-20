@@ -166,6 +166,9 @@ export const api = {
     request<{ pane_id: string; on: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/keep-awake`, { method: 'PUT', body: JSON.stringify({ on }) }),
   wake: (hostID: string, paneID: string, input: { new_tab?: boolean; retry?: boolean }) =>
     request<WakeResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/wake`, { method: 'POST', body: JSON.stringify(input) }),
+  // 只忽略终端已关闭的休眠会话；会话记录文件不动。
+  dismissHibernation: (hostID: string, paneID: string) =>
+    request<{ pane_id: string }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernation`, { method: 'DELETE' }),
   // 路径放在请求体里，不进 URL 和访问日志。
   directories: (hostID: string, input: { path: string; hidden?: boolean }, init: RequestInit = {}) =>
     request<DirectoryListing>(`/api/hosts/${encodeURIComponent(hostID)}/directories`, { ...init, method: 'POST', body: JSON.stringify(input) }),

@@ -1,5 +1,5 @@
 import { useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { syncAppBadge } from '../components/AgentOverviewLink'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
@@ -8,15 +8,16 @@ import { Button, EmptyState, StatusDot } from '../components/ui'
 import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
+import { hibernationBadge, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
-import { agentAttentionLabels, hibernationLabels, overviewTitle } from '../lib/labels'
+import { agentAttentionLabels, overviewTitle } from '../lib/labels'
 import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { withWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
 import { lastWorkbenchHost } from '../lib/workbenchSession'
-import type { AgentOverview, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal } from '../types'
+import type { AgentOverview, AgentOverviewClosed, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal, WakeResult } from '../types'
 import './TaskListPage.css'
 
 const REFRESH_MS = 5000
@@ -76,6 +77,7 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
     ? folder === item.workspace_label ? '' : folder
     : [...new Set([showHost && item.host_name, item.workspace_label, folder].filter(Boolean))].join(' · ')
   const agent = task.kind === 'agent' ? task.item : null
+  const badge = hibernationBadge(agent?.hibernation)
   const openMenuAt = (event: ReactMouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     onMenu(task, { x: rect.right, y: rect.bottom })
@@ -95,7 +97,7 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
     >
       {agent ? <StatusDot status={overviewStatus(agent)}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
       <span className="task-row-text"><strong>{title}</strong>{place && <small>{place}</small>}</span>
-      {agent?.hibernation && <span className="agent-badge">{hibernationLabels[agent.hibernation]}</span>}
+      {badge && <span className="agent-badge">{badge}</span>}
       {agent && agent.attention !== 'seen' && <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>}
     </button>
     <button type="button" className="task-row-more" aria-label={`${title} 的操作`} onClick={openMenuAt}><Ellipsis size={18} aria-hidden="true"/></button>
@@ -112,6 +114,17 @@ function TaskGroup({ id, title, detail, tasks, showHost, collapsed = false, onTo
     </button></h2>
     {!collapsed && list}
   </section>
+}
+
+/** 休眠时终端跟着关掉的会话：原处没有终端了，只能在新标签页恢复或忽略。 */
+function ClosedSessionRow({ session, showHost, onResumed, onDismissed }: { session: AgentOverviewClosed; showHost: boolean; onResumed: (location: WakeResult) => void; onDismissed: () => void }) {
+  const closed = useClosedSession(session.host_id, session, { onResumed, onDismissed })
+  return <li className="task-host-error task-closed">
+    <Moon size={16} aria-hidden="true"/>
+    <span className="task-row-text"><strong>{closed.title}</strong><small>{showHost ? `${session.host_name} · ` : ''}{closed.text}</small></span>
+    <Button className="button-secondary" pending={closed.resuming} disabled={closed.dismissing} onClick={closed.resume}>在新标签页恢复</Button>
+    <Button className="button-secondary" pending={closed.dismissing} disabled={closed.resuming} onClick={closed.dismiss}>忽略</Button>
+  </li>
 }
 
 /** 手机的任务列表：所有主机上的会话按工作区分组，点开进入会话，长按或 ⋯ 管理。 */
@@ -199,6 +212,7 @@ export function TaskListPage() {
   const showHost = !filter.host && hosts.length > 1
   const rowProps = { showHost, onOpen: open, onMenu: openMenu }
   const failedHosts = inHost(hosts.filter((host) => host.status === 'error'))
+  const closedSessions = inHost(overview?.closed || [])
   const pendingCount = overview?.attention_count || 0
 
   let content
@@ -240,6 +254,12 @@ export function TaskListPage() {
       {overview && error && <div className="notice notice-error" role="alert">刷新失败：{error}。显示的是上一次读取的状态。</div>}
       {actionError && <div className="notice notice-error" role="alert">{actionError}</div>}
       {content}
+      {closedSessions.length > 0 && <section className="task-group" aria-labelledby="tasks-closed">
+        <h2 id="tasks-closed">终端已关闭的会话<span className="task-count">{closedSessions.length}</span></h2>
+        <ul className="task-list">{closedSessions.map((session) => <ClosedSessionRow key={`${session.host_id}:${session.pane_id}`} session={session} showHost={showHost}
+          onResumed={(location) => navigate(withWorkbenchMode(workbenchPaneURL(session.host_id, location.pane_id), 'ui'))}
+          onDismissed={() => void load()}/>)}</ul>
+      </section>}
       {overview && failedHosts.length > 0 && <section className="task-group" aria-labelledby="tasks-failed">
         <h2 id="tasks-failed">无法读取的主机<span className="task-count">{failedHosts.length}</span></h2>
         <ul className="task-list">{failedHosts.map((host) => <li key={host.host_id} className="task-host-error">

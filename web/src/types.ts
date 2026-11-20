@@ -150,7 +150,9 @@ export type Snapshot = {
 export type SeenRounds = Record<string, number>
 // 空闲休眠：Claude 退出后快照仍按原会话显示，panes 给出每个休眠 pane 的状态。
 export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
-export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; keep_awake: string[] }
+// 休眠时终端跟着关掉的会话（pane 的根进程不是交互 shell）：只能在新标签页恢复，或忽略。
+export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; name?: string; title?: string; cwd?: string; closed_at: string }
+export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; keep_awake: string[]; closed: ClosedHibernation[] }
 export type HibernationSettings = { enabled: boolean; idle_minutes: number; collab_hours: number; allow_unknown_launcher: boolean; updated_at: string }
 // 唤醒成功（POST /api/hosts/{id}/panes/{pane}/wake）：在新标签页恢复时 pane 是新建的那个。
 export type WakeResult = { state: 'awake'; workspace_id?: string; tab_id?: string; pane_id: string }
@@ -197,7 +199,8 @@ export type AgentOverviewTerminal = {
   cwd?: string
 }
 export type AgentOverviewHost = { host_id: string; host_name: string; status: 'ok' | 'error'; error?: string }
-export type AgentOverview = { agents: AgentOverviewItem[]; terminals: AgentOverviewTerminal[]; hosts: AgentOverviewHost[]; attention_count: number }
+export type AgentOverviewClosed = ClosedHibernation & { host_id: string; host_name: string }
+export type AgentOverview = { agents: AgentOverviewItem[]; terminals: AgentOverviewTerminal[]; hosts: AgentOverviewHost[]; attention_count: number; closed: AgentOverviewClosed[] }
 
 // Guarded prompt delivery (POST /api/hosts/{id}/panes/{pane}/prompt).
 export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean }

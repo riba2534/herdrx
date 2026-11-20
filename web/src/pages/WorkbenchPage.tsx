@@ -31,6 +31,7 @@ import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
+import { keptAwake, paneHibernation, sessionStatusText, wakesOnOpen, withKeepAwake, withoutClosed } from '../lib/hibernation'
 import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
@@ -38,7 +39,7 @@ import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchM
 import { backPath, cameFromApp, navigate, navigateBack } from '../lib/navigation'
 import { usePaneDeepLink, workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { WorkbenchClient } from '../lib/workbench'
-import { agentDisplayName, agentNotificationTitle, agentStatusLabel, connectionLabel, contextMenuLabel, hibernationLabels, hostConnectionText, paneDisplayName, sessionTitle, terminalCountLabel, workspaceCountLabel, workspaceSwitcherDetail } from '../lib/labels'
+import { agentDisplayName, agentNotificationTitle, agentStatusLabel, connectionLabel, contextMenuLabel, hostConnectionText, paneDisplayName, sessionTitle, terminalCountLabel, workspaceCountLabel, workspaceSwitcherDetail } from '../lib/labels'
 import { applyAttachWindowForm, cacheWorkbenchSession, matchWorkbenchLocation, peekWorkbenchSession, workbenchClientClass, workbenchLocationFromSession, workbenchWindowForm, type WorkbenchLocation } from '../lib/workbenchSession'
 import { readWorkbenchSession, useWorkbenchSessionPersistence } from '../lib/workbenchSessionPersistence'
 import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspaceBranchText, workspaceGroupHasChildren, workspaceGroupKey, workspaceRepoKey } from '../lib/workspaceGroups'
@@ -882,10 +883,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   // Web UI 模式的会话菜单：侧栏行、标题栏的 ⋮ 和手机的底部面板共用。
   const paneKind = (pane: Pane) => snapshot?.agents.some((agent) => agent.pane_id === pane.pane_id) ? '会话' : '终端'
   const renameSession = (pane: Pane) => openPrompt({ title: `重命名${paneKind(pane)}`, label: '名称', value: pane.label || paneTitle(pane), submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
-  const sessionStatusLabel = (pane: Pane) => {
-    const state = hibernation?.panes[pane.pane_id]
-    return state ? hibernationLabels[state] : agentStatusLabel(pane.agent_status)
-  }
+  const sessionStatusLabel = (pane: Pane) => sessionStatusText(paneHibernation(hibernation, pane.pane_id), pane.agent_status)
 
   const sessionItems = (pane: Pane): ContextMenuItem[] => {
     const what = paneKind(pane)
@@ -895,10 +893,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     ]
     if (pane.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.rename', { pane_id: pane.pane_id, label: null }) }) })
     if (pane.agent === 'claude') {
-      const on = Boolean(hibernation?.keep_awake.includes(pane.pane_id))
+      const on = keptAwake(hibernation, pane.pane_id)
       items.push({ id: 'keep-awake', label: '保持唤醒', icon: <AlarmClock size={15}/>, hint: on ? '已开启' : undefined, tooltip: '开启后空闲再久也不休眠这个会话', onSelect: () => runAction(async () => {
         await api.setKeepAwake(hostID, pane.pane_id, !on)
-        setHibernation((current) => current && { ...current, keep_awake: on ? current.keep_awake.filter((id) => id !== pane.pane_id) : [...current.keep_awake, pane.pane_id] })
+        setHibernation((current) => current && withKeepAwake(current, pane.pane_id, !on))
       }) })
     }
     items.push(
@@ -1077,7 +1075,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   // 打开休眠会话的终端视图就恢复它；恢复失败过的留给用户先看终端。
   const wakeIfHibernated = (targetPaneID: string) => {
-    if (hibernation?.panes[targetPaneID] === 'hibernated') void wakePane(hostID, targetPaneID)
+    if (wakesOnOpen(paneHibernation(hibernation, targetPaneID))) void wakePane(hostID, targetPaneID)
   }
   const openPaneInShell = (targetPaneID: string) => {
     const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
@@ -1341,7 +1339,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
       {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && hibernation?.panes[selectedPane.pane_id]} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}
         {visiblePanes?.map((pane) => {

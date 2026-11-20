@@ -47,6 +47,7 @@ vi.mock('../lib/api', () => ({
     markAgentSeen: vi.fn(),
     setKeepAwake: vi.fn(),
     wake: vi.fn(),
+    dismissHibernation: vi.fn(),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -280,7 +281,7 @@ describe('Web UI mode', () => {
     vi.mocked(api.setKeepAwake).mockReset().mockResolvedValue({ pane_id: 'p1', on: true })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: 'hibernated' }, keep_awake: [] })))
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: 'hibernated' }, keep_awake: [], closed: [] })))
     expect(sessionRow(/Claude 会话\s*已休眠$/)).toBeInTheDocument()
     expect(screen.getByText(/会话已休眠：Claude 已退出/)).toBeInTheDocument()
 
@@ -295,7 +296,7 @@ describe('Web UI mode', () => {
     vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    const hibernate = (state: 'hibernated' | 'wake_failed') => act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: state }, keep_awake: [] })))
+    const hibernate = (state: 'hibernated' | 'wake_failed') => act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: state }, keep_awake: [], closed: [] })))
     hibernate('wake_failed')
     fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
     fireEvent.click(screen.getByRole('button', { name: '对话' }))
@@ -309,6 +310,17 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在 Shell 中打开' }))
     await waitFor(() => expect(api.wake).toHaveBeenCalledTimes(2))
+  })
+
+  it('tells about a session whose terminal closed while hibernated until it is dismissed', async () => {
+    vi.mocked(api.dismissHibernation).mockReset().mockResolvedValue({ pane_id: 'p9' })
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: {}, keep_awake: [], closed: [{ pane_id: 'p9', workspace_id: 'w1', session_id: 'session-9', title: '旧会话', closed_at: '2026-11-20T08:00:00Z' }] })))
+    expect(screen.getByText(/「旧会话」休眠时终端跟着关掉了/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '忽略' }))
+    await waitFor(() => expect(screen.queryByText(/「旧会话」/)).not.toBeInTheDocument())
+    expect(api.dismissHibernation).toHaveBeenCalledWith('host', 'p9')
   })
 
   it('starts a new session in a workspace from its group menu', async () => {
