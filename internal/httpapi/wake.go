@@ -247,11 +247,14 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 	if err := a.store.RecordAgentLaunch(ctx, launch); err != nil {
 		a.logger.Warn("record agent launch", "error", err, "host_id", host.ID) // 记不下只是之后休眠时按未知启动器处理
 	}
-	// 输入的结果必须记下来，不随预算或访问授权取消。
-	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
-	defer cancelRecord()
+	// 输入的结果必须记下来，不随预算或访问授权取消；每次记录各自限时，等 Claude 的时间不算在内。
+	recordContext := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
+	}
 	failed := func(code, message string) wakeReply {
 		row.State, row.ErrorCode = store.HibernationWakeFailed, code
+		recordCtx, cancelRecord := recordContext()
+		defer cancelRecord()
 		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {
 			a.logger.Warn("record wake", "error", err, "host_id", host.ID, "pane_id", row.PaneID)
 		}
@@ -266,6 +269,8 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 		if !errors.As(err, &rejected) {
 			return failed("input_unknown", "恢复命令是否送达不确定，不会自动重试。请切到终端视图查看")
 		}
+		recordCtx, cancelRecord := recordContext()
+		defer cancelRecord()
 		if err := a.store.PutAgentHibernation(recordCtx, row); err != nil {
 			a.logger.Warn("record wake", "error", err, "host_id", host.ID, "pane_id", row.PaneID)
 		}
@@ -277,6 +282,8 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 	if !started {
 		return failed("resume_failed", "恢复命令已输入，但 Claude 没有启动起来。请切到终端视图查看原因")
 	}
+	recordCtx, cancelRecord := recordContext()
+	defer cancelRecord()
 	a.dropHibernation(recordCtx, host.ID, row.PaneID)
 	reply := wakeReply{status: http.StatusOK, body: awakeBody(target), result: "awake", target: moved}
 	if mode != "" && mode != row.PermissionMode {

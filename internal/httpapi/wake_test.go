@@ -412,6 +412,29 @@ func TestWakeWaitsForClaudeToDrawItsOwnInputBox(t *testing.T) {
 	}
 }
 
+// Waiting for Claude can outlast the time a record may take.
+func TestWakeRecordsTheOutcomeAfterALongWait(t *testing.T) {
+	for name, test := range map[string]struct {
+		resumeTo string
+		status   int
+		state    string // "" when the row goes
+	}{
+		"started":       {"slow", 200, ""},
+		"never started": {"quit", 502, store.HibernationWakeFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			hibernationWakeWait = sessionAuditTimeout + 100*time.Millisecond
+			f.endpoint.resumeTo = test.resumeTo
+			f.wake(t, map[string]any{}, test.status)
+			row, err := f.row(t)
+			if test.state == "" && !errors.Is(err, store.ErrNotFound) || test.state != "" && (err != nil || row.State != test.state) {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+		})
+	}
+}
+
 func TestWakeOfASessionThatIsNotHibernated(t *testing.T) {
 	f := newWakeFixture(t)
 	ctx := context.Background()
