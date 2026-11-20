@@ -66,6 +66,8 @@ func Run(args []string, stdout, stderr io.Writer, env Environment) int {
 		return runSelfTest(args[1:], stdout, stderr)
 	case "rollback":
 		return runRollback(args[1:], stdout, stderr, env)
+	case "wake":
+		return runWake(args[1:], stdout, stderr, env)
 
 	// 兼容旧版 herdrx-agent 命令路径
 	case "init":
@@ -920,6 +922,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  update    Install a signed herdrx update")
 	fmt.Fprintln(w, "  self-test Check binary compatibility and read an identity offline")
 	fmt.Fprintln(w, "  rollback  Restore the previous compatible herdrx binary")
+	fmt.Fprintln(w, "  wake      Wake a hibernated Claude session and print its uds address (Tailcat only)")
 	fmt.Fprintln(w, "  version   Print version information")
 	fmt.Fprintln(w, "  transcript-debug  Print Antigravity step sizes (--agy file)")
 }

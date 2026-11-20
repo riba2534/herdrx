@@ -174,6 +174,7 @@ func (s *IPCServer) Start() error {
 	mux.HandleFunc("/endpoint", s.handleRefreshEndpoint)
 	mux.HandleFunc("/unpair", s.handleUnpair)
 	mux.HandleFunc("/legacy/pair", s.handleLegacyPair)
+	mux.HandleFunc("/wake", s.handleWake)
 	s.httpServer = &http.Server{Handler: mux}
 
 	// Restore endpoints before publishing the control socket so callers
@@ -970,9 +971,9 @@ func clientCallIPCContext(ctx context.Context, socketPath, method, endpoint, exp
 	}
 	defer transport.CloseIdleConnections()
 
-	client := &http.Client{
-		Transport: transport,
-		Timeout:   30 * time.Second,
+	client := &http.Client{Transport: transport}
+	if _, ok := ctx.Deadline(); !ok {
+		client.Timeout = 30 * time.Second // 唤醒要等工作台，由调用方给更长的期限
 	}
 
 	var reqBody io.Reader
