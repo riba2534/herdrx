@@ -536,7 +536,8 @@ func TestWakeFromHostOnlyFindsSessionsOnThatHost(t *testing.T) {
 	if err := f.db.PutAgentHibernation(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	for _, request := range []agent.WakeRequest{{SessionID: otherSession}, {PID: 77}, {}} {
+	f.db.Audit(ctx, f.owner, "agent.hibernate", "host", "other-host", "", `{"pane_id":"w1:p3","session_id":"`+otherSession+`","result":"hibernated","claude_pid":78}`)
+	for _, request := range []agent.WakeRequest{{SessionID: otherSession}, {PID: 77}, {PID: 78}, {}} {
 		if reply := f.api.wakeFromHost(ctx, "session-host", request); reply.Code != "not_hibernated" || reply.SessionID != "" {
 			t.Fatalf("%+v: reply %+v", request, reply)
 		}
@@ -576,6 +577,60 @@ func TestWakeFromHostAsksForTheSessionIDWhenAnOldPIDIsShared(t *testing.T) {
 	}
 	if typed := f.endpoint.typed(); len(typed) != 0 {
 		t.Fatalf("typed %q", typed)
+	}
+}
+
+// hibernateAudit turns hibernation on and records w1:p2's session as hibernated from Claude pid.
+func (f *wakeFixture) hibernateAudit(t *testing.T, sessionID string, pid int) {
+	t.Helper()
+	if _, err := f.db.SetHibernationSettings(context.Background(), f.owner, "session-host", hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	f.db.Audit(context.Background(), f.owner, "agent.hibernate", "host", "session-host", "", fmt.Sprintf(`{"pane_id":"w1:p2","session_id":%q,"result":"hibernated","claude_pid":%d}`, sessionID, pid))
+}
+
+// Waking from the web page drops the row; the old address still names the session through its hibernate audit.
+func TestWakeFromHostFindsTheSessionOfAnOldAddressWokenElsewhere(t *testing.T) {
+	f := newWakeFixture(t)
+	ctx := context.Background()
+	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
+	f.hibernateAudit(t, hibernateTestSession, 52)
+	f.wake(t, map[string]any{}, 200)
+	if reply := f.api.wakeFromHost(ctx, "session-host", agent.WakeRequest{PID: 52}); reply != (agent.WakeReply{SessionID: hibernateTestSession, Code: "awake"}) {
+		t.Fatalf("reply %+v", reply)
+	}
+	if typed := f.endpoint.typed(); len(typed) != 1 {
+		t.Fatalf("typed %q", typed)
+	}
+	if audits := f.audits(t); len(audits) != 1 || audits[0]["via"] != nil {
+		t.Fatalf("audits %v", audits)
+	}
+	if reply := f.api.wakeFromHost(ctx, "session-host", agent.WakeRequest{PID: 53}); reply.Code != "not_hibernated" {
+		t.Fatalf("unknown pid: %+v", reply)
+	}
+}
+
+func TestWakeFromHostWakesAnOldAddressWhoseSessionHibernatedAgain(t *testing.T) {
+	f := newWakeFixture(t)
+	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 60 })
+	f.hibernateAudit(t, hibernateTestSession, 52)
+	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply != (agent.WakeReply{SessionID: hibernateTestSession}) {
+		t.Fatalf("reply %+v", reply)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
+func TestWakeFromHostAsksForTheSessionIDWhenAnOldAddressHadSeveralSessions(t *testing.T) {
+	f := newWakeFixture(t)
+	if err := f.db.DeleteAgentHibernation(context.Background(), "session-host", "w1:p2"); err != nil {
+		t.Fatal(err)
+	}
+	f.hibernateAudit(t, hibernateTestSession, 52)
+	f.hibernateAudit(t, "0d6f3c1a-7b2e-4f5d-8a9c-1e2d3f4a5b6c", 52)
+	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply.Code != "ambiguous" || reply.SessionID != "" || reply.Message == "" {
+		t.Fatalf("reply %+v", reply)
 	}
 }
 

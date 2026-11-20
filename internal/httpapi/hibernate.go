@@ -543,7 +543,8 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 			a.logger.Warn("record hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
 		}
 	}
-	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome}
+	// claude_pid 让唤醒后的旧 uds 地址还能找回会话。
+	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome, "claude_pid": process.group}
 	if code != "" {
 		details["error_code"] = code
 	}

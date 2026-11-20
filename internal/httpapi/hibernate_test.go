@@ -483,7 +483,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			var details map[string]any
 			_ = json.Unmarshal(audits[0].Details, &details)
-			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
+			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" || details["claude_pid"] != float64(52) {
 				t.Fatalf("details %v", details)
 			}
 			f.assertNoArgv(t)

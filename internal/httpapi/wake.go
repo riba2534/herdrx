@@ -153,6 +153,9 @@ func wakeAuditDetails(row store.AgentHibernation, newTab bool, reply wakeReply) 
 
 const wakeFromWebMessage = "请在 HerdRx 网页上唤醒，会开新标签页"
 
+// 按旧进程号往回查多久的休眠审计。越长越不会把后来复用这个进程号的别的会话认成目标，代价是更容易回 ambiguous。
+const wakePIDLookback = 30 * 24 * time.Hour
+
 // wakeFromHost 答复受控端转来的 `herdrx wake`。hostID 是转来请求的那条连接所属的主机，只在它的休眠记录里找；
 // 只原处恢复，要开新标签页时让用户去网页。
 func (a *API) wakeFromHost(ctx context.Context, hostID string, request agent.WakeRequest) agent.WakeReply {
@@ -181,6 +184,28 @@ func (a *API) wakeFromHost(ctx context.Context, hostID string, request agent.Wak
 	for _, row := range rows {
 		if (request.SessionID != "" && row.SessionID == request.SessionID) || (request.PID > 0 && row.ClaudePID == request.PID) {
 			matches = append(matches, row)
+		}
+	}
+	if len(matches) == 0 && request.PID > 0 {
+		// 唤醒后休眠行就删了，旧地址的进程号到休眠审计里找它属于哪个会话。
+		sessions, err := a.store.AuditSessionsByPID(ctx, host.ID, "agent.hibernate", request.PID, time.Now().Add(-wakePIDLookback))
+		if err != nil {
+			return agent.WakeReply{Code: "database_error", Message: "工作台无法读取会话状态，什么都没有输入，请重试"}
+		}
+		switch len(sessions) {
+		case 0:
+			return wakeNotHibernated()
+		case 1:
+		default:
+			return agent.WakeReply{Code: "ambiguous", Message: "这个地址先后属于过多个会话，请改用会话编号唤醒"}
+		}
+		for _, row := range rows {
+			if row.SessionID == sessions[0] {
+				matches = append(matches, row)
+			}
+		}
+		if len(matches) == 0 {
+			return agent.WakeReply{SessionID: sessions[0], Code: "awake"}
 		}
 	}
 	switch len(matches) {

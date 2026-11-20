@@ -30,7 +30,8 @@ type WakeRequest struct {
 	PID       int    `json:"pid,omitempty"`
 }
 
-// WakeReply 是工作台的答复；Code 为空时会话醒着，SessionID 是它的会话编号。
+// WakeReply 是工作台的答复；Code 为空时会话醒着，SessionID 是它的会话编号。Code 为 awake 时工作台什么都没做：
+// 旧地址所属的会话已经不在休眠，SessionID 是这个会话，它在不在运行要调用方在本机看。
 type WakeReply struct {
 	SessionID string `json:"session_id,omitempty"`
 	Code      string `json:"code,omitempty"`
