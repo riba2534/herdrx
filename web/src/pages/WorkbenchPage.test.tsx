@@ -65,6 +65,7 @@ vi.mock('../lib/api', () => ({
     saveWorkbenchSession: vi.fn().mockResolvedValue({ session: { host_id: 'host' } }),
     panePrompt: vi.fn().mockResolvedValue({ delivered: 'sent' }),
     paneDialog: vi.fn().mockResolvedValue({ dialog: null }),
+    hibernation: vi.fn().mockResolvedValue({ settings: { enabled: false, idle_minutes: 60, allow_unknown_launcher: false, updated_at: '' }, keep_awake: [] }),
   },
   APIError: class APIError extends Error {},
   currentSessionID: () => 'workbench-session',

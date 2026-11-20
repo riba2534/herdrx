@@ -148,6 +148,10 @@ export type Snapshot = {
 }
 // pane_id → the state_change_seq this user last looked at in the Web client.
 export type SeenRounds = Record<string, number>
+// 空闲休眠：Claude 退出后快照仍按原会话显示，panes 给出每个休眠 pane 的状态。
+export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
+export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; keep_awake: string[] }
+export type HibernationSettings = { enabled: boolean; idle_minutes: number; allow_unknown_launcher: boolean; updated_at: string }
 
 export type Pagination = { offset: number; limit: number; next_offset: number; has_more: boolean }
 export type AdminUser = User & { disabled: boolean; created_at: string; active_sessions: number }
@@ -175,6 +179,7 @@ export type AgentOverviewItem = {
   attention: AgentAttention
   state_change_seq: number
   cwd?: string
+  hibernation?: HibernationState
 }
 // A pane without an Agent; phones list these under the 终端 filter.
 export type AgentOverviewTerminal = {

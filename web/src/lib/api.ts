@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, HibernationSettings } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -159,6 +159,11 @@ export const api = {
   },
   startSession: (hostID: string, input: StartSessionInput) =>
     request<StartSessionResult>(`/api/hosts/${encodeURIComponent(hostID)}/sessions`, { method: 'POST', body: JSON.stringify(input) }),
+  hibernation: (hostID: string) => request<{ settings: HibernationSettings; keep_awake: string[] }>(`/api/hosts/${encodeURIComponent(hostID)}/hibernation`),
+  setHibernation: (hostID: string, input: Omit<HibernationSettings, 'updated_at'>) =>
+    request<{ settings: HibernationSettings }>(`/api/hosts/${encodeURIComponent(hostID)}/hibernation`, { method: 'PUT', body: JSON.stringify(input) }),
+  setKeepAwake: (hostID: string, paneID: string, on: boolean) =>
+    request<{ pane_id: string; on: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/keep-awake`, { method: 'PUT', body: JSON.stringify({ on }) }),
   // 路径放在请求体里，不进 URL 和访问日志。
   directories: (hostID: string, input: { path: string; hidden?: boolean }, init: RequestInit = {}) =>
     request<DirectoryListing>(`/api/hosts/${encodeURIComponent(hostID)}/directories`, { ...init, method: 'POST', body: JSON.stringify(input) }),

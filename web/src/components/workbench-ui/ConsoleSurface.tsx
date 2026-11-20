@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ITheme } from '@xterm/xterm'
-import { Clock3, MessageSquarePlus, SquareTerminal } from 'lucide-react'
+import { Clock3, MessageSquarePlus, Moon, SquareTerminal } from 'lucide-react'
 import { ChatView } from '../ChatView'
 import { ScreenView } from '../ScreenView'
 import { DialogCard, usePrimaryDialogCard } from '../DialogCard'
@@ -11,7 +11,7 @@ import { composerInFlight, composerStatusText, idleComposerSend, readComposerDra
 import { useAppearance } from '../../lib/appearance'
 import { terminalThemes } from '../../lib/themes'
 import type { WorkbenchClient } from '../../lib/workbench'
-import type { Pane, PaneDialog } from '../../types'
+import type { HibernationState, Pane, PaneDialog } from '../../types'
 import { cancelFirstMessage, useFirstMessageState } from './firstMessage'
 import './workbench-ui.css'
 
@@ -107,11 +107,20 @@ function FirstMessageBanner({ hostID, paneID }: { hostID: string; paneID: string
   </div>
 }
 
+const hibernationNotices: Record<HibernationState, string> = {
+  hibernating: 'Claude 空闲已久，正在退出休眠；会话记录仍可查看。',
+  hibernated: '会话已休眠：Claude 已退出，会话记录仍可查看。这里暂不能发消息，需要继续时切到终端处理。',
+  waking: '正在恢复会话…',
+  wake_failed: '会话没能恢复，请切到终端查看。',
+}
+
 export type ConsoleSurfaceProps = {
   hostID: string
   client: WorkbenchClient
   /** 选中的 pane；没有时显示空状态。 */
   pane?: Pane
+  /** 选中 pane 的休眠状态；Claude 在运行时为空。 */
+  hibernation?: HibernationState
   compact: boolean
   connected: boolean
   connectionEpoch: number
@@ -132,9 +141,12 @@ export type ConsoleSurfaceProps = {
  * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
  * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, pane, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, hibernation, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
-  const banner = pane && <FirstMessageBanner hostID={hostID} paneID={pane.pane_id}/>
+  const banner = pane && <>
+    {hibernation && <div className="console-banner" role="status"><Moon size={14} aria-hidden="true"/><span>{hibernationNotices[hibernation]}</span></div>}
+    <FirstMessageBanner hostID={hostID} paneID={pane.pane_id}/>
+  </>
   // 首条消息的提示紧跟在标题栏下面，对话视图的标题栏画在它自己里面。
   const head = renderHeader && ((extra: { items: ContextMenuItem[]; actions?: ReactNode }) => <>{renderHeader(pane, extra)}{banner}</>)
   let header: ReactNode = null

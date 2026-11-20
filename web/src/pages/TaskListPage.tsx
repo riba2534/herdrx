@@ -9,7 +9,7 @@ import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { callHost } from '../lib/hostCall'
-import { agentAttentionLabels, overviewTitle } from '../lib/labels'
+import { agentAttentionLabels, hibernationLabels, overviewTitle } from '../lib/labels'
 import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
@@ -93,6 +93,7 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
     >
       {agent ? <StatusDot status={overviewStatus(agent)}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
       <span className="task-row-text"><strong>{title}</strong>{place && <small>{place}</small>}</span>
+      {agent?.hibernation && <span className="agent-badge">{hibernationLabels[agent.hibernation]}</span>}
       {agent && agent.attention !== 'seen' && <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>}
     </button>
     <button type="button" className="task-row-more" aria-label={`${title} 的操作`} onClick={openMenuAt}><Ellipsis size={18} aria-hidden="true"/></button>

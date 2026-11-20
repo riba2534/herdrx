@@ -1,4 +1,4 @@
-import type { SeenRounds, Snapshot } from '../types'
+import type { HibernationStatus, SeenRounds, Snapshot } from '../types'
 import { APIError, api, authenticationGeneration, invalidateAuthentication } from './api'
 import type { ScreenFrame } from './ansiScreen'
 import { installForegroundResume } from './foregroundResume'
@@ -83,7 +83,7 @@ export class WorkbenchClient {
   private retryBlocked = false
   private retryGeneration = 0
   private nextRetryAt = 0
-  private snapshotHandlers = new Set<(snapshot: Snapshot, seen: SeenRounds) => void>()
+  private snapshotHandlers = new Set<(snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus) => void>()
   private stateHandlers = new Set<StateHandler>()
   private epochHandlers = new Set<(epoch: number) => void>()
   private terminalHandlers = new Map<number, TerminalHandler>()
@@ -221,7 +221,7 @@ export class WorkbenchClient {
     this.resetControls()
   }
 
-  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds) => void) {
+  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus) => void) {
     this.snapshotHandlers.add(handler)
     return () => this.snapshotHandlers.delete(handler)
   }
@@ -514,7 +514,7 @@ export class WorkbenchClient {
       this.connectionError = ''
       this.connectionErrorCode = ''
       this.emitState('ready')
-      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds)
+      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || { enabled: false, panes: {}, keep_awake: [] }) as HibernationStatus)
     } else if (message.t === 'conn') {
       this.emitState(message.state as ConnectionState, message.message as string | undefined)
     } else if (message.t === 'server_info') {

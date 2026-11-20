@@ -33,6 +33,13 @@ export const questionOptionLabels = {
   chat: '不选，直接和 Claude 聊',
 } as const
 
+export const hibernationLabels = {
+  hibernating: '正在休眠',
+  hibernated: '已休眠',
+  waking: '正在恢复',
+  wake_failed: '恢复失败',
+} as const
+
 const contextMenuLabels = {
   sidebar: '侧栏右键菜单',
   workspace: '工作区右键菜单',

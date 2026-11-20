@@ -66,6 +66,13 @@ describe('TaskListPage', () => {
     expect(screen.queryByText('zsh')).not.toBeInTheDocument()
   })
 
+  it('marks a hibernated session in its row', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' ? { ...agent, hibernation: 'hibernated' } : agent) })
+    await renderPage()
+    expect(within(row('整理文档')).getByText('已休眠')).toBeInTheDocument()
+    expect(within(row('修登录')).queryByText('已休眠')).not.toBeInTheDocument()
+  })
+
   it('lists pending and working sessions flat in server order on the pending view', async () => {
     await renderPage()
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: /待处理/ }))

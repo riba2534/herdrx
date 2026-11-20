@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Pane, SeenRounds, Snapshot } from '../types'
+import type { HibernationStatus, Pane, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
@@ -10,7 +10,7 @@ import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/wo
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 
-const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds) => void> }))
+const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void> }))
 let snapshot: Snapshot
 
 vi.mock('../lib/workbench', () => ({
@@ -43,6 +43,7 @@ vi.mock('../lib/api', () => ({
     hostAgents: vi.fn(),
     startSession: vi.fn(),
     markAgentSeen: vi.fn(),
+    setKeepAwake: vi.fn(),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -263,10 +264,25 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
     const menu = screen.getByRole('menu')
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '在 Shell 中打开', '关闭会话'])
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-view-mode', 'terminal'))
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+  })
+
+  it('marks a hibernated session and keeps a session awake from its menu', async () => {
+    vi.mocked(api.setKeepAwake).mockReset().mockResolvedValue({ pane_id: 'p1', on: true })
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: 'hibernated' }, keep_awake: [] })))
+    expect(sessionRow(/Claude 会话\s*已休眠$/)).toBeInTheDocument()
+    expect(screen.getByText(/会话已休眠：Claude 已退出/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '保持唤醒' }))
+    await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith('host', 'p1', true))
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /保持唤醒\s*已开启/ })).toBeInTheDocument()
   })
 
   it('starts a new session in a workspace from its group menu', async () => {
