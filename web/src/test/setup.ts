@@ -1,6 +1,10 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { cleanup, configure } from '@testing-library/react'
+import { afterEach, vi } from 'vitest'
+
+// 整页渲染的用例在机器忙时慢到 4 倍：首次选中会话会超过默认 1 秒的等待，整条用例会超过 5 秒。
+configure({ asyncUtilTimeout: 3000 })
+vi.setConfig({ testTimeout: 15_000 })
 
 if (typeof window !== 'undefined') {
   if (!window.ResizeObserver) {

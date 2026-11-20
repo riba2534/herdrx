@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, configure, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Pane, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
@@ -9,10 +9,6 @@ import { clearPaneViewModes, readPaneViewMode, writePaneViewMode } from '../lib/
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
-
-// 每条用例都渲染整页，机器忙时慢到 4 倍：首次选中会话会超过默认 1 秒的等待，整条用例会超过 5 秒。
-configure({ asyncUtilTimeout: 3000 })
-vi.setConfig({ testTimeout: 15_000 })
 
 const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds) => void> }))
 let snapshot: Snapshot
