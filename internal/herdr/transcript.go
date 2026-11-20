@@ -1199,7 +1199,8 @@ func transcriptMessages(ctx context.Context, files transcriptFS, codec transcrip
 	//
 	// 只有元数据的窗口同样需要 previous，以便继续找到更早的问答；只有没有完整行
 	// 或已经读到文件开头时才收起入口。
-	offeredPrevious := backward && decoded.Consumed > trueStart
+	// 开头的元数据行会让 pageStart > 0，所以还要看前面有没有被切掉的记录或没读的字节。
+	offeredPrevious := backward && decoded.Consumed > trueStart && (first > 0 || trueStart > 0)
 	if pageStart > 0 && offeredPrevious {
 		previous, err := codec.seal(sessionID, sealedRel, identity, strconv.FormatInt(pageStart, 10))
 		if err != nil {
