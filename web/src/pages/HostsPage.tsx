@@ -220,7 +220,7 @@ export function HostsPage() {
             sessionStorage.removeItem(TASK_KEY)
             setConnectionString('')
             closeAdd()
-            navigate(`/h/${task.host_id}`)
+            navigate(`/h/${encodeURIComponent(task.host_id)}`)
             return
           }
           if (task.status === 'failed') {
@@ -295,7 +295,7 @@ export function HostsPage() {
             sessionStorage.removeItem(TASK_KEY)
             setConnectionString('')
             closeAdd()
-            navigate(`/h/${res.host_id}`)
+            navigate(`/h/${encodeURIComponent(res.host_id)}`)
             return
           }
           const taskId = res.task_id || res.id
@@ -403,7 +403,7 @@ export function HostsPage() {
       <div className="page-heading">
         <div><h1>主机</h1><p>选择一台主机，继续你的工作。</p></div>
         <div className="page-heading-actions">
-          {continueHost && <Button className="button-secondary" onClick={() => navigate(`/h/${continueHost.id}`)}><Play size={16}/>继续上次工作台 · {continueHost.name}</Button>}
+          {continueHost && <Button className="button-secondary" onClick={() => navigate(`/h/${encodeURIComponent(continueHost.id)}`)}><Play size={16}/>继续上次工作台 · {continueHost.name}</Button>}
           <Button className="button-primary" onClick={(event) => openAdd(event.currentTarget)}><Plus size={17} />添加主机</Button>
         </div>
       </div>
@@ -432,7 +432,7 @@ export function HostsPage() {
           <div className="host-card-actions">
             <Button className="button-secondary" aria-label={`查看 Herdr 能力 ${host.name}`} onClick={() => setCapabilityHost(host)}>Herdr 能力</Button>
             {host.pending_host_key && <Button className="button-secondary" onClick={async () => { await api.trustHostKey(host.id); await load() }}>确认指纹</Button>}
-            <Button className="button-secondary host-open" onClick={() => navigate(`/h/${host.id}`)}>打开<ArrowRight size={16}/></Button>
+            <Button className="button-secondary host-open" onClick={() => navigate(`/h/${encodeURIComponent(host.id)}`)}>打开<ArrowRight size={16}/></Button>
             <Button className="button-ghost" aria-label={`重命名 ${host.name}`} data-tooltip="重命名主机" disabled={renamePending} onClick={(event) => { renameTrigger.current = event.currentTarget; setRenamingID(host.id); setRenameDraft(host.name); setRenameError('') }}><Pencil size={15}/>重命名</Button>
             {host.transport === 'tailcat' && <Button className="icon-button" aria-label={`更新连接端点 ${host.name}`} data-tooltip="更新连接端点" onClick={() => { setEndpointHost(host); setEndpointUpdate(''); setEndpointError('') }}><Settings2 size={16}/></Button>}
             {host.transport === 'ssh' && <Button className="icon-button" aria-label={`连接设置 ${host.name}`} data-tooltip="SSH 连接设置" onClick={(event) => editSSH(host, event.currentTarget)}><Settings2 size={16}/></Button>}

@@ -118,7 +118,7 @@ function useRootWorkbenchRestore(enabled: boolean, path: string) {
           if (cancelled) return
           if (hosts?.some((host) => host.id === session.host_id)) {
             markWorkbenchVisit()
-            navigate(`/h/${session.host_id}`)
+            navigate(`/h/${encodeURIComponent(session.host_id)}`)
             return
           }
         }

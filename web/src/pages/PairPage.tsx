@@ -43,7 +43,7 @@ export function PairPage() {
     try {
       const result = await api.pairTailcat({ ...payload, name, session_name: sessionName })
       sessionStorage.removeItem('herdrx.pending-pair.v1')
-      window.history.replaceState({}, '', `/h/${result.host.id}`)
+      window.history.replaceState({}, '', `/h/${encodeURIComponent(result.host.id)}`)
       window.dispatchEvent(new PopStateEvent('popstate'))
     } catch (reason) { setError(reason instanceof Error ? reason.message : '配对失败') }
     finally { setPending(false) }

@@ -252,3 +252,12 @@ it('continues the last workbench after switching devices', async () => {
   expect(window.location.pathname).toBe('/h/hst_test')
   window.history.replaceState({}, '', '/')
 })
+
+it('encodes the host ID in the workbench path', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ ...host, id: 'hst/a?b' }] })
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname).toBe('/h/hst%2Fa%3Fb')
+  window.history.replaceState({}, '', '/')
+})
