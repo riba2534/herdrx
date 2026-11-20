@@ -97,37 +97,43 @@ type hibernationIdle struct {
 	since time.Time
 }
 
+// hibernationSkip 是被跳过的会话的退避：到 until 为止不再检查，会话又有动静（seq 变了）就提前结束。
+type hibernationSkip struct {
+	until time.Time
+	seq   int64
+}
+
 // hibernationState 是循环自己的记忆，只在它的 goroutine 里用：每个空闲会话从哪一刻起没动静，
 // 被跳过的会话退避到什么时候，以及会话记录读到了哪里。服务重启后从头计时。
 type hibernationState struct {
 	idle    map[string]hibernationIdle
-	backoff map[string]time.Time
+	backoff map[string]hibernationSkip
 	logs    map[string]*hibernationLog
 }
 
 func newHibernationState() *hibernationState {
-	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]time.Time), logs: make(map[string]*hibernationLog)}
+	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]hibernationSkip), logs: make(map[string]*hibernationLog)}
 }
 
 func hibernationIdleStatus(status string) bool { return status == "idle" || status == "done" }
 
-// observe 记下这台主机的会话，返回空闲会话（idle/done）各自的起始时间。state_change_seq 变了就重新计时，
-// 并清掉退避。
+// observe 记下这台主机的会话，返回空闲会话（idle/done）各自的起始时间。state_change_seq 变了就重新计时；
+// 和跳过时不同就清掉退避，中间忙过、没被看到空闲也算。
 func (s *hibernationState) observe(hostID string, agents []herdr.Agent, now time.Time) map[string]time.Time {
 	since := make(map[string]time.Time)
 	live := make(map[string]bool, len(agents))
 	for _, agent := range agents {
 		key := hibernationKey(hostID, agent.PaneID)
 		live[key] = true
+		if skip, ok := s.backoff[key]; ok && skip.seq != agent.StateChangeSeq {
+			delete(s.backoff, key)
+		}
 		if !hibernationIdleStatus(agent.AgentStatus) {
 			delete(s.idle, key)
 			continue
 		}
 		previous, ok := s.idle[key]
 		if !ok || previous.seq != agent.StateChangeSeq {
-			if ok {
-				delete(s.backoff, key)
-			}
 			previous = hibernationIdle{seq: agent.StateChangeSeq, since: now}
 			s.idle[key] = previous
 		}
@@ -139,8 +145,8 @@ func (s *hibernationState) observe(hostID string, agents []herdr.Agent, now time
 			delete(s.idle, key)
 		}
 	}
-	for key, until := range s.backoff {
-		if strings.HasPrefix(key, prefix) && (!live[key] || !now.Before(until)) {
+	for key, skip := range s.backoff {
+		if strings.HasPrefix(key, prefix) && (!live[key] || !now.Before(skip.until)) {
 			delete(s.backoff, key)
 		}
 	}
@@ -284,7 +290,7 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 		switch outcome {
 		case store.HibernationHibernated, store.HibernationFailed, "busy", "changed", "watched", "scanning":
 		default:
-			state.backoff[hibernationKey(host.ID, agent.PaneID)] = until
+			state.backoff[hibernationKey(host.ID, agent.PaneID)] = hibernationSkip{until: until, seq: agent.StateChangeSeq}
 			a.logger.Info("hibernation skipped", "host_id", host.ID, "pane_id", agent.PaneID, "reason", outcome)
 		}
 	}

@@ -366,13 +366,19 @@ func TestHibernationStateRestartsTheClockOnActivity(t *testing.T) {
 	if len(since) != 1 || !since["p1"].Equal(t0) {
 		t.Fatalf("since = %v", since)
 	}
-	state.backoff[hibernationKey("h1", "p1")] = t0.Add(hibernationBackoff)
+	state.backoff[hibernationKey("h1", "p1")] = hibernationSkip{until: t0.Add(hibernationBackoff), seq: 1}
 	if since = state.observe("h1", []herdr.Agent{idle("p1", 1)}, t0.Add(time.Minute)); !since["p1"].Equal(t0) || len(state.backoff) != 1 {
 		t.Fatalf("an unchanged session restarted: %v %v", since, state.backoff)
 	}
 	t2 := t0.Add(2 * time.Minute)
 	if since = state.observe("h1", []herdr.Agent{idle("p1", 2)}, t2); !since["p1"].Equal(t2) || len(state.backoff) != 0 {
 		t.Fatalf("activity kept the old clock or backoff: %v %v", since, state.backoff)
+	}
+	// A poll that catches the session working forgets its idle clock; the backoff still goes once it is idle again.
+	state.backoff[hibernationKey("h1", "p1")] = hibernationSkip{until: t2.Add(hibernationBackoff), seq: 2}
+	state.observe("h1", []herdr.Agent{{PaneID: "p1", AgentStatus: "working", StateChangeSeq: 3}}, t2.Add(time.Minute))
+	if since = state.observe("h1", []herdr.Agent{idle("p1", 4)}, t2.Add(2*time.Minute)); !since["p1"].Equal(t2.Add(2*time.Minute)) || len(state.backoff) != 0 {
+		t.Fatalf("work in between kept the backoff: %v %v", since, state.backoff)
 	}
 	state.observe("h2", []herdr.Agent{idle("p1", 1)}, t2)
 	if since = state.observe("h1", nil, t2); len(since) != 0 || len(state.idle) != 1 {
