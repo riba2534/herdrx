@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
@@ -37,24 +39,27 @@ func TestHibernationSettingsAreOwnerScopedAndDefaultOff(t *testing.T) {
 	dataStore := hibernationStore(t)
 	ctx := context.Background()
 	settings, err := dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
-	if err != nil || settings.Enabled || settings.IdleMinutes != DefaultHibernateIdleMinutes || settings.AllowUnknownLauncher || !settings.UpdatedAt.IsZero() {
+	if err != nil || settings.Enabled || settings.IdleMinutes != DefaultHibernateIdleMinutes || settings.CollabHours != DefaultHibernateCollabHours || settings.AllowUnknownLauncher || !settings.UpdatedAt.IsZero() {
 		t.Fatalf("default = %+v, %v", settings, err)
 	}
 	if _, err := dataStore.HibernationSettings(ctx, "usr_b", "hst_a"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other tenant read settings: %v", err)
 	}
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_b", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 5}); !errors.Is(err, ErrNotFound) {
+	if _, err := dataStore.SetHibernationSettings(ctx, "usr_b", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 5, CollabHours: 24}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other tenant changed settings: %v", err)
 	}
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true}); err == nil {
+	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, CollabHours: 24}); err == nil {
 		t.Fatal("zero idle minutes were saved")
 	}
-	saved, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 90, AllowUnknownLauncher: true})
+	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 90}); err == nil {
+		t.Fatal("zero collaboration hours were saved")
+	}
+	saved, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 90, CollabHours: 6, AllowUnknownLauncher: true})
 	if err != nil || saved.UpdatedAt.IsZero() {
 		t.Fatalf("saved = %+v, %v", saved, err)
 	}
 	settings, err = dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
-	if err != nil || !settings.Enabled || settings.IdleMinutes != 90 || !settings.AllowUnknownLauncher {
+	if err != nil || !settings.Enabled || settings.IdleMinutes != 90 || settings.CollabHours != 6 || !settings.AllowUnknownLauncher {
 		t.Fatalf("settings = %+v, %v", settings, err)
 	}
 	hosts, err := dataStore.HibernationHosts(ctx)
@@ -62,7 +67,7 @@ func TestHibernationSettingsAreOwnerScopedAndDefaultOff(t *testing.T) {
 		t.Fatalf("hosts = %+v, %v", hosts, err)
 	}
 	// A host with hibernation off is still visited while it has hibernated sessions.
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{IdleMinutes: 90}); err != nil {
+	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{IdleMinutes: 90, CollabHours: 24}); err != nil {
 		t.Fatal(err)
 	}
 	if err := dataStore.PutAgentHibernation(ctx, AgentHibernation{HostID: "hst_b", PaneID: "w1:p1", SessionID: "sess", State: HibernationHibernated}); err != nil {
@@ -71,6 +76,51 @@ func TestHibernationSettingsAreOwnerScopedAndDefaultOff(t *testing.T) {
 	hosts, err = dataStore.HibernationHosts(ctx)
 	if err != nil || len(hosts) != 1 || hosts[0].Host.ID != "hst_b" || hosts[0].Settings.Enabled {
 		t.Fatalf("hosts = %+v, %v", hosts, err)
+	}
+}
+
+func TestHibernationSettingsSavedBeforeCollabHoursKeepTheDefault(t *testing.T) {
+	dir := t.TempDir()
+	dataStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := dataStore.CreateUser(ctx, User{ID: "usr_a", Email: "a@example.test", PasswordHash: "hash", DisplayName: "A", Role: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dataStore.CreateHost(ctx, Host{ID: "hst_a", OwnerID: "usr_a", Name: "A", Transport: "ssh", Hostname: "a.example.test", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	dataStore.Close()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "herdrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`DROP TABLE host_hibernation`,
+		`CREATE TABLE host_hibernation (
+  host_id TEXT PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  idle_minutes INTEGER NOT NULL DEFAULT 60 CHECK(idle_minutes > 0),
+  allow_unknown_launcher INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+)`,
+		`INSERT INTO host_hibernation VALUES('hst_a',1,30,0,'2026-11-20T00:00:00Z')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	dataStore, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataStore.Close()
+	settings, err := dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
+	if err != nil || !settings.Enabled || settings.IdleMinutes != 30 || settings.CollabHours != DefaultHibernateCollabHours {
+		t.Fatalf("settings = %+v, %v", settings, err)
 	}
 }
 

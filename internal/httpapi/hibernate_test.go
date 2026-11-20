@@ -52,6 +52,7 @@ type hibernateTestEndpoint struct {
 	rejectExit bool
 	typed      string
 	hintReads  int
+	log        []byte // Claude 会话记录；nil 表示没有
 	calls      []promptCall
 }
 
@@ -68,6 +69,7 @@ func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
 		running: true,
 		argv:    []string{"claude", "--settings", `{"apiKeyHelper":"echo ` + hibernateTestMarker + `"}`, "--allow-dangerously-skip-permissions", "--session-id", hibernateTestSession},
 		exitTo:  "shell",
+		log:     []byte(`{"type":"user","timestamp":"2026-11-20T10:00:00.000Z","message":{"content":"fix the login"}}` + "\n"),
 	}
 }
 
@@ -147,6 +149,15 @@ func (e *hibernateTestEndpoint) inputs() []string {
 	return out
 }
 
+func (e *hibernateTestEndpoint) ClaudeLog(_ context.Context, cwd, sessionID string, offset int64) (herdr.ClaudeLogChunk, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.log == nil || cwd != "/srv/proj" || sessionID != hibernateTestSession {
+		return herdr.ClaudeLogChunk{}, herdr.ErrClaudeLogMissing
+	}
+	return herdr.ClaudeLogChunk{Data: e.log[min(offset, int64(len(e.log))):], Size: int64(len(e.log)), Identity: "1:2"}, nil
+}
+
 func (*hibernateTestEndpoint) OpenTerminal(context.Context, herdr.TerminalOpen) (herdr.TerminalProcess, error) {
 	return nil, errors.New("hibernation must not open a terminal stream")
 }
@@ -224,7 +235,7 @@ func shortenHibernationWaits(t *testing.T, wait time.Duration) {
 	})
 }
 
-var hibernateOn = store.HibernationSettings{Enabled: true, IdleMinutes: 60}
+var hibernateOn = store.HibernationSettings{Enabled: true, IdleMinutes: 60, CollabHours: 24}
 
 func TestHibernationScreenReadsTheFixtures(t *testing.T) {
 	for name, want := range map[string][2]string{
@@ -648,7 +659,7 @@ func TestHibernateHostWaitsForTheThresholdAndKeepsTheRowInSync(t *testing.T) {
 	}
 
 	// Turned off, the host is still visited while it has a row; Herdr dropping the agent keeps it.
-	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, store.HibernationSettings{IdleMinutes: 60}); err != nil {
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, store.HibernationSettings{IdleMinutes: 60, CollabHours: 24}); err != nil {
 		t.Fatal(err)
 	}
 	f.endpoint.mu.Lock()
@@ -677,16 +688,21 @@ func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
 	settingsURL := f.url("session-host", "/hibernation")
 	keepURL := f.url("session-host", "/panes/"+url.PathEscape("w1:p2")+"/keep-awake")
 	got := requestJSON(t, f.client, "GET", settingsURL, f.csrf, nil, 200)
-	if !reflect.DeepEqual(got["settings"], map[string]any{"enabled": false, "idle_minutes": float64(60), "allow_unknown_launcher": false, "updated_at": "0001-01-01T00:00:00Z"}) || len(got["keep_awake"].([]any)) != 0 {
+	if !reflect.DeepEqual(got["settings"], map[string]any{"enabled": false, "idle_minutes": float64(60), "collab_hours": float64(24), "allow_unknown_launcher": false, "updated_at": "0001-01-01T00:00:00Z"}) || len(got["keep_awake"].([]any)) != 0 {
 		t.Fatalf("default %v", got)
 	}
 	for _, minutes := range []int{0, 10081} {
-		if failed := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": minutes}, 400); failed["code"] != "invalid_idle_minutes" {
+		if failed := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": minutes, "collab_hours": 24}, 400); failed["code"] != "invalid_idle_minutes" {
 			t.Fatalf("minutes %d: %v", minutes, failed)
 		}
 	}
-	saved := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": 90, "allow_unknown_launcher": true}, 200)
-	if settings := saved["settings"].(map[string]any); settings["enabled"] != true || settings["idle_minutes"] != float64(90) || settings["allow_unknown_launcher"] != true {
+	for _, hours := range []int{0, 169} {
+		if failed := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": 60, "collab_hours": hours}, 400); failed["code"] != "invalid_collab_hours" {
+			t.Fatalf("hours %d: %v", hours, failed)
+		}
+	}
+	saved := requestJSON(t, f.client, "PUT", settingsURL, f.csrf, map[string]any{"enabled": true, "idle_minutes": 90, "collab_hours": 6, "allow_unknown_launcher": true}, 200)
+	if settings := saved["settings"].(map[string]any); settings["enabled"] != true || settings["idle_minutes"] != float64(90) || settings["collab_hours"] != float64(6) || settings["allow_unknown_launcher"] != true {
 		t.Fatalf("saved %v", saved)
 	}
 	requestJSON(t, f.client, "PUT", keepURL, f.csrf, map[string]any{"on": true}, 200)
@@ -699,7 +715,7 @@ func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
 		body        map[string]any
 	}{
 		{"GET", f.url(other, "/hibernation"), nil},
-		{"PUT", f.url(other, "/hibernation"), map[string]any{"enabled": true, "idle_minutes": 5}},
+		{"PUT", f.url(other, "/hibernation"), map[string]any{"enabled": true, "idle_minutes": 5, "collab_hours": 24}},
 		{"PUT", f.url(other, "/panes/"+url.PathEscape("w1:p2")+"/keep-awake"), map[string]any{"on": true}},
 	} {
 		if failed := requestJSON(t, f.client, call.method, call.url, f.csrf, call.body, 404); failed["code"] != "host_not_found" {

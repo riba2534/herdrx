@@ -11,11 +11,16 @@ import (
 // hibernated when the host has no saved setting.
 const DefaultHibernateIdleMinutes = 60
 
+// DefaultHibernateCollabHours is how long after its last message to or from
+// another Claude session a session is kept awake, so replies still reach it.
+const DefaultHibernateCollabHours = 24
+
 // HibernationSettings is the per-host switch for exiting idle Claude sessions
 // and resuming them on demand. A host without a row has hibernation off.
 type HibernationSettings struct {
 	Enabled     bool `json:"enabled"`
 	IdleMinutes int  `json:"idle_minutes"`
+	CollabHours int  `json:"collab_hours"`
 	// AllowUnknownLauncher lets sessions not started from the Web client be
 	// hibernated; they are resumed with plain `claude`.
 	AllowUnknownLauncher bool      `json:"allow_unknown_launcher"`
@@ -66,18 +71,18 @@ type HibernationHost struct {
 }
 
 func defaultHibernationSettings() HibernationSettings {
-	return HibernationSettings{IdleMinutes: DefaultHibernateIdleMinutes}
+	return HibernationSettings{IdleMinutes: DefaultHibernateIdleMinutes, CollabHours: DefaultHibernateCollabHours}
 }
 
 // HibernationSettings returns the host's settings; the host must belong to the owner.
 func (s *Store) HibernationSettings(ctx context.Context, ownerID, hostID string) (HibernationSettings, error) {
 	settings := defaultHibernationSettings()
 	var enabled, allowUnknown sql.NullBool
-	var minutes sql.NullInt64
+	var minutes, hours sql.NullInt64
 	var updated sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT b.enabled,b.idle_minutes,b.allow_unknown_launcher,b.updated_at FROM hosts
+	err := s.db.QueryRowContext(ctx, `SELECT b.enabled,b.idle_minutes,b.collab_hours,b.allow_unknown_launcher,b.updated_at FROM hosts
 LEFT JOIN host_hibernation b ON b.host_id=hosts.id WHERE hosts.id=? AND hosts.owner_id=? AND `+allowedHost, hostID, ownerID).
-		Scan(&enabled, &minutes, &allowUnknown, &updated)
+		Scan(&enabled, &minutes, &hours, &allowUnknown, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return HibernationSettings{}, ErrNotFound
 	}
@@ -85,15 +90,15 @@ LEFT JOIN host_hibernation b ON b.host_id=hosts.id WHERE hosts.id=? AND hosts.ow
 		return HibernationSettings{}, err
 	}
 	if minutes.Valid {
-		settings = HibernationSettings{Enabled: enabled.Bool, IdleMinutes: int(minutes.Int64), AllowUnknownLauncher: allowUnknown.Bool, UpdatedAt: parseTime(updated.String)}
+		settings = HibernationSettings{Enabled: enabled.Bool, IdleMinutes: int(minutes.Int64), CollabHours: int(hours.Int64), AllowUnknownLauncher: allowUnknown.Bool, UpdatedAt: parseTime(updated.String)}
 	}
 	return settings, nil
 }
 
 // SetHibernationSettings saves the host's settings; the host must belong to the owner.
 func (s *Store) SetHibernationSettings(ctx context.Context, ownerID, hostID string, settings HibernationSettings) (HibernationSettings, error) {
-	if settings.IdleMinutes < 1 {
-		return HibernationSettings{}, errors.New("idle minutes must be positive")
+	if settings.IdleMinutes < 1 || settings.CollabHours < 1 {
+		return HibernationSettings{}, errors.New("idle minutes and collaboration hours must be positive")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -108,9 +113,9 @@ func (s *Store) SetHibernationSettings(ctx context.Context, ownerID, hostID stri
 		return HibernationSettings{}, err
 	}
 	stamp := now()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO host_hibernation(host_id,enabled,idle_minutes,allow_unknown_launcher,updated_at) VALUES(?,?,?,?,?)
-ON CONFLICT(host_id) DO UPDATE SET enabled=excluded.enabled,idle_minutes=excluded.idle_minutes,allow_unknown_launcher=excluded.allow_unknown_launcher,updated_at=excluded.updated_at`,
-		hostID, settings.Enabled, settings.IdleMinutes, settings.AllowUnknownLauncher, stamp); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO host_hibernation(host_id,enabled,idle_minutes,collab_hours,allow_unknown_launcher,updated_at) VALUES(?,?,?,?,?,?)
+ON CONFLICT(host_id) DO UPDATE SET enabled=excluded.enabled,idle_minutes=excluded.idle_minutes,collab_hours=excluded.collab_hours,allow_unknown_launcher=excluded.allow_unknown_launcher,updated_at=excluded.updated_at`,
+		hostID, settings.Enabled, settings.IdleMinutes, settings.CollabHours, settings.AllowUnknownLauncher, stamp); err != nil {
 		return HibernationSettings{}, err
 	}
 	if err := tx.Commit(); err != nil {

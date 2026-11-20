@@ -89,14 +89,15 @@ type hibernationIdle struct {
 }
 
 // hibernationState 是循环自己的记忆，只在它的 goroutine 里用：每个空闲会话从哪一刻起没动静，
-// 以及被跳过的会话退避到什么时候。服务重启后从头计时。
+// 被跳过的会话退避到什么时候，以及会话记录读到了哪里。服务重启后从头计时。
 type hibernationState struct {
 	idle    map[string]hibernationIdle
 	backoff map[string]time.Time
+	logs    map[string]*hibernationLog
 }
 
 func newHibernationState() *hibernationState {
-	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]time.Time)}
+	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]time.Time), logs: make(map[string]*hibernationLog)}
 }
 
 func hibernationIdleStatus(status string) bool { return status == "idle" || status == "done" }
@@ -134,6 +135,11 @@ func (s *hibernationState) observe(hostID string, agents []herdr.Agent, now time
 			delete(s.backoff, key)
 		}
 	}
+	for key := range s.logs {
+		if strings.HasPrefix(key, prefix) && !live[key] {
+			delete(s.logs, key)
+		}
+	}
 	return since
 }
 
@@ -147,6 +153,11 @@ func (s *hibernationState) forgetHosts(live map[string]bool) {
 	for key := range s.backoff {
 		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
 			delete(s.backoff, key)
+		}
+	}
+	for key := range s.logs {
+		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
+			delete(s.logs, key)
 		}
 	}
 }
@@ -257,11 +268,14 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 		if ctx.Err() != nil {
 			return
 		}
-		outcome := a.hibernatePane(ctx, host, item.Settings, endpoint, agent)
+		outcome, until := a.hibernationActivity(ctx, state, host, item.Settings, endpoint, snapshot, agent, now)
+		if outcome == "" {
+			outcome, until = a.hibernatePane(ctx, host, item.Settings, endpoint, agent), now.Add(hibernationBackoff)
+		}
 		switch outcome {
-		case store.HibernationHibernated, store.HibernationFailed, "busy", "changed", "watched":
+		case store.HibernationHibernated, store.HibernationFailed, "busy", "changed", "watched", "scanning":
 		default:
-			state.backoff[hibernationKey(host.ID, agent.PaneID)] = now.Add(hibernationBackoff)
+			state.backoff[hibernationKey(host.ID, agent.PaneID)] = until
 			a.logger.Info("hibernation skipped", "host_id", host.ID, "pane_id", agent.PaneID, "reason", outcome)
 		}
 	}
@@ -803,6 +817,7 @@ func (a *API) setHostHibernation(writer http.ResponseWriter, request *http.Reque
 	var input struct {
 		Enabled              bool `json:"enabled"`
 		IdleMinutes          int  `json:"idle_minutes"`
+		CollabHours          int  `json:"collab_hours"`
 		AllowUnknownLauncher bool `json:"allow_unknown_launcher"`
 	}
 	if err := decodeJSON(request, &input); err != nil {
@@ -813,7 +828,11 @@ func (a *API) setHostHibernation(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, http.StatusBadRequest, "invalid_idle_minutes", "空闲时间须为 1–10080 分钟")
 		return
 	}
-	settings := store.HibernationSettings{Enabled: input.Enabled, IdleMinutes: input.IdleMinutes, AllowUnknownLauncher: input.AllowUnknownLauncher}
+	if input.CollabHours < 1 || input.CollabHours > hibernationMaxCollabHours {
+		writeError(writer, http.StatusBadRequest, "invalid_collab_hours", "协作后保持唤醒的时间须为 1–168 小时")
+		return
+	}
+	settings := store.HibernationSettings{Enabled: input.Enabled, IdleMinutes: input.IdleMinutes, CollabHours: input.CollabHours, AllowUnknownLauncher: input.AllowUnknownLauncher}
 	saved, err := a.store.SetHibernationSettings(request.Context(), userFromContext(request.Context()).ID, chi.URLParam(request, "hostID"), settings)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(writer, http.StatusNotFound, "host_not_found", "主机不存在或无权修改")

@@ -360,6 +360,9 @@ CREATE TABLE IF NOT EXISTS user_workbench_writers (
 			return err
 		}
 	}
+	if err := ensureColumn(db, "host_hibernation", "collab_hours", `ALTER TABLE host_hibernation ADD COLUMN collab_hours INTEGER NOT NULL DEFAULT 24 CHECK(collab_hours > 0)`); err != nil {
+		return err
+	}
 	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS invites_created ON invites(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(user_id, id);
