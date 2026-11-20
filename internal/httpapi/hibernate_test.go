@@ -881,12 +881,37 @@ func TestPromptToAHibernatedPaneIsRefusedWithoutTyping(t *testing.T) {
 	if len(f.endpoint.calls) != 0 {
 		t.Fatalf("calls %+v", f.endpoint.calls)
 	}
-	// A failed exit leaves Claude in the pane; prompts go through as usual.
-	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed}); err != nil {
+	// A failed exit usually leaves Claude in the pane; prompts go through as usual.
+	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
 		t.Fatal(err)
 	}
+	f.endpoint.foreground = 77
 	if result := f.prompt(t, map[string]any{"text": "go on", "submit": true, "client_msg_id": "m-failed"}, 200); result["delivered"] != "sent" {
 		t.Fatalf("failed: %v", result)
+	}
+}
+
+func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T) {
+	f := newPromptFixture(t, promptScreen("$ "))
+	ctx := context.Background()
+	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	f.endpoint.processErr = errors.New("connection reset")
+	if result := f.prompt(t, map[string]any{"text": "go on", "submit": true, "client_msg_id": "m-unknown"}, 502); result["code"] != "check_failed" {
+		t.Fatalf("unknown: %v", result)
+	}
+	// Claude quit after the exit timed out: the shell is in front.
+	f.endpoint.processErr, f.endpoint.foreground = nil, 41
+	if result := f.prompt(t, map[string]any{"text": "go on", "submit": true, "client_msg_id": "m-gone"}, 409); result["code"] != "pane_hibernated" {
+		t.Fatalf("gone: %v", result)
+	}
+	if sent := f.endpoint.callsOf("pane.send_input"); len(sent) != 0 || len(f.endpoint.callsOf("pane.send_keys")) != 0 {
+		t.Fatalf("typed %+v", sent)
+	}
+	row, err := f.db.AgentHibernation(ctx, "prompt-host", "w1:p1")
+	if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" {
+		t.Fatalf("row %+v err %v", row, err)
 	}
 }
 

@@ -44,6 +44,8 @@ type promptTestEndpoint struct {
 	keysErr    error
 	beforeSend func()
 	beforeKeys func()
+	foreground int // pane.process_info 的前台进程组；根 shell 是 41
+	processErr error
 }
 
 func (e *promptTestEndpoint) Snapshot(context.Context) (herdr.Snapshot, error) {
@@ -71,6 +73,11 @@ func (e *promptTestEndpoint) Call(ctx context.Context, method string, params any
 			return nil, e.readErr
 		}
 		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": e.screen}})
+	case "pane.process_info":
+		if e.processErr != nil {
+			return nil, e.processErr
+		}
+		return json.Marshal(map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": "w1:p1", "shell_pid": 41, "foreground_process_group_id": e.foreground, "foreground_processes": []any{}}})
 	case "pane.send_input":
 		if len(e.sendErrors) > 0 {
 			err := e.sendErrors[0]

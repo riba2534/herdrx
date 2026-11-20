@@ -195,7 +195,8 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	defer unlock()
-	if row, err := a.store.AgentHibernation(ctx, host.ID, paneID); err == nil && hibernationBlocksInput(row.State) {
+	row, err := a.store.AgentHibernation(ctx, host.ID, paneID)
+	if err == nil && hibernationBlocksInput(row.State) {
 		writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
 		return
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -207,6 +208,21 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	defer endpoint.Close()
+	if err == nil && exitUnconfirmed(row) {
+		process, err := readPaneProcess(ctx, endpoint, paneID)
+		if err != nil {
+			writeError(writer, http.StatusBadGateway, "check_failed", "没能确认终端里还是 Claude，什么都没有发送，请重试")
+			return
+		}
+		if !process.claudeRunning() {
+			row.State, row.ErrorCode = store.HibernationHibernated, ""
+			if err := a.store.PutAgentHibernation(ctx, row); err != nil {
+				a.logger.Warn("update hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
+			}
+			writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
+			return
+		}
+	}
 	// 光标停在“Type something”之类的自由输入项上时，文字正是要进对话框自己的输入框，照常发送。
 	if dialog := screenparse.ParseDialog(text); dialog != nil && !dialog.FreeText {
 		payload := map[string]any{"code": "pane_dialog", "error": "终端正弹着一个选择对话框，这段文字没有发出去，免得被当成选项。请先回答对话框再发送"}

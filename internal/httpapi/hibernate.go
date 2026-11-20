@@ -58,6 +58,11 @@ func hibernationKey(hostID, paneID string) string { return hostID + "\x00" + pan
 // hibernationBlocksInput：除了 failed（Claude 多半还在），其余状态下 Claude 已经或正在离开 pane。
 func hibernationBlocksInput(state string) bool { return state != store.HibernationFailed }
 
+// exitUnconfirmed：/exit 可能已经发出，只是没等到 Claude 退出；它之后才退的话，字会落进 shell。
+func exitUnconfirmed(row store.AgentHibernation) bool {
+	return row.State == store.HibernationFailed && row.ErrorCode != hibernationPaneClosed
+}
+
 // paneViewers 记着哪些 pane 正开着画面视图或终端；有人在看的不休眠。
 type paneViewers struct {
 	mu     sync.Mutex
