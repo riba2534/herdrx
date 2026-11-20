@@ -114,7 +114,7 @@ const server = createServer(async (req, res) => {
     state.answers.push((await readBody(req)).option_index)
     return sendJSON(res, 200, { ok: true })
   }
-  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: state.question ? QUESTION_DIALOG : null })
+  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: state.question ? QUESTION_DIALOG : null, input_ready: true })
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/transcript$/.test(path)) {
     return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages: url.searchParams.get('cursor') ? [] : state.question ? ASKED : QA, next_cursor: 'c1', has_more: false })
   }
@@ -388,9 +388,9 @@ async function phone(browser, name) {
   const options = { viewport: { width: 390, height: 844 }, hasTouch: true, ...(name !== 'firefox' ? { isMobile: true } : {}) }
   for (const appearance of ['light', 'dark']) {
     await withFixture(browser, options, { appearance, path: '/agents' }, async ({ page }) => {
-      // 任务列表：按是否需要你分组，普通终端在「终端」筛选里。
+      // 任务列表：按工作区分组，已看过的空闲会话也列出来；普通终端在「终端」筛选里。
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
-      await expect(page.getByRole('region', { name: /^其他/ }).getByText('Claude', { exact: true })).toBeVisible()
+      await expect(page.getByRole('region', { name: /^example/ }).getByText('Claude', { exact: true })).toBeVisible()
       await expectFits(page, `${name} phone ${appearance} tasks`)
       await screenshot(page, `${name}-phone-390-tasks-${appearance}`)
       await page.getByRole('button', { name: 'Claude 的操作' }).click()
