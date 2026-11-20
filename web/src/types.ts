@@ -154,6 +154,8 @@ export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_f
 export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; name?: string; title?: string; cwd?: string; closed_at: string }
 export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; keep_awake: string[]; closed: ClosedHibernation[] }
 export type HibernationSettings = { enabled: boolean; idle_minutes: number; collab_hours: number; allow_unknown_launcher: boolean; updated_at: string }
+// 一个会话休眠、恢复的时间（GET /api/hosts/{id}/sessions/{session}/hibernations），取自审计。
+export type HibernationEvent = { kind: 'hibernated' | 'resumed'; at: string }
 // 唤醒成功（POST /api/hosts/{id}/panes/{pane}/wake）：在新标签页恢复时 pane 是新建的那个。
 export type WakeResult = { state: 'awake'; workspace_id?: string; tab_id?: string; pane_id: string }
 

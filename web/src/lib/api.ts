@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, HibernationSettings, WakeResult } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, HibernationEvent, HibernationSettings, WakeResult } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -166,6 +166,8 @@ export const api = {
     request<{ pane_id: string; on: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/keep-awake`, { method: 'PUT', body: JSON.stringify({ on }) }),
   wake: (hostID: string, paneID: string, input: { new_tab?: boolean; retry?: boolean }) =>
     request<WakeResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/wake`, { method: 'POST', body: JSON.stringify(input) }),
+  sessionHibernations: (hostID: string, sessionID: string) =>
+    request<{ events: HibernationEvent[] }>(`/api/hosts/${encodeURIComponent(hostID)}/sessions/${encodeURIComponent(sessionID)}/hibernations`),
   // 只忽略终端已关闭的休眠会话；会话记录文件不动。
   dismissHibernation: (hostID: string, paneID: string) =>
     request<{ pane_id: string }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernation`, { method: 'DELETE' }),

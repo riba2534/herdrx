@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 import { agentStatusLabel, hibernationLabels, overviewTitle } from './labels'
+import { formatChatTime } from './structuredChat'
+import type { ChatRecord } from './structuredChatTypes'
 import { useWakeState, wakePane, type WakeState } from './wake'
-import type { ClosedHibernation, HibernationState, HibernationStatus, WakeResult } from '../types'
+import type { ClosedHibernation, HibernationEvent, HibernationState, HibernationStatus, WakeResult } from '../types'
 
-/** 休眠在界面上的判断和文案只在这里：会话是否休眠、状态和横幅显示什么、终端已关闭的会话怎么提示。 */
+/** 休眠在界面上的判断和文案只在这里：会话是否休眠、状态和横幅显示什么、终端已关闭的会话怎么提示、对话里的分隔线。 */
 
 export const noHibernation: HibernationStatus = { enabled: false, panes: {}, keep_awake: [], closed: [] }
 
@@ -78,4 +80,68 @@ export function useClosedSession(hostID: string, session: ClosedHibernation, han
   const text = resuming ? '正在新标签页恢复…'
     : error || (wake.status === 'failed' ? wake.error : '休眠时终端跟着关掉了，会话记录还在，可以在新标签页恢复。')
   return { title: closedSessionTitle(session), text, resuming, dismissing, resume, dismiss }
+}
+
+const isExitCommand = (record: ChatRecord) =>
+  record.role === 'user' && !record.queued && record.blocks.length === 1 && record.blocks[0].type === 'text' && record.blocks[0].text.trim() === '/exit'
+
+// 休眠的审计在 Claude 退出、shell 画出提示符之后才写，晚于 /exit 那条记录。
+const exitAuditLagMS = 2 * 60 * 1000
+// /exit 的输出（「Catch you later!」之类）和它同时写下。
+const exitOutputLagMS = 5 * 1000
+const noEvents: HibernationEvent[] = []
+
+// 系统提示本来就画成居中的分隔线。
+function hibernationMark(id: string, label: string, at: string): ChatRecord {
+  return { id: `hibernation:${id}`, role: 'system', at, blocks: [{ type: 'text', text: `${label} · ${formatChatTime(at)}` }] }
+}
+
+/**
+ * 会话记录文件不动，只在显示时标出休眠：对得上休眠审计的 /exit 连同它的输出换成「已休眠 · 时间」，
+ * 下一次休眠之前的那次恢复跟一条「已恢复 · 时间」；对不上的照原样显示。
+ */
+export function withHibernationMarks(messages: readonly ChatRecord[], events: readonly HibernationEvent[]): readonly ChatRecord[] {
+  if (!events.length || !messages.some(isExitCommand)) return messages
+  const times = events.map((event) => Date.parse(event.at))
+  const used = new Set<number>()
+  const marked: ChatRecord[] = []
+  for (let index = 0; index < messages.length; index++) {
+    const record = messages[index]
+    const at = Date.parse(record.at || '')
+    const slept = isExitCommand(record) && !Number.isNaN(at)
+      ? events.findIndex((event, i) => event.kind === 'hibernated' && !used.has(i) && times[i] >= at - 1000 && times[i] - at <= exitAuditLagMS)
+      : -1
+    if (slept < 0) {
+      marked.push(record)
+      continue
+    }
+    used.add(slept)
+    marked.push(hibernationMark(record.id, '已休眠', events[slept].at))
+    const output = messages[index + 1]
+    if (output?.role === 'system' && Math.abs(Date.parse(output.at || '') - at) <= exitOutputLagMS) index++
+    const resumed = events[slept + 1]
+    if (resumed?.kind === 'resumed') marked.push(hibernationMark(`${record.id}:resumed`, '已恢复', resumed.at))
+  }
+  return marked
+}
+
+/**
+ * 给对话视图加上休眠分隔线。会话里有 /exit 时才向服务端要休眠和恢复的时间；/exit 之后来了新记录、
+ * 或休眠状态变了，再要一次。要不到就照原样显示。
+ */
+export function useHibernationMarks(hostID: string, sessionID: string | undefined, messages: readonly ChatRecord[], hibernation: HibernationState | undefined) {
+  const [loaded, setLoaded] = useState<{ sessionID: string; events: HibernationEvent[] }>()
+  const exits = messages.filter(isExitCommand).map((record) => record.id).join('\n')
+  let resumedSince = false
+  for (let index = messages.length - 1; index >= 0 && !isExitCommand(messages[index]); index--) {
+    if (messages[index].role !== 'system') resumedSince = true
+  }
+  useEffect(() => {
+    if (!sessionID || !exits) return
+    let current = true
+    void api.sessionHibernations(hostID, sessionID).then((result) => { if (current) setLoaded({ sessionID, events: result.events }) }, () => {})
+    return () => { current = false }
+  }, [hostID, sessionID, exits, resumedSince, hibernation])
+  const events = loaded && loaded.sessionID === sessionID ? loaded.events : noEvents
+  return useMemo(() => withHibernationMarks(messages, events), [messages, events])
 }

@@ -5,6 +5,7 @@ import { clearComposerDrafts, readComposerDraft } from '../lib/composerDrafts'
 import { api, invalidateAuthentication } from '../lib/api'
 import type { ScreenError, WorkbenchClient } from '../lib/workbench'
 import type { ScreenFrame } from '../lib/ansiScreen'
+import { formatChatTime } from '../lib/structuredChat'
 import type { ChatRecord } from '../lib/structuredChatTypes'
 import type { Pane, PaneDialog } from '../types'
 
@@ -858,6 +859,33 @@ describe('verified binding and turn folding', () => {
     fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
     await screen.findByText('先看看')
     expect(screen.getByRole('region', { name: '正在进行的工作' })).toHaveTextContent('等待处理…')
+  })
+})
+
+describe('hibernation marks', () => {
+  it('shows a hibernation /exit as a divider without touching the transcript', async () => {
+    const records: ChatRecord[] = [
+      { ...text('u1', 'user', '补测试'), at: '2026-10-01T08:00:00Z' },
+      { ...text('a1', 'assistant', '已补齐'), at: '2026-10-01T08:00:40Z' },
+      { ...text('x1', 'user', '/exit'), at: '2026-10-01T09:00:00Z' },
+      { ...text('s1', 'system', 'Catch you later!'), at: '2026-10-01T09:00:00Z' },
+      { ...text('u2', 'user', '继续'), at: '2026-10-01T10:00:00Z' },
+    ]
+    const events = [{ kind: 'hibernated', at: '2026-10-01T09:00:03Z' }, { kind: 'resumed', at: '2026-10-01T09:59:50Z' }]
+    const mock = transcriptServer((url) => url.includes('/hibernations') ? { events } : boundPage(records, { binding: 'verified', session: 'cand-1' }))
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText(`已休眠 · ${formatChatTime('2026-10-01T09:00:03Z')}`)).toBeVisible()
+    expect(screen.getByText(`已恢复 · ${formatChatTime('2026-10-01T09:59:50Z')}`)).toBeVisible()
+    expect(screen.queryByText('/exit')).toBeNull()
+    expect(screen.queryByText('Catch you later!')).toBeNull()
+    expect(mock.mock.calls.map(([url]) => String(url))).toContain('/api/hosts/host/sessions/aaaa1111bbbb/hibernations')
+  })
+
+  it('asks for no hibernation times when the session never exited', async () => {
+    const mock = transcriptServer(sequence(boundPage([text('u1', 'user', '补测试')], { binding: 'verified', session: 'cand-1' })))
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('补测试')).toBeVisible()
+    expect(mock.mock.calls.some(([url]) => String(url).includes('/hibernations'))).toBe(false)
   })
 })
 

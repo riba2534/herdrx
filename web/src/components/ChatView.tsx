@@ -6,6 +6,7 @@ import { Button, StatusDot } from './ui'
 import type { ContextMenuItem } from './ContextMenu'
 import { api } from '../lib/api'
 import { readComposerDraft, readComposerSend, writeComposerDraft } from '../lib/composerDrafts'
+import { useHibernationMarks } from '../lib/hibernation'
 import { voiceTransport } from '../lib/voiceClient'
 import type { VoiceInputState } from '../lib/chatMediaTypes'
 import { formatChatTime, paneAgentRejectsReadSource, shortSessionID, StructuredChatSession, type StructuredChatSnapshot } from '../lib/structuredChat'
@@ -19,7 +20,7 @@ import { ChatChips } from './chat/ChatChips'
 import { ConsoleControls } from './console/ConsoleControls'
 import { agentStatusLabel, paneDisplayName } from '../lib/labels'
 import type { WorkbenchClient } from '../lib/workbench'
-import type { Pane } from '../types'
+import type { HibernationState, Pane } from '../types'
 import './ChatView.css'
 
 export type ChatViewProps = {
@@ -44,6 +45,8 @@ export type ChatViewProps = {
   onFocus?: () => void
   /** console 变体：由工作台画标题栏，会话记录的操作（重选、默认源、刷新）作为菜单项交给它。 */
   renderHeader?: (items: ContextMenuItem[]) => ReactNode
+  /** pane 的休眠状态；变了就重新对一次对话里的休眠分隔线。 */
+  hibernation?: HibernationState
 }
 
 /**
@@ -65,7 +68,7 @@ export type ChatViewProps = {
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader }: ChatViewProps) {
+export function ChatView({ hostID, pane, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -177,7 +180,8 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
   // 最新一轮还在进行时不折叠：此时最后一段动作还在跑，最后一条正文也还不是最终回答。
   // 记录还没读回来时不先画一个「正在工作」的空组。
   const activity: TurnActivity = (status === 'working' || status === 'blocked') && state.status !== 'loading' ? status : null
-  const turns = useMemo(() => buildChatTurns(state.messages, activity), [state.messages, activity])
+  const messages = useHibernationMarks(hostID, state.sessionID, state.messages, hibernation)
+  const turns = useMemo(() => buildChatTurns(messages, activity), [messages, activity])
   // 先记下哪些助手记录是加载之后新到的（只有它们播淡入），再渲染；同一份输入重复观察不改变结果。
   arrivals.observe(state.session, state.status, state.messages, performance.now())
 

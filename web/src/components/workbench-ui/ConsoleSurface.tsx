@@ -224,7 +224,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, closed = [],
     header = head?.({ items: [] })
     content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
   } else if (consoleShowsChat(pane)) {
-    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))}/>
+    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation}/>
   } else {
     content = <div className="console-screen" key={pane.pane_id}>
       <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme} renderHeader={head && ((actions) => head({ items: [], actions }))}/></div>
