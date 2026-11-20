@@ -10,6 +10,7 @@ import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/wo
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 import { resetWakesForTest } from '../lib/wake'
+import { rememberDirectory } from '../components/workbench-ui/DirectoryField'
 
 const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void> }))
 let snapshot: Snapshot
@@ -348,6 +349,25 @@ describe('Web UI mode', () => {
     expect(window.location.search).toBe('?mode=ui')
     expect(window.history.state).toEqual({ inApp: true })
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+  })
+
+  it('keeps the restored pane out of the task list new-session page directories', async () => {
+    snapshot = { ...snapshot, panes: [snapshot.panes[0], pane('p2', 't1', { label: '构建', cwd: '/srv/desk' })] }
+    // 另一台设备最后停在 p2，新建页上看不到它。
+    cacheWorkbenchSession({ host_id: 'host', workspace_id: 'w1', tab_id: 't1', pane_id: 'p2', device_id: 'desk' })
+    rememberDirectory('host', '/srv/recent')
+    window.history.replaceState(null, '', '/h/host?new=1')
+    render(<WorkbenchPage hostID="host"/>)
+    const composer = await screen.findByRole('region', { name: '新建会话' })
+    const cwd = within(composer).getByRole('combobox', { name: '目录' })
+    expect(cwd).toHaveValue('/srv/recent')
+    const pick = (text: string) => {
+      fireEvent.keyDown(within(composer).getByRole('combobox', { name: '新会话的位置' }), { key: 'ArrowDown' })
+      fireEvent.click(within(document.querySelector('[data-ui-overlay="select"]') as HTMLElement).getByText(text))
+    }
+    pick('alpha（新标签）')
+    pick('新工作区')
+    expect(cwd).toHaveValue('/srv/recent')
   })
 
   it('gives a phone one session with a back button and a menu sheet instead of the Shell top bar', async () => {

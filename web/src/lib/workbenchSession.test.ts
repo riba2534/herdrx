@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Snapshot } from '../types'
 import {
   applyAttachWindowForm,
+  lastWorkbenchHost,
   matchWorkbenchLocation,
   rememberHostLocation,
   shouldRestoreWorkbenchSession,
@@ -69,6 +70,14 @@ describe('workbenchLocationFromSession', () => {
     expect(workbenchLocationFromSession({ host_id: 'hst_a', workspace_id: 'w1' }, 'hst_a')).toEqual({ host_id: 'hst_a', workspace_id: 'w1', tab_id: undefined, pane_id: undefined })
     expect(workbenchLocationFromSession({ host_id: 'hst_b', workspace_id: 'w9' }, 'hst_a')).toEqual({ host_id: 'hst_a', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1' })
     expect(workbenchLocationFromSession(null, 'hst_c')).toBeNull()
+  })
+
+  it('remembers which host this device used last', () => {
+    localStorage.clear()
+    expect(lastWorkbenchHost()).toBe('')
+    rememberHostLocation({ host_id: 'hst_a', workspace_id: 'w1' })
+    rememberHostLocation({ host_id: 'hst_b', workspace_id: 'w2' })
+    expect(lastWorkbenchHost()).toBe('hst_b')
   })
 
   it('ignores a malformed remembered location', () => {

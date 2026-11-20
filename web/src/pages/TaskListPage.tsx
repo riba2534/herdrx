@@ -15,7 +15,7 @@ import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { withWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
-import { peekWorkbenchSession } from '../lib/workbenchSession'
+import { lastWorkbenchHost } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal } from '../types'
 import './TaskListPage.css'
 
@@ -188,8 +188,7 @@ export function TaskListPage() {
   const hosts = overview?.hosts || []
   const startNew = () => {
     const known = (id?: string) => Boolean(id && hosts.some((host) => host.host_id === id))
-    const last = peekWorkbenchSession()?.host_id
-    const host = [filter.host, last].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
+    const host = [filter.host, lastWorkbenchHost()].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
     if (!host) { toHosts(); return }
     navigate(`/h/${encodeURIComponent(host)}?new=1`)
   }

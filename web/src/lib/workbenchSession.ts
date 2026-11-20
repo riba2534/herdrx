@@ -41,7 +41,10 @@ export function resetWorkbenchSessionCache() {
   cachedWorkbenchSession = undefined
 }
 
-// 服务端只记最后一台主机的位置；每台主机上次的位置另记在本机，切回这台主机时用。
+// 服务端只记任意设备最后用的那台主机的位置；每台主机上次的位置另记在本机，切回这台主机时用；
+// 本机上次用的主机也记在本机，任务列表新建时默认用它。
+const LAST_HOST_KEY = 'herdrx.workbench-last-host'
+
 function hostLocationKey(hostID: string) {
   return `herdrx.workbench-location.${hostID}`
 }
@@ -49,8 +52,17 @@ function hostLocationKey(hostID: string) {
 export function rememberHostLocation(location: WorkbenchLocation, storage: Storage | undefined = localStorage) {
   try {
     storage?.setItem(hostLocationKey(location.host_id), JSON.stringify({ workspace_id: location.workspace_id, tab_id: location.tab_id, pane_id: location.pane_id }))
+    storage?.setItem(LAST_HOST_KEY, location.host_id)
   } catch {
     // Private storage may be unavailable.
+  }
+}
+
+export function lastWorkbenchHost(storage: Storage | undefined = localStorage) {
+  try {
+    return storage?.getItem(LAST_HOST_KEY) || ''
+  } catch {
+    return ''
   }
 }
 

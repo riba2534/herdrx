@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { callHost } from '../lib/hostCall'
 import { navigate } from '../lib/navigation'
 import { readWorkbenchMode, resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
+import { cacheWorkbenchSession, rememberHostLocation, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewItem } from '../types'
 import { TaskListPage } from './TaskListPage'
 
@@ -178,6 +179,15 @@ describe('TaskListPage', () => {
     vi.mocked(navigate).mockClear()
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: '新建' }))
     expect(navigate).toHaveBeenCalledWith('/', { replace: true })
+  })
+
+  it('starts a new session on the host this device used last, not the one another device used', async () => {
+    cacheWorkbenchSession({ host_id: 'h1', workspace_id: 'w1' })
+    rememberHostLocation({ host_id: 'h2', workspace_id: 'w9' })
+    await renderPage()
+    fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: '新建' }))
+    expect(navigate).toHaveBeenLastCalledWith('/h/h2?new=1')
+    resetWorkbenchSessionCache()
   })
 
   it('starts a new session on the filtered host, else the first reachable one', async () => {
