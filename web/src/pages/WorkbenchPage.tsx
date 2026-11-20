@@ -1238,8 +1238,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} ${uiMode ? 'workbench-ui' : ''} ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
     <h1 className="workbench-title">{host?.name || '工作台'}</h1>
-    {/* 手机 Web UI 没有顶栏：会话自己的标题栏带返回，Agent 计数照常同步到应用图标。 */}
-    {mobile && uiMode && <AgentBadgeSync/>}
+    {/* 手机顶栏不放 Agent 总览入口，计数照常同步到应用图标。 */}
+    {mobile && <AgentBadgeSync/>}
     {mobile ? !uiMode && <header className="mobile-topbar mobile-topbar-shell" aria-label="工作台导航">
       <button className="mobile-location" aria-label="切换工作区或终端" aria-haspopup="dialog" onClick={() => setSwitcherOpen(true)}>
         <span className={`mobile-menu-wrap${otherPaneBlocked ? ' mobile-menu-blocked' : ''}`}><Menu size={18}/></span>
@@ -1257,7 +1257,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         return next
       })}><Keyboard size={18}/></Button>
       <button type="button" ref={mobileToolsTrigger} className="button tool-button" aria-label="终端工具" data-terminal-controls-trigger aria-expanded={mobileToolsOpen} onClick={() => setMobileToolsOpen((value) => !value)}><MoreHorizontal size={20}/></button>
-      <AgentOverviewLink compact className="tool-button mobile-shell-hidden"/>
       <Button className="tool-button" aria-label="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={18}/></Button>
     </header> : <header className="hostbar" aria-label="主机导航">
       <button className="hostbar-home" aria-label="返回主机列表" data-tooltip="管理主机" onClick={() => navigate('/')}><BrandIcon/><span>herdrx</span></button>

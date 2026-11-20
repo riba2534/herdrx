@@ -330,8 +330,8 @@ describe('Web UI mode', () => {
     const topbar = await screen.findByRole('banner', { name: '工作台导航' })
     expect(within(topbar).getByRole('button', { name: '终端工具' })).toBeInTheDocument()
     expect(within(topbar).getByRole('switch', { name: '对话视图' })).toBeInTheDocument()
-    // Shell 模式的顶栏放不下 Agent 总览：入口移到切换面板（链接保持挂载以同步应用角标）。
-    expect(within(topbar).getByRole('link', { name: 'Agent 总览', hidden: true })).toHaveClass('mobile-shell-hidden')
+    // Shell 模式的顶栏放不下 Agent 总览，入口在切换面板里。
+    expect(within(topbar).queryByRole('link', { name: /Agent 总览/, hidden: true })).not.toBeInTheDocument()
     fireEvent.click(within(topbar).getByRole('button', { name: '切换工作区或终端' }))
     expect(within(await screen.findByRole('dialog', { name: '切换工作区或终端' })).getByRole('link', { name: 'Agent 总览' })).toHaveAttribute('href', '/agents')
   })

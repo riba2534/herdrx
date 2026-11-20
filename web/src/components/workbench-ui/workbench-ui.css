@@ -16,9 +16,7 @@
 .mobile-topbar > .mode-switch > button { min-width: 44px; height: 44px; padding: 0 7px; border: 0; border-radius: 0; font-size: 13px; }
 .mobile-topbar > .mode-switch > button[aria-checked="true"] { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 -2px var(--accent); }
 .workbench-short .mobile-topbar > .mode-switch > button { min-width: 32px; height: 32px; }
-/* Shell 模式的手机顶栏放不下 Agent 总览：入口移到切换面板；链接保持挂载，继续同步应用图标角标。
-   极窄屏（< 340px）再收起连接圆点，断线时终端里另有提示。 */
-.mobile-topbar > .mobile-shell-hidden { display: none; }
+/* 极窄屏（< 340px）收起连接圆点，断线时终端里另有提示。 */
 @media (max-width: 339px) { .mobile-topbar-shell > .connection { display: none; } }
 .console-segmented { --seg-track: var(--console-raised); --seg-selected: var(--console-card); --seg-selected-border: var(--console-line); --seg-fg: var(--console-text-2); --seg-fg-active: var(--console-text); --seg-focus: var(--console-info); --seg-height: 30px; --seg-pad: 14px; justify-self: start; }
 .console-segmented > button { font-size: 13px; }
