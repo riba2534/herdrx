@@ -10,7 +10,11 @@ import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwrig
 import { chooseOption, enterShellMode } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
-const host = { id: 'display-test', name: '测试主机', transport: 'ssh' }
+// A busy machine can take longer than expect's default 5s to show the first frame.
+const FIRST_FRAME_TIMEOUT_MS = 15000
+// Keep in step with RESIZE_SETTLE_MS in web/src/components/TerminalPane.tsx.
+const RESIZE_SETTLE_MS = 250
+const host ={ id: 'display-test', name: '测试主机', transport: 'ssh' }
 const snapshot = {
   protocol: 1, version: 'test', focused_workspace_id: 'w1', focused_tab_id: 't1', focused_pane_id: 'p1',
   workspaces: [{ workspace_id: 'w1', active_tab_id: 't1', label: '显示与交互测试', number: 1, pane_count: 2, tab_count: 1, agent_status: 'working' }],
@@ -149,9 +153,21 @@ async function fixture(browser, options, fixtureSnapshot = snapshot, storedDispl
     if (!localStorage.getItem('herdrx.terminal-display.v3')) localStorage.setItem('herdrx.terminal-display.v3', JSON.stringify(profile))
   }, storedDisplay)
   await page.goto(base + '/h/display-test')
-  await expect(page.locator('.xterm-rows').first()).toContainText('Terminal')
-  await expect(page.locator('.terminal-pane').first()).toHaveAttribute('data-terminal-status', '可输入')
+  await expect(page.locator('.xterm-rows').first()).toContainText('Terminal', { timeout: FIRST_FRAME_TIMEOUT_MS })
+  await expect(page.locator('.terminal-pane').first()).toHaveAttribute('data-terminal-status', '可输入', { timeout: FIRST_FRAME_TIMEOUT_MS })
   return { context, page, messages, errors, closePane: (paneID, reason) => closePane(paneID, reason) }
+}
+
+// Returns the count once it has not changed for quietMs; fails if it is still changing after limitMs.
+async function settledCount(page, count, { quietMs = 2 * RESIZE_SETTLE_MS, limitMs = 10000 } = {}) {
+  const started = Date.now()
+  let last = count(), changed = Date.now()
+  while (Date.now() - changed < quietMs) {
+    assert.ok(Date.now() - started < limitMs, `count still changing after ${limitMs}ms`)
+    await page.waitForTimeout(50)
+    if (count() !== last) { last = count(); changed = Date.now() }
+  }
+  return last
 }
 
 async function assertTerminalRecovery(f, paneID, index = 0) {
@@ -470,7 +486,9 @@ try {
       await tree.context.close()
       // The Agent section owns the sidebar's remaining row; capping it leaves a
       // dead band above the footer and hides most of the list.
+      // The sidebar lists only the current workspace's Agents, so open on theirs.
       const stress = structuredClone(treeSnapshot)
+      stress.focused_workspace_id = 'w-parent'
       stress.agents = Array.from({ length: 24 }, (_, i) => ({ pane_id: `sp${i}`, workspace_id: 'w-parent', tab_id: 't1', agent: 'codex', agent_status: 'idle', name: `agent-${i}` }))
       const density = await fixture(browser, { viewport: { width: 1440, height: 900 } }, stress)
       const band = await density.page.evaluate(() => {
@@ -704,8 +722,8 @@ try {
       const rows = async () => { const m = await metrics(reflow.page); return Math.round(m.screenHeight / m.rowHeight) }
       const composerInput = reflow.page.getByRole('textbox', { name: '本地输入内容' })
       await composerInput.focus()
-      await reflow.page.waitForTimeout(400)
-      const beforeKeyboard = resizesNow()
+      // The keybar step above sends its restore resize after the settle delay; count from after it.
+      const beforeKeyboard = await settledCount(reflow.page, resizesNow)
       const rowsBefore = await rows()
       await reflow.page.evaluate(() => {
         Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 420 })

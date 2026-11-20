@@ -309,6 +309,16 @@ describe('workbench session restore', () => {
     await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta'))
     expect(vi.mocked(api.saveWorkbenchSession).mock.calls.every(([payload]) => payload.workspace_id !== 'w1')).toBe(true)
   })
+
+  it('falls back to the first workspace when Herdr focuses one that is gone', async () => {
+    snapshot.focused_workspace_id = 'w-gone'
+    snapshot.focused_tab_id = 'w-gone:t1'
+    snapshot.focused_pane_id = 'w-gone:p1'
+    render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('alpha'))
+    expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('workbench sidebar context menus', () => {
