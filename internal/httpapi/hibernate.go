@@ -694,6 +694,7 @@ const (
 	hibernationKeep hibernationAction = iota
 	hibernationPut
 	hibernationDelete
+	hibernationSupersede // 删掉，pane 编号已归另一个终端
 )
 
 // hibernationNext 是一行休眠记录对照 pane 现状的去向。running 只在 Herdr 还报着 Agent 时才查过：
@@ -703,7 +704,7 @@ func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.
 		if pane == nil {
 			return row, hibernationKeep
 		}
-		return row, hibernationDelete // 同一编号又出现的 pane 是另一个终端
+		return row, hibernationSupersede // Herdr 重启后会从现存最大的 workspace 往后编号，同一编号又出现的 pane 是另一个终端
 	}
 	if pane == nil {
 		return row, hibernationDelete
@@ -718,7 +719,7 @@ func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.
 	if pane.TerminalID != row.TerminalID {
 		// Herdr 重启后 pane 换了终端：shell 还在同一目录才算同一个。
 		if pane.CWD == "" || pane.CWD != row.CWD {
-			return row, hibernationDelete
+			return row, hibernationSupersede
 		}
 		row.TerminalID = pane.TerminalID
 		action = hibernationPut
@@ -765,9 +766,14 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 	}
 	next, action := hibernationNext(current, pane, agent, running, time.Now())
 	switch action {
-	case hibernationDelete:
+	case hibernationDelete, hibernationSupersede:
 		if err := a.store.DeleteAgentHibernation(ctx, row.HostID, row.PaneID); err != nil {
 			return true
+		}
+		// 记下被顶掉的会话，免得它从「终端已关闭的会话」里无声消失。
+		if action == hibernationSupersede {
+			encoded, _ := json.Marshal(map[string]any{"pane_id": current.PaneID, "session_id": current.SessionID, "result": "superseded"})
+			a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
 		}
 		return false
 	case hibernationPut:

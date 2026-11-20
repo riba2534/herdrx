@@ -433,22 +433,22 @@ func TestHibernationNextFollowsThePane(t *testing.T) {
 		"failed exit did finish":  {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, "exit_timeout" }), pane: shell, state: store.HibernationHibernated, action: hibernationPut},
 		"settled":                 {row: base, pane: shell, state: store.HibernationHibernated, action: hibernationKeep},
 		"herdr restarted":         {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, state: store.HibernationHibernated, term: "term_2", action: hibernationPut},
-		"new shell elsewhere":     {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/other"}, action: hibernationDelete},
-		"new shell without a cwd": {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2"}, action: hibernationDelete},
+		"new shell elsewhere":     {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/other"}, action: hibernationSupersede},
+		"new shell without a cwd": {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2"}, action: hibernationSupersede},
 		"wake never finished": {row: with(func(r *store.AgentHibernation) {
 			r.State, r.UpdatedAt = store.HibernationWaking, now.Add(-3*time.Minute)
 		}), pane: shell, state: store.HibernationWakeFailed, code: "wake_timeout", action: hibernationPut},
 		"waking": {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationWaking }), pane: shell, state: store.HibernationWaking, action: hibernationKeep},
 		"pane closed with claude": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }),
 			state: store.HibernationFailed, code: hibernationPaneClosed, action: hibernationKeep},
-		"closed pane id reused": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }), pane: shell, action: hibernationDelete},
+		"closed pane id reused": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }), pane: shell, action: hibernationSupersede},
 	} {
 		next, action := hibernationNext(test.row, test.pane, test.agent, test.running, now)
 		if action != test.action {
 			t.Errorf("%s: action %d", name, action)
 			continue
 		}
-		if action == hibernationDelete {
+		if action == hibernationDelete || action == hibernationSupersede {
 			continue
 		}
 		term := test.term
@@ -705,6 +705,41 @@ func TestHibernatePaneRecordsAPaneThatClosedWithClaude(t *testing.T) {
 	f.api.hibernateHost(ctx, newHibernationState(), hosts[0], time.Now())
 	if row, err := f.row(t); err != nil || row.ErrorCode != hibernationPaneClosed {
 		t.Fatalf("after a visit: row %+v, %v", row, err)
+	}
+	if got := len(f.endpoint.inputs()); got != 2 {
+		t.Fatalf("typed %v", f.endpoint.inputs())
+	}
+}
+
+// Herdr numbers workspaces from the highest one left when it restarts, so a closed pane's id can come back on
+// another terminal. The record goes, and the audit names the session it held.
+func TestAClosedPaneWhoseIDComesBackIsAuditedAsSuperseded(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.exitTo = "closed"
+	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
+		t.Fatalf("outcome %q", got)
+	}
+	f.endpoint.mu.Lock()
+	f.endpoint.closed, f.endpoint.running, f.endpoint.screen = false, false, hibernateTestPrompt
+	f.endpoint.snapshot.Panes = []herdr.Pane{{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1", TerminalID: "term_9", CWD: "/srv/proj"}}
+	f.endpoint.mu.Unlock()
+	ctx := context.Background()
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := f.db.HibernationHosts(ctx)
+	if err != nil || len(hosts) != 1 {
+		t.Fatalf("hosts %+v, %v", hosts, err)
+	}
+	f.api.hibernateHost(ctx, newHibernationState(), hosts[0], time.Now())
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	audits := f.audits(t)
+	if len(audits) != 2 || !strings.Contains(string(audits[0].Details), `"result":"superseded"`) || !strings.Contains(string(audits[0].Details), `"session_id":"`+hibernateTestSession+`"`) ||
+		!strings.Contains(string(audits[0].Details), `"pane_id":"w1:p2"`) {
+		t.Fatalf("audits %+v", audits)
 	}
 	if got := len(f.endpoint.inputs()); got != 2 {
 		t.Fatalf("typed %v", f.endpoint.inputs())
