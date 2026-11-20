@@ -598,7 +598,7 @@ func runServe(args []string, stdout, stderr io.Writer, env Environment, defaultC
 		ipcServer.SetRemoteStatus(true, nil)
 
 		go func() {
-			runErr := agent.RunWithUpdater(ctx, cleanCfgPath, logger, store)
+			runErr := agent.RunWithUpdater(ctx, cleanCfgPath, logger, store, &ipcServer.wake)
 			if runErr != nil && ctx.Err() == nil {
 				logger.Error("remote listener failed", "error", runErr)
 				ipcServer.SetRemoteStatus(false, runErr)

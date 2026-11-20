@@ -75,6 +75,7 @@ type IPCServer struct {
 	formalServer         *tunnel.PermanentTailcatServer
 	formalClientNode     string
 	twoPhaseState        *tunnel.TwoPhaseState
+	wake                 agent.WakeRelay // 两种受控端监听共用：herdrx wake 经它找工作台连接
 	mu                   sync.Mutex
 }
 
@@ -293,6 +294,7 @@ func (s *IPCServer) formalStarter(hostSigner ssh.Signer) func(key.NodePublic) (s
 			freshCfg.HerdrBin,
 			formalNode,
 			regionFromConfig(freshCfg),
+			&s.wake,
 		)
 		if fErr != nil {
 			// Construction failed: leave any already-reserved endpoint running.
@@ -355,6 +357,7 @@ func (s *IPCServer) restoreFromStore() error {
 			cfg.HerdrBin,
 			formalNode,
 			regionFromConfig(cfg),
+			&s.wake,
 		)
 		if ferr != nil {
 			return fmt.Errorf("restore permanent formal server: %w", ferr)

@@ -229,7 +229,7 @@ func TestTwoPhaseProtocol_LiveDERPEndToEnd(t *testing.T) {
 	var formalServer *PermanentTailcatServer
 	ephemServer.StartFormalServer = func(formalNode key.NodePublic) (string, error) {
 		var sErr error
-		formalServer, sErr = StartPermanentServer(agentNodeKey, agentPSK, state, "agent-01", agentHostSigner, "", formalNode, reg)
+		formalServer, sErr = StartPermanentServer(agentNodeKey, agentPSK, state, "agent-01", agentHostSigner, "", formalNode, reg, nil)
 		if sErr != nil {
 			return "", sErr
 		}

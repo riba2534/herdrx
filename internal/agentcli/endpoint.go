@@ -166,7 +166,7 @@ func (s *IPCServer) refreshEndpoint(region *tailcfg.DERPRegion, probes ...key.No
 		if current != nil {
 			_ = current.Close()
 		}
-		server, startErr := tunnel.StartPermanentServer(updated.Node.Private, updated.FormalPSK(), s.twoPhaseState, updated.SetupID, signer, updated.HerdrBin, allowed, regionFromConfig(updated))
+		server, startErr := tunnel.StartPermanentServer(updated.Node.Private, updated.FormalPSK(), s.twoPhaseState, updated.SetupID, signer, updated.HerdrBin, allowed, regionFromConfig(updated), &s.wake)
 		if startErr != nil {
 			return refreshEndpointResult{}, fmt.Errorf("new endpoint configuration was saved but listener startup failed; rerun herdrx connect --refresh-endpoint: %w", startErr)
 		}

@@ -15,10 +15,10 @@ import (
 )
 
 func Run(ctx context.Context, configPath string, logger *slog.Logger) error {
-	return RunWithUpdater(ctx, configPath, logger, nil)
+	return RunWithUpdater(ctx, configPath, logger, nil, nil)
 }
 
-func RunWithUpdater(ctx context.Context, configPath string, logger *slog.Logger, updater ConfigUpdater) error {
+func RunWithUpdater(ctx context.Context, configPath string, logger *slog.Logger, updater ConfigUpdater, wake *WakeRelay) error {
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
@@ -37,6 +37,7 @@ func RunWithUpdater(ctx context.Context, configPath string, logger *slog.Logger,
 	if updater != nil {
 		sshServer.SetUpdater(updater)
 	}
+	sshServer.SetWakeRelay(wake)
 	server := &tailcat.Server{
 		Key:            agentConfig.Node.Private,
 		AllowedClients: []key.NodePublic{allowed},

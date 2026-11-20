@@ -242,7 +242,7 @@ func TestTailcatEnrollment_EndToEndWithLocalDERP(t *testing.T) {
 	var formalServer *tunnel.PermanentTailcatServer
 	starter := func(formalNode key.NodePublic) (string, error) {
 		var sErr error
-		formalServer, sErr = tunnel.StartPermanentServer(agentNodeKey, agentPSK, state, "agent-e2e-node", agentHostSigner, "", formalNode, reg)
+		formalServer, sErr = tunnel.StartPermanentServer(agentNodeKey, agentPSK, state, "agent-e2e-node", agentHostSigner, "", formalNode, reg, nil)
 		if sErr != nil {
 			return "", sErr
 		}

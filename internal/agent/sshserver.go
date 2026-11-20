@@ -27,10 +27,15 @@ type SSHServer struct {
 	configPath string
 	config     *ssh.ServerConfig
 	updater    ConfigUpdater
+	wake       *WakeRelay
 }
 
 func (s *SSHServer) SetUpdater(updater ConfigUpdater) {
 	s.updater = updater
+}
+
+func (s *SSHServer) SetWakeRelay(wake *WakeRelay) {
+	s.wake = wake
 }
 
 func NewSSHServer(configPath string, agentConfig Config) (*SSHServer, error) {
@@ -77,10 +82,10 @@ func (s *SSHServer) Handle(connection net.Conn) {
 	done := make(chan struct{})
 	defer close(done)
 	go s.watchRevocation(done, serverConn)
-	go ssh.DiscardRequests(requests)
 
 	// 角色严格取自认证时刻写入 Permissions 的扩展字段，不再猜测认证后磁盘状态
 	isPairedAtAuth := (serverConn.Permissions != nil && serverConn.Permissions.Extensions["role"] == "paired")
+	go s.handleRequests(serverConn, requests, isPairedAtAuth)
 
 	for newChannel := range channels {
 		switch newChannel.ChannelType() {
@@ -90,6 +95,25 @@ func (s *SSHServer) Handle(connection net.Conn) {
 			go s.handleStreamLocal(newChannel, isPairedAtAuth)
 		default:
 			_ = newChannel.Reject(ssh.UnknownChannelType, "channel type is not allowed")
+		}
+	}
+}
+
+// handleRequests 只认已配对连接的唤醒登记，其余请求一律拒绝。
+func (s *SSHServer) handleRequests(connection *ssh.ServerConn, requests <-chan *ssh.Request, isPairedAtAuth bool) {
+	var unregister func()
+	defer func() {
+		if unregister != nil {
+			unregister()
+		}
+	}()
+	for request := range requests {
+		ok := request.Type == WakeRegisterRequest && isPairedAtAuth && s.wake != nil
+		if ok && unregister == nil {
+			unregister = s.wake.Register(connection)
+		}
+		if request.WantReply {
+			_ = request.Reply(ok, nil)
 		}
 	}
 }
