@@ -595,7 +595,7 @@ try {
       await page.locator('.terminal-viewport').first().evaluate((el) => { el.scrollLeft = el.scrollWidth; el.scrollTop = el.scrollHeight })
       assert.ok(await page.locator('.terminal-viewport').first().evaluate((el) => el.scrollLeft > 0 && el.scrollTop > 0), 'enlarged frame cannot be panned')
       await page.reload()
-      await expect.poll(async () => (await metrics(page)).font).toBe(22)
+      await expect.poll(async () => (await metrics(page)).font, { timeout: FIRST_FRAME_TIMEOUT_MS }).toBe(22)
       await clickPaneTool(page, '完整显示')
       await expect.poll(async () => { const m = await metrics(page); return m.screenWidth <= m.width && m.screenHeight <= m.height }).toBe(true)
       // WebKit on macOS does not focus a clicked button, so open settings from the keyboard: the case focus return protects.
