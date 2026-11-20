@@ -24,7 +24,8 @@ type AgentLaunch struct {
 }
 
 func (s *Store) RecordAgentLaunch(ctx context.Context, launch AgentLaunch) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_launches(host_id,session_id,pane_id,terminal_id,launcher,bypass,created_at) VALUES(?,?,?,?,?,?,?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_launches(host_id,session_id,pane_id,terminal_id,launcher,bypass,created_at) VALUES(?,?,?,?,?,?,?)
+ON CONFLICT(host_id,session_id) DO UPDATE SET pane_id=excluded.pane_id,terminal_id=excluded.terminal_id,launcher=excluded.launcher,bypass=excluded.bypass,created_at=excluded.created_at`,
 		launch.HostID, launch.SessionID, launch.PaneID, launch.TerminalID, launch.Launcher, launch.Bypass, now())
 	return err
 }
