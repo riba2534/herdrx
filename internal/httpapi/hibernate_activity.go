@@ -90,7 +90,7 @@ func (a *API) hibernationActivity(ctx context.Context, state *hibernationState, 
 	}
 	reader, ok := herdr.AsClaudeLogEndpoint(endpoint)
 	if !ok {
-		return "log_unsupported", now.Add(hibernationBackoff)
+		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_unsupported"), now.Add(hibernationBackoff)
 	}
 	// 和对话视图一样按前台 cwd 找项目目录。
 	cwd := strings.TrimSpace(pane.ForegroundCWD)
@@ -102,11 +102,11 @@ func (a *API) hibernationActivity(ctx context.Context, state *hibernationState, 
 	cancel()
 	switch {
 	case errors.Is(err, herdr.ErrClaudeLogUnsupported):
-		return "log_unsupported", now.Add(hibernationBackoff)
+		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_unsupported"), now.Add(hibernationBackoff)
 	case errors.Is(err, herdr.ErrClaudeLogMissing):
-		return "log_missing", now.Add(hibernationBackoff) // 没有记录的会话 --resume 不回来
+		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_missing"), now.Add(hibernationBackoff) // 没有记录的会话 --resume 不回来
 	case err != nil:
-		return "read_failed", now.Add(hibernationBackoff)
+		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "read_failed"), now.Add(hibernationBackoff)
 	case !done:
 		return "scanning", time.Time{}
 	}
@@ -123,4 +123,11 @@ func (a *API) hibernationActivity(ctx context.Context, state *hibernationState, 
 	encoded, _ := json.Marshal(details)
 	a.store.Audit(ctx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
 	return details["result"].(string), until
+}
+
+// auditLogUnavailable 记下因为拿不到会话记录而跳过，原样返回原因。跳过的会话进退避，一个退避周期最多一条。
+func (a *API) auditLogUnavailable(ctx context.Context, host store.Host, paneID, sessionID, reason string) string {
+	encoded, _ := json.Marshal(map[string]any{"pane_id": paneID, "session_id": sessionID, "result": "log_unavailable", "error_code": reason})
+	a.store.Audit(ctx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
+	return reason
 }
