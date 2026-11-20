@@ -29,6 +29,8 @@ type GeminiDocument struct {
 	ProjectHash string
 	StartTime   string
 	Records     []Record
+	// Offsets[i] 是 Records[i] 所属消息第一次出现的那一行在文件里的字节位置；整份文档模式是 base。
+	Offsets []int64
 }
 
 // GeminiSessionRel 报告相对路径是不是 `<项目目录>/chats/[<parentId>/]session-*.json[l]`。
@@ -82,14 +84,19 @@ func DecodeGeminiAt(rel string, data []byte, base int64, sessionID string) Gemin
 		parsed.SessionID = geminiFileStem(rel)
 	}
 	records := make([]Record, 0, len(parsed.messages))
+	offsets := make([]int64, 0, len(parsed.messages))
 	for _, message := range parsed.messages {
 		id := extractString(message.fields["id"])
 		if id == "" {
 			id = parsed.SessionID + ":" + message.anon
 		}
-		records = append(records, geminiRecords(id, message.fields)...)
+		produced := geminiRecords(id, message.fields)
+		records = append(records, produced...)
+		for range produced {
+			offsets = append(offsets, message.line)
+		}
 	}
-	return GeminiDocument{SessionID: parsed.SessionID, ProjectHash: parsed.ProjectHash, StartTime: parsed.StartTime, Records: records}
+	return GeminiDocument{SessionID: parsed.SessionID, ProjectHash: parsed.ProjectHash, StartTime: parsed.StartTime, Records: records, Offsets: offsets}
 }
 
 func geminiFileStem(rel string) string {
@@ -111,6 +118,7 @@ func geminiFileStem(rel string) string {
 type geminiMessage struct {
 	// anon 只在消息自身没有 id 时使用，见 DecodeGeminiAt。
 	anon   string
+	line   int64 // 消息第一次出现的那一行的字节位置
 	fields map[string]any
 }
 
@@ -145,7 +153,7 @@ func geminiMessages(data []byte, base int64) geminiParsed {
 					parsed.header(document)
 					// 整份文档总是完整读入，下标在同一份文档里稳定。
 					for index, message := range geminiMessageMaps(messages) {
-						parsed.messages = append(parsed.messages, geminiMessage{anon: "#" + strconv.Itoa(index), fields: message})
+						parsed.messages = append(parsed.messages, geminiMessage{anon: "#" + strconv.Itoa(index), line: base, fields: message})
 					}
 					return parsed
 				}
@@ -168,12 +176,13 @@ func geminiMessageMaps(values []any) []map[string]any {
 type geminiReplay struct {
 	order []string
 	byID  map[string]map[string]any
-	// line 是当前行在文件里的绝对字节位置，给没有 id 的消息命名。
-	line string
+	// line 是当前行在文件里的绝对字节位置，给没有 id 的消息命名，也记成消息第一次出现的位置。
+	line  int64
+	since map[string]int64
 }
 
 func replayGemini(data []byte, base int64) geminiParsed {
-	replay := geminiReplay{byID: map[string]map[string]any{}}
+	replay := geminiReplay{byID: map[string]map[string]any{}, since: map[string]int64{}}
 	var parsed geminiParsed
 	offset := base
 	for {
@@ -181,7 +190,7 @@ func replayGemini(data []byte, base int64) geminiParsed {
 		if end < 0 {
 			break
 		}
-		replay.line = "@" + strconv.FormatInt(offset, 10)
+		replay.line = offset
 		record := parseJSONObject(string(data[:end]))
 		offset += int64(end) + 1
 		data = data[end+1:]
@@ -206,7 +215,7 @@ func replayGemini(data []byte, base int64) geminiParsed {
 	}
 	for _, id := range replay.order {
 		if message := replay.byID[id]; message != nil {
-			parsed.messages = append(parsed.messages, geminiMessage{anon: id, fields: message})
+			parsed.messages = append(parsed.messages, geminiMessage{anon: id, line: replay.since[id], fields: message})
 		}
 	}
 	return parsed
@@ -220,10 +229,11 @@ func (r *geminiReplay) upsert(message map[string]any, suffix string) {
 	}
 	id := extractString(message["id"])
 	if id == "" {
-		id = r.line + suffix
+		id = "@" + strconv.FormatInt(r.line, 10) + suffix
 	}
 	if _, ok := r.byID[id]; !ok {
 		r.order = append(r.order, id)
+		r.since[id] = r.line
 	}
 	r.byID[id] = message
 }
