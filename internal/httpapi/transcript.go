@@ -148,6 +148,7 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, http.StatusBadGateway, "transcript_unavailable", err.Error())
 		return
 	}
+	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
 	pane := findPane(snapshot.Panes, paneID)
 	if pane == nil {
 		writeError(writer, http.StatusNotFound, "pane_not_found", "pane not found")

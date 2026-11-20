@@ -665,6 +665,57 @@ func (a *API) reconcileHibernation(ctx context.Context, endpoint herdr.Endpoint,
 	return true
 }
 
+// hibernationOverlay 把休眠的会话放回快照：Claude 退出后 Herdr 只看到 shell，界面仍按原来的 Claude 会话显示，
+// 会话记录也按记下的会话编号读。返回副本，以及每个休眠 pane 的状态。
+func hibernationOverlay(snapshot herdr.Snapshot, rows map[string]store.AgentHibernation) (herdr.Snapshot, map[string]string) {
+	states := make(map[string]string)
+	if len(rows) == 0 {
+		return snapshot, states
+	}
+	snapshot.Panes = slices.Clone(snapshot.Panes)
+	snapshot.Agents = slices.Clone(snapshot.Agents)
+	for index := range snapshot.Panes {
+		pane := &snapshot.Panes[index]
+		row, ok := rows[pane.ID]
+		if !ok || row.State == store.HibernationFailed || row.TerminalID != pane.TerminalID {
+			continue
+		}
+		states[pane.ID] = row.State
+		// Claude 还没完全离开，或 Herdr 的状态晚一拍：沿用 Herdr 的报告。
+		if _, agent := hibernationTarget(snapshot, pane.ID); agent != nil || pane.Agent != "" {
+			continue
+		}
+		evidence := &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: row.SessionID}
+		pane.Agent, pane.AgentStatus, pane.AgentSession, pane.TerminalTitleStripped = "claude", row.AgentStatus, evidence, row.Title
+		snapshot.Agents = append(snapshot.Agents, herdr.Agent{Name: row.Name, Agent: "claude", AgentStatus: row.AgentStatus, PaneID: pane.ID, WorkspaceID: pane.WorkspaceID,
+			TabID: pane.TabID, CWD: row.CWD, StateChangeSeq: row.StateChangeSeq, AgentSession: evidence})
+	}
+	return snapshot, states
+}
+
+// overlayHibernations 读出主机的休眠记录叠到快照上；读不了数据库时原样返回 Herdr 的快照。
+func (a *API) overlayHibernations(ctx context.Context, hostID string, snapshot herdr.Snapshot) (herdr.Snapshot, map[string]string) {
+	rows, err := a.store.AgentHibernations(ctx, hostID)
+	if err != nil {
+		a.logger.Warn("load hibernations", "error", err, "host_id", hostID)
+		return snapshot, map[string]string{}
+	}
+	return hibernationOverlay(snapshot, rows)
+}
+
+// hibernationStatus 是工作台快照里附带的休眠信息：主机是否开启、各 pane 的休眠状态、保持唤醒的 pane。
+func (a *API) hibernationStatus(ctx context.Context, ownerID, hostID string, states map[string]string) map[string]any {
+	settings, err := a.store.HibernationSettings(ctx, ownerID, hostID)
+	keepAwake := []string{}
+	if panes, keepErr := a.store.KeepAwakePanes(ctx, hostID); keepErr == nil {
+		for paneID := range panes {
+			keepAwake = append(keepAwake, paneID)
+		}
+		slices.Sort(keepAwake)
+	}
+	return map[string]any{"enabled": err == nil && settings.Enabled, "panes": states, "keep_awake": keepAwake}
+}
+
 // paneHibernated：这个 pane 的 Claude 已经或正在退出，发往它的 Claude 输入要拦住。读不了数据库时也拦。
 func (a *API) paneHibernated(ctx context.Context, hostID, paneID string) bool {
 	row, err := a.store.AgentHibernation(ctx, hostID, paneID)

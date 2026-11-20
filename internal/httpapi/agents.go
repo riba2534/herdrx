@@ -40,6 +40,7 @@ type agentOverviewItem struct {
 	Attention      string `json:"attention"`
 	StateChangeSeq int64  `json:"state_change_seq"`
 	CWD            string `json:"cwd,omitempty"`
+	Hibernation    string `json:"hibernation,omitempty"` // Hibernation state; empty while Claude runs.
 
 	activeAt                   time.Time
 	workspaceNumber, tabNumber int
@@ -144,6 +145,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		}
 		return result, nil, nil
 	}
+	snapshot, states := a.overlayHibernations(ctx, host.ID, snapshot)
 	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
 		panes[pane.ID] = pane
@@ -164,6 +166,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 	activeAt := a.agentActivity.observe(host.ID, snapshot.Agents, now)
 	for index := range items {
 		items[index].activeAt = activeAt[items[index].PaneID]
+		items[index].Hibernation = states[items[index].PaneID]
 	}
 	return result, items, hostTerminalItems(host, snapshot)
 }

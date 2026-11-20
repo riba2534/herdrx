@@ -344,7 +344,8 @@ func (s *workbenchSession) sendSnapshot() error {
 	s.updateGeometrySnapshot(snapshot)
 	s.events.observe(snapshot)
 	s.refreshViewports()
-	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": snapshot, "seen": s.seenRounds(ctx), "at": time.Now().UTC()})
+	view, states := s.api.overlayHibernations(ctx, s.hostID, snapshot)
+	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.owner, s.hostID, states), "seen": s.seenRounds(ctx), "at": time.Now().UTC()})
 }
 
 // seenRounds maps each pane of this host to the state_change_seq the user last

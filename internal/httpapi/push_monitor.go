@@ -237,6 +237,8 @@ func (a *API) collectPushHost(ctx context.Context, job pushHostJob, state *pushP
 	if lease.check() != nil {
 		return nil
 	}
+	// A hibernated session keeps its last status instead of vanishing from the poll.
+	snapshot, _ = a.overlayHibernations(pollCtx, job.host.ID, snapshot)
 	now := state.now()
 	// Polling for push also timestamps activity while no overview is open.
 	a.agentActivity.observe(job.host.ID, snapshot.Agents, time.Now())

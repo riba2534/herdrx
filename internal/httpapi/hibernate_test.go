@@ -733,3 +733,97 @@ func TestWorkbenchInputToAHibernatedPaneIsRefused(t *testing.T) {
 		t.Fatalf("reply %v inputs %d", reply, endpoint.inputs.Load())
 	}
 }
+
+func TestHibernationOverlayShowsTheSessionThatLeft(t *testing.T) {
+	shell := herdr.Snapshot{
+		Panes: []herdr.Pane{
+			{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_2", CWD: "/srv/proj", TerminalTitleStripped: "zsh"},
+			{ID: "w1:p3", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_3"},
+			{ID: "w1:p4", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_4", Agent: "claude", AgentStatus: "idle"},
+			{ID: "w1:p5", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_5b"},
+		},
+		Agents: []herdr.Agent{{Agent: "claude", AgentStatus: "idle", PaneID: "w1:p4", StateChangeSeq: 3}},
+	}
+	row := func(pane, terminal, state string) store.AgentHibernation {
+		return store.AgentHibernation{PaneID: pane, TerminalID: terminal, SessionID: hibernateTestSession, CWD: "/srv/proj", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 7, State: state}
+	}
+	view, states := hibernationOverlay(shell, map[string]store.AgentHibernation{
+		"w1:p2": row("w1:p2", "term_2", store.HibernationHibernated),
+		"w1:p3": row("w1:p3", "term_3", store.HibernationFailed),
+		"w1:p4": row("w1:p4", "term_4", store.HibernationHibernating), // Claude is still on its way out.
+		"w1:p5": row("w1:p5", "term_5", store.HibernationHibernated),  // The terminal was replaced.
+	})
+	if !reflect.DeepEqual(states, map[string]string{"w1:p2": store.HibernationHibernated, "w1:p4": store.HibernationHibernating}) {
+		t.Fatalf("states %v", states)
+	}
+	evidence := &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession}
+	want := shell.Panes[0]
+	want.Agent, want.AgentStatus, want.AgentSession, want.TerminalTitleStripped = "claude", "done", evidence, "Fix login"
+	if !reflect.DeepEqual(view.Panes[0], want) || !reflect.DeepEqual(view.Panes[1:], shell.Panes[1:]) {
+		t.Fatalf("panes %+v", view.Panes)
+	}
+	agents := append(slices.Clone(shell.Agents), herdr.Agent{Name: "claude", Agent: "claude", AgentStatus: "done", PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", CWD: "/srv/proj", StateChangeSeq: 7, AgentSession: evidence})
+	if !reflect.DeepEqual(view.Agents, agents) {
+		t.Fatalf("agents %+v", view.Agents)
+	}
+	if shell.Panes[0].Agent != "" || len(shell.Agents) != 1 {
+		t.Fatal("the overlay changed Herdr's snapshot")
+	}
+}
+
+func TestHibernatedSessionsStayInTheOverviewAndSnapshot(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	f.endpoint.mu.Lock()
+	pane := &f.endpoint.snapshot.Panes[0]
+	f.endpoint.snapshot.Agents, pane.Agent, pane.AgentStatus, pane.AgentSession, pane.TerminalTitleStripped = nil, "", "", nil, "zsh"
+	f.endpoint.mu.Unlock()
+
+	overview := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)
+	agents := overview["agents"].([]any)
+	if len(agents) != 1 || len(overview["terminals"].([]any)) != 0 {
+		t.Fatalf("overview %v", overview)
+	}
+	if agent := agents[0].(map[string]any); agent["pane_id"] != "w1:p2" || agent["agent"] != "claude" || agent["title"] != "Fix login" || agent["hibernation"] != store.HibernationHibernated || agent["state_change_seq"] != float64(7) {
+		t.Fatalf("agent %v", agent)
+	}
+	snapshot := requestJSON(t, f.client, "GET", f.url("session-host", "/snapshot"), f.csrf, nil, 200)["snapshot"].(map[string]any)
+	if pane := snapshot["panes"].([]any)[0].(map[string]any); pane["agent"] != "claude" || pane["terminal_title_stripped"] != "Fix login" {
+		t.Fatalf("pane %v", pane)
+	}
+}
+
+func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
+	a, db, srv, client, admin := authFixture(t)
+	a.hosts.Close()
+	a.hosts = screenTestPool{&screenTestEndpoint{}}
+	owner := admin["user"].(map[string]any)["id"].(string)
+	if err := db.CreateHost(t.Context(), store.Host{ID: "hst_fixture", OwnerID: owner, Name: "Screen", Transport: "ssh", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetHibernationSettings(t.Context(), owner, "hst_fixture", hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetKeepAwake(t.Context(), owner, "hst_fixture", "p_fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", TerminalID: "term_fixture", SessionID: hibernateTestSession,
+		Title: "Fix login", AgentStatus: "idle", StateChangeSeq: 7, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"hibernate-browser-instance"}`)
+	defer ws.Close(websocket.StatusNormalClosure, "")
+	message := (&screenBrowser{t: t, ctx: ctx, ws: ws}).next("snapshot")
+	snapshot := message["snapshot"].(map[string]any)
+	if pane := snapshot["panes"].([]any)[0].(map[string]any); pane["agent"] != "claude" || pane["terminal_title_stripped"] != "Fix login" || len(snapshot["agents"].([]any)) != 1 {
+		t.Fatalf("snapshot %v", snapshot)
+	}
+	if want := map[string]any{"enabled": true, "panes": map[string]any{"p_fixture": store.HibernationHibernated}, "keep_awake": []any{"p_fixture"}}; !reflect.DeepEqual(message["hibernation"], want) {
+		t.Fatalf("hibernation %v", message["hibernation"])
+	}
+}

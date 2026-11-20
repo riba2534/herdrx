@@ -344,6 +344,7 @@ func (a *API) hostSnapshot(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusBadGateway, "herdr_unavailable", err.Error())
 		return
 	}
+	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
 	writeJSON(writer, http.StatusOK, map[string]any{"snapshot": snapshot})
 }
 
