@@ -270,7 +270,9 @@ describe('Web UI mode', () => {
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-view-mode', 'terminal'))
-    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+    // 只这一次用 Shell 打开：记在地址栏里，刷新还在，设备偏好不变。
+    expect(new URLSearchParams(window.location.search).get('mode')).toBe('shell')
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
   })
 
   it('marks a hibernated session and keeps a session awake from its menu', async () => {
@@ -343,9 +345,9 @@ describe('Web UI mode', () => {
     window.history.replaceState({ from: 'tasks' }, '', '/h/host?new=1')
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '新建会话' })).toBeInTheDocument()
-    expect(window.location.search).toBe('')
+    expect(window.location.search).toBe('?mode=ui')
     expect(window.history.state).toEqual({ from: 'tasks' })
-    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('ui')
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
   })
 
   it('gives a phone one session with a back button and a menu sheet instead of the Shell top bar', async () => {

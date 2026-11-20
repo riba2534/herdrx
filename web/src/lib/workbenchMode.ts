@@ -6,8 +6,9 @@ import { useSyncExternalStore } from 'react'
  * - `ui`（Web UI，默认）：结构化界面。Claude pane 显示对话、交互卡片和输入框，其他 pane 显示只读画面。
  * - `shell`（Web Shell）：原有的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动）。
  *
- * 选择按设备保存在 localStorage。地址栏的 `?mode=ui|shell` 只覆盖本次打开（便于分享链接和浏览器测试），
- * 不写入存储；用户在界面上切换时才持久化，并把地址栏里的覆盖去掉。切换模式不调用任何 Herdr 接口。
+ * 选择按设备保存在 localStorage。地址栏的 `?mode=ui|shell` 只覆盖本次打开（「打开」「在 Shell 中打开」、
+ * 新建页、分享链接和浏览器测试都用它），不写入存储；只有显式切换模式（ModeSwitch、「Shell 工作台」）才持久化，
+ * 并把地址栏里的覆盖去掉。切换模式不调用任何 Herdr 接口。
  */
 export type WorkbenchMode = 'ui' | 'shell'
 
@@ -56,6 +57,18 @@ export function writeWorkbenchMode(mode: WorkbenchMode) {
     url.searchParams.delete('mode')
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }
+  for (const listener of listeners) listener()
+}
+
+export function withWorkbenchMode(path: string, mode: WorkbenchMode) {
+  const url = new URL(path, window.location.origin)
+  url.searchParams.set('mode', mode)
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+/** 当前页这一次换成 mode 打开，不改设备偏好。 */
+export function openWorkbenchMode(mode: WorkbenchMode) {
+  window.history.replaceState(window.history.state, '', withWorkbenchMode(window.location.href, mode))
   for (const listener of listeners) listener()
 }
 

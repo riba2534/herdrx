@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_WORKBENCH_MODE, readWorkbenchMode, resetWorkbenchModeForTest, subscribeWorkbenchMode, WORKBENCH_MODE_STORAGE_KEY, writeWorkbenchMode } from './workbenchMode'
+import { DEFAULT_WORKBENCH_MODE, openWorkbenchMode, readWorkbenchMode, resetWorkbenchModeForTest, subscribeWorkbenchMode, withWorkbenchMode, WORKBENCH_MODE_STORAGE_KEY, writeWorkbenchMode } from './workbenchMode'
 
 afterEach(() => {
   localStorage.clear()
@@ -36,6 +36,20 @@ describe('workbench mode', () => {
     writeWorkbenchMode('ui')
     expect(window.location.search).toBe('?pane=w1%3Ap1')
     expect(readWorkbenchMode()).toBe('ui')
+  })
+
+  it('opens this visit in a mode through the address without storing it', () => {
+    window.history.replaceState({ from: 'tasks' }, '', '/h/demo?pane=w1%3Ap1')
+    let calls = 0
+    const off = subscribeWorkbenchMode(() => { calls++ })
+    openWorkbenchMode('shell')
+    off()
+    expect(window.location.search).toBe('?pane=w1%3Ap1&mode=shell')
+    expect(window.history.state).toEqual({ from: 'tasks' })
+    expect(readWorkbenchMode()).toBe('shell')
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
+    expect(calls).toBe(1)
+    expect(withWorkbenchMode('/h/demo?pane=w1%3Ap1', 'ui')).toBe('/h/demo?pane=w1%3Ap1&mode=ui')
   })
 
   it('notifies subscribers on change', () => {

@@ -34,7 +34,7 @@ import { api } from '../lib/api'
 import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
-import { readWorkbenchMode, useWorkbenchMode, writeWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
+import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
 import { navigate } from '../lib/navigation'
 import { usePaneDeepLink, workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { WorkbenchClient } from '../lib/workbench'
@@ -546,7 +546,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       if (url.searchParams.get('new') !== '1') return
       url.searchParams.delete('new')
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
-      if (readWorkbenchMode() !== 'ui') writeWorkbenchMode('ui')
+      if (readWorkbenchMode() !== 'ui') openWorkbenchMode('ui')
       setNewSessionWorkspace('')
       setNewSessionSeq((value) => value + 1)
       setNewSessionOpen(true)
@@ -1049,13 +1049,15 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const selectTab = (tab: Tab) => { const fromSwitcher = switcherOpen; userPickedLocation.current = true; setMobileToolsOpen(false); setWorkspaceID(tab.workspace_id); setTabID(tab.tab_id); setSwitcherOpen(false); afterSelectLocation(fromSwitcher) }
   const selectAgent = (agent: Agent) => { const fromSwitcher = switcherOpen; userPickedLocation.current = true; setMobileToolsOpen(false); setWorkspaceID(agent.workspace_id); setTabID(agent.tab_id); setPaneID(agent.pane_id); setSwitcherOpen(false); afterSelectLocation(fromSwitcher) }
 
-  const switchMode = (next: WorkbenchMode) => {
+  const enterMode = (next: WorkbenchMode, apply: (mode: WorkbenchMode) => void) => {
     if (next === mode) return
     setPrefix(false)
     setResizeMode(false)
     setMobileToolsOpen(false)
-    setMode(next)
+    apply(next)
   }
+  // 显式切换记成设备偏好；「在 Shell 中打开」只管这一次。
+  const switchMode = (next: WorkbenchMode) => enterMode(next, setMode)
   const goToLocation = (location: SessionLocation) => {
     userPickedLocation.current = true
     pendingLocation.current = { workspace_id: location.workspace_id, tab_id: location.tab_id, pane_id: location.pane_id, until: Date.now() + 10_000 }
@@ -1068,7 +1070,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     goToLocation(location)
     if (paneModeFor(location.pane_id) !== 'terminal') setPaneMode(location.pane_id, 'terminal')
     setNewSessionOpen(false)
-    switchMode('shell')
+    enterMode('shell', openWorkbenchMode)
   }
   // 打开休眠会话的终端视图就恢复它；恢复失败过的留给用户先看终端。
   const wakeIfHibernated = (targetPaneID: string) => {

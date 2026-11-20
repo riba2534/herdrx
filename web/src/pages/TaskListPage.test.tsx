@@ -119,18 +119,20 @@ describe('TaskListPage', () => {
     expect(screen.queryByText('跑发布')).not.toBeInTheDocument()
   })
 
-  it('opens a session in Web UI even after the last one was opened in Shell', async () => {
+  it('opens a session in the mode its entry names without changing the device preference', async () => {
     localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
     resetWorkbenchModeForTest()
     await renderPage()
     fireEvent.click(row('修登录'))
-    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1', { state: { from: 'tasks' } })
-    expect(readWorkbenchMode()).toBe('ui')
+    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1&mode=ui', { state: { from: 'tasks' } })
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
 
+    localStorage.removeItem(WORKBENCH_MODE_STORAGE_KEY)
+    resetWorkbenchModeForTest()
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在 Shell 中打开' }))
-    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3', { state: { from: 'tasks' } })
-    expect(readWorkbenchMode()).toBe('shell')
+    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&mode=shell', { state: { from: 'tasks' } })
+    expect(readWorkbenchMode()).toBe('ui')
   })
 
   it('renames and closes a session from its menu, closing only after confirmation', async () => {

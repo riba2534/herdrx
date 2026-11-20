@@ -14,7 +14,7 @@ import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
-import { writeWorkbenchMode } from '../lib/workbenchMode'
+import { withWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
 import { peekWorkbenchSession } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal } from '../types'
 import './TaskListPage.css'
@@ -142,9 +142,9 @@ export function TaskListPage() {
     setFilter(value)
   }
 
-  const go = (task: Task) => navigate(workbenchPaneURL(task.item.host_id, task.item.pane_id), { state: { from: 'tasks' } })
-  // 「打开」进对话，「在 Shell 中打开」进终端：上一次选了 Shell 不影响下一次打开。
-  const open = (task: Task) => { writeWorkbenchMode('ui'); go(task) }
+  // 「打开」进对话，「在 Shell 中打开」进终端：只管这一次，不改设备上记的模式。
+  const go = (task: Task, mode: WorkbenchMode) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id), mode), { state: { from: 'tasks' } })
+  const open = (task: Task) => go(task, 'ui')
 
   const run = (action: () => Promise<unknown>) => {
     setActionError('')
@@ -166,7 +166,7 @@ export function TaskListPage() {
     ]
     if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
     items.push(
-      { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => { writeWorkbenchMode('shell'); go(task) } },
+      { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, 'shell') },
       { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },
     )
     return items
