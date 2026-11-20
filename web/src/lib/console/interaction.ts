@@ -94,16 +94,21 @@ export function planShownOnScreen(plan: string, dialog: PaneDialog, preview: rea
 }
 
 const normalize = (value: string) => value.replace(/\s+/g, ' ').trim()
+// 提问框的页签行（`☐ 测试框架`、多题时的 `← ☐ … ✔ Submit →`），不属于题干。
+const TAB_LINE = /^\s*(?:←\s*)?[☐☒✔]/
 
 /**
- * 对话框当前页对应第几题；对不上时返回 -1。题干要完全一致（只规范化空白），题目选项的标签
- * 也要按顺序与屏幕上的前几项完全一致——差一点都不拿对话记录去套，卡片只用屏幕上的文字。
+ * 对话框当前页对应第几题；对不上时返回 -1。题目选项的标签要按顺序与屏幕上的前几项一致；读屏会把
+ * 长题干拆成标题和说明行，所以屏幕上页签行以外的每一行（去掉空白和 Markdown 符号）都要出现在
+ * 题干里。满足的必须恰好一题，否则卡片只用屏幕上的文字。
  */
 export function matchQuestion(dialog: PaneDialog, questions: readonly AskQuestion[]) {
-  const title = normalize(dialog.title || '')
-  return questions.findIndex((question) => normalize(question.question) === title
-    && question.options.length > 0
-    && question.options.every((option, position) => normalize(dialog.options[position]?.label || '') === normalize(option.label)))
+  const shown = [dialog.title || '', ...dialog.lines].filter((line) => !TAB_LINE.test(line)).map(squash).filter(Boolean)
+  if (!shown.length) return -1
+  const matches = questions.flatMap((question, position) => question.options.length > 0
+    && question.options.every((option, index) => normalize(dialog.options[index]?.label || '') === normalize(option.label))
+    && shown.every((line) => squash(question.question).includes(line)) ? [position] : [])
+  return matches.length === 1 ? matches[0] : -1
 }
 
 export type OptionRole = 'answer' | 'free' | 'chat'
@@ -125,6 +130,25 @@ export function questionOptions(dialog: PaneDialog, question?: AskQuestion): Opt
     const description = question?.options[position]?.description || option.description
     return { index: option.index, label: option.label, ...(description ? { description } : {}), role: optionRole(dialog, option.index) }
   })
+}
+
+export type QuestionView = { position: number; question?: AskQuestion; header?: string; title: string; lines: string[]; options: OptionView[] }
+
+/** 两张提问卡片共用：对上对话记录里的题就用它完整的题干和选项说明，否则用屏幕上的文字；作答编号始终取屏幕。 */
+export function questionView(dialog: PaneDialog, questions: readonly AskQuestion[] = []): QuestionView {
+  const position = matchQuestion(dialog, questions)
+  const question = position >= 0 ? questions[position] : undefined
+  const header = question?.header || dialog.header
+  // 单题的页签行只有 header 本身，已经显示成小标签。
+  const repeatsHeader = (line: string) => Boolean(header) && TAB_LINE.test(line) && squash(line.replace(TAB_LINE, '')) === squash(header || '')
+  return {
+    position,
+    question,
+    header,
+    title: question?.question || dialog.title || '',
+    lines: question ? [] : dialog.lines.filter((line) => !repeatsHeader(line)),
+    options: questionOptions(dialog, question),
+  }
 }
 
 /** 多题确认页上每题的回答：`● 问题` 下面跟 `→ 回答`。 */

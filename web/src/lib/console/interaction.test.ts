@@ -3,7 +3,7 @@ import type { ChatRecord } from '../structuredChatTypes'
 import type { PaneDialog } from '../../types'
 import { plainScreenLine } from '../ansiScreen'
 import { parseClaudeScreen } from './claudeScreen'
-import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, reviewAnswers } from './interaction'
+import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, questionView, reviewAnswers } from './interaction'
 import planDialogScreen from './__fixtures__/plan-dialog.text.txt?raw'
 
 const questions = [
@@ -62,6 +62,51 @@ describe('matchQuestion', () => {
     expect(matchQuestion(dialog('另一个标题', ['x']), questions.slice(0, 1))).toBe(-1)
     // 题干只是开头相同也不算。
     expect(matchQuestion(dialog('测试框架用哪个？', ['pytest', 'unittest']), questions)).toBe(-1)
+  })
+
+  it('takes a question the screen split over several lines', () => {
+    const report = { header: '报告格式', multiSelect: false, question: '报告生成后会交给后续的脚本读取。\n\n这次的报告要保存成哪种格式？', options: [{ label: 'json' }, { label: 'csv' }] }
+    // 读屏的标题只是最后一个带问号的行，其余行和页签行在 lines 里。
+    const split = { ...dialog('这次的报告要保存成哪种格式？', ['json', 'csv', 'Type something.']), lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] }
+    expect(matchQuestion(split, [report])).toBe(0)
+    // 屏幕上多出题干里没有的文字就不算。
+    expect(matchQuestion({ ...split, lines: ['☐ 报告格式', '另一段说明'] }, [report])).toBe(-1)
+  })
+
+  it('picks the question on screen among questions with the same options, and gives up when it cannot tell', () => {
+    const yesNo = [{ label: '是' }, { label: '否' }]
+    const same = [
+      { multiSelect: false, question: '要先备份数据吗？', options: yesNo },
+      { multiSelect: false, question: '完成后要发通知吗？', options: yesNo },
+    ]
+    expect(matchQuestion(dialog('完成后要发通知吗？', ['是', '否']), same)).toBe(1)
+    expect(matchQuestion(dialog('要删除临时文件吗？', ['是', '否']), same)).toBe(-1)
+    expect(matchQuestion(dialog('要先备份数据吗？', ['是', '否']), [same[0], same[0]])).toBe(-1)
+  })
+})
+
+describe('questionView', () => {
+  const report = { header: '报告格式', multiSelect: false, question: '报告生成后会交给后续的脚本读取。这次的报告要保存成哪种格式？', options: [{ label: 'json', description: '结构化，脚本直接读' }, { label: 'csv', description: '表格软件能打开' }] }
+  const split: PaneDialog = { ...dialog('这次的报告要保存成哪种格式？', ['json', 'csv', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4, lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] }
+
+  it('shows the whole question and its descriptions from the transcript once they match the screen', () => {
+    const view = questionView(split, [report])
+    expect(view).toMatchObject({ position: 0, question: report, header: '报告格式', title: report.question, lines: [] })
+    expect(view.options.map((option) => [option.index, option.description, option.role])).toEqual([[1, '结构化，脚本直接读', 'answer'], [2, '表格软件能打开', 'answer'], [3, undefined, 'free'], [4, undefined, 'chat']])
+  })
+
+  it('keeps the screen text and its lines when nothing matches', () => {
+    const view = questionView(split)
+    expect(view).toMatchObject({ position: -1, title: '这次的报告要保存成哪种格式？', lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] })
+    expect(view.question).toBeUndefined()
+    expect(view.header).toBeUndefined()
+  })
+
+  it('takes the header from the tab the screen highlights, and drops the tab line it repeats', () => {
+    expect(questionView({ ...split, header: '报告格式' })).toMatchObject({ header: '报告格式', lines: ['报告生成后会交给后续的脚本读取。'] })
+    // 多题的页签行还说明了一共几题，留着。
+    const tabs = '←  ☐ 测试框架  ☐ 类型注解  ✔ Submit  →'
+    expect(questionView({ ...split, header: '类型注解', lines: [tabs] })).toMatchObject({ header: '类型注解', lines: [tabs] })
   })
 })
 

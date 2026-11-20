@@ -92,6 +92,18 @@ describe('InteractionPanel', () => {
     expect(screen.getByRole('button', { name: /^要/ })).toBeEnabled()
   })
 
+  it('shows the whole question and its header when the screen splits the question over several lines', async () => {
+    const report = { header: '报告格式', multiSelect: false, question: '报告生成后会交给后续的脚本读取。这次的报告要保存成哪种格式？', options: [{ label: 'json', description: '结构化，脚本直接读' }, { label: 'csv', description: '表格软件能打开' }] }
+    shown = { fingerprint: 'fp-report', kind: 'question', title: '这次的报告要保存成哪种格式？', lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'], options: options(['json', 'csv', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }
+    mount({ records: ask('report', { questions: [report] }) })
+    await settle()
+    const card = screen.getByRole('group', { name: `Claude 在问：${report.question}` })
+    expect(card).toHaveTextContent('报告格式')
+    expect(card).not.toHaveTextContent('提问')
+    expect(card).not.toHaveTextContent('☐')
+    expect(screen.getByRole('button', { name: /^csv/ })).toHaveTextContent('表格软件能打开')
+  })
+
   it('answers with number keys unless the key belongs to a text field or an input method', async () => {
     shown = q1
     mount({ records: ask() })
@@ -343,10 +355,14 @@ describe('InteractionPanel', () => {
   })
 
   it('shows only the screen text when the question on screen is not the one in the transcript', async () => {
-    shown = { ...q1, title: '测试框架用哪个？', options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, ...q1.options.slice(1)] }
+    shown = { ...q1, title: '测试框架用哪个？', header: '测试框架', lines: ['☐ 测试框架', '项目里已经有一些旧测试。'], options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, ...q1.options.slice(1)] }
     mount({ records: ask() })
     await settle()
-    expect(screen.getByRole('group', { name: 'Claude 在问：测试框架用哪个？' })).toBeInTheDocument()
+    const card = screen.getByRole('group', { name: 'Claude 在问：测试框架用哪个？' })
+    expect(card).toHaveTextContent('项目里已经有一些旧测试。')
+    // header 小标签取读屏认出的当前页签，页签行本身不再重复显示。
+    expect(card.querySelector('.console-chip')).toHaveTextContent('测试框架')
+    expect(card).not.toHaveTextContent('☐')
     expect(screen.queryByText(/第 \d\/\d 题/)).toBeNull()
     expect(screen.getByRole('button', { name: /^pytest/ })).toHaveTextContent('屏幕上的说明')
     expect(screen.queryByText('使用 pytest 作为测试框架')).toBeNull()

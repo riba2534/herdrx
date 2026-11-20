@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { MessageSquareWarning, X } from 'lucide-react'
 import { APIError, api } from '../lib/api'
-import { optionRole } from '../lib/console/interaction'
+import { questionView } from '../lib/console/interaction'
 import { questionOptionLabels } from '../lib/labels'
 import type { PaneDialog } from '../types'
 import { Toast } from './Toast'
@@ -164,30 +164,36 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
 
   const toastNode = <Toast message={toast} onClear={() => setToast('')}/>
   if (!dialog || dialog.fingerprint === dismissed || dialog.fingerprint === answered) return toastNode
+  // Shell 模式只读屏：不传对话记录，题干、header 和选项说明都取屏幕。
+  const view = questionView(dialog)
   return <>
     <section className="dialog-card" role="group" aria-labelledby={titleID}>
       <header className="dialog-card-head">
         <MessageSquareWarning size={16} aria-hidden="true"/>
-        <strong id={titleID}>{dialog.title || '终端在等你选择'}</strong>
+        <strong id={titleID}>{view.title || '终端在等你选择'}</strong>
         <button type="button" className="dialog-card-close" aria-label="收起对话框卡片" onClick={close}><X size={14} aria-hidden="true"/></button>
       </header>
-      {dialog.lines.length > 0 && <div className="dialog-card-lines">{dialog.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
+      {view.header && <span className="dialog-card-chip">{view.header}</span>}
+      {view.lines.length > 0 && <div className="dialog-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
       <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
-        {dialog.options.map((option) => {
-          const role = optionRole(dialog, option.index)
-          const label = role === 'answer' ? option.label : questionOptionLabels[role]
+        {view.options.map((option, position) => {
+          const label = option.role === 'answer' ? option.label : questionOptionLabels[option.role]
+          const { selected } = dialog.options[position]
           return <div role="listitem" key={option.index}>
             <button
               type="button"
-              className={`dialog-card-option${option.selected ? ' dialog-card-option-selected' : ''}`}
+              className={`dialog-card-option${selected ? ' dialog-card-option-selected' : ''}`}
               data-tooltip={label}
               disabled={answering !== null}
               aria-busy={answering === option.index || undefined}
-              aria-describedby={option.selected ? `${titleID}-current` : undefined}
+              aria-describedby={selected ? `${titleID}-current` : undefined}
               onClick={() => void answer(option.index, label)}
             >
               <span className="dialog-card-index" aria-hidden="true">{option.index}</span>
-              <span className="dialog-card-label">{label}</span>
+              <span className="dialog-card-text">
+                <span className="dialog-card-label">{label}</span>
+                {option.description && <span className="dialog-card-description">{option.description}</span>}
+              </span>
             </button>
           </div>
         })}

@@ -1,6 +1,6 @@
 // Adapted from Cindy (https://github.com/makecindy/cindy, Apache-2.0) apps/desktop/src/renderer/components/new-chat/AskUserQuestionPrompt.tsx@19dad9c225
 import { MessageCircle, Pencil, SquareTerminal } from 'lucide-react'
-import { matchQuestion, questionOptions, type AskQuestion } from '../../lib/console/interaction'
+import { questionView, type AskQuestion } from '../../lib/console/interaction'
 import { questionOptionLabels } from '../../lib/labels'
 import { answeringAt, CardStatus, FreeTextEntry, KeyBadge, typingAt, type CardProps } from './cardParts'
 import { InteractionCardShell } from './InteractionCardShell'
@@ -21,14 +21,13 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
   draftScope: string
   onOpenShell?: () => void
 }) {
-  const position = matchQuestion(dialog, questions)
-  const question = position >= 0 ? questions[position] : undefined
-  const options = questionOptions(dialog, question)
+  const view = questionView(dialog, questions)
+  const { position, question, options } = view
   const free = options.find((option) => option.role === 'free')
   const chat = options.find((option) => option.role === 'chat')
   const typing = typingAt(session, free?.index)
   const multiple = Boolean(question?.multiSelect)
-  const title = question?.question || dialog.title || '终端在等你回答'
+  const title = view.title || '终端在等你回答'
   const page = questions.length > 1 && position >= 0 ? `第 ${position + 1}/${questions.length} 题` : ''
   const choose = (index: number) => void session.answer(index, { typing: index === free?.index })
   useDigitShortcuts(!collapsed && !session.busy && !typing && !multiple, options.map((option) => option.index), choose)
@@ -37,10 +36,10 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
     label={`Claude 在问：${title}`}
     collapsed={collapsed}
     onCollapsedChange={onCollapsedChange}
-    barTitle={`Claude 在等你回答：${question?.header || title}`}
+    barTitle={`Claude 在等你回答：${view.header || title}`}
     barMeta={page}
     header={<>
-      <span className="console-chip">{question?.header || '提问'}</span>
+      <span className="console-chip">{view.header || '提问'}</span>
       {page && <span className="console-card-page">{page}</span>}
     </>}
     pinned={!multiple && free && (typing
@@ -57,6 +56,7 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
       <CardStatus session={session}/>
     </>}
   >
+    {view.lines.length > 0 && <div className="console-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
     <p className="console-card-question">{title}</p>
     {multiple
       ? <MultiSelectNotice onOpenShell={onOpenShell}/>

@@ -57,9 +57,26 @@ describe('DialogCard', () => {
     render(<DialogCard hostID="host" paneID="w1:p1"/>)
     await screen.findByRole('group', { name: question.title })
     expect([...document.querySelectorAll('.dialog-card-label')].map((label) => label.textContent)).toEqual(['json', 'yaml', '自己填写答案', '不选，直接和 Claude 聊'])
+    expect(screen.getByRole('button', { name: /^json/ })).toHaveTextContent('输出格式用 JSON')
     fireEvent.click(screen.getByRole('button', { name: /直接和 Claude 聊/ }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('host', 'w1:p1', 'fp-q', 4))
     expect(await screen.findByText('已选择：不选，直接和 Claude 聊')).toBeInTheDocument()
+  })
+
+  it('shows the question header from the screen as a chip instead of the tab line', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-report', kind: 'question', header: '报告格式', title: '这次的报告要保存成哪种格式？', lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'], free_index: 3, chat_index: 4, options: [
+      { index: 1, label: 'json', selected: true, description: '结构化，脚本直接读' },
+      { index: 2, label: 'csv', selected: false, description: '表格软件能打开' },
+      { index: 3, label: 'Type something.', selected: false },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    const card = await screen.findByRole('group', { name: question.title })
+    expect(card.querySelector('.dialog-card-chip')).toHaveTextContent('报告格式')
+    expect(card).toHaveTextContent('报告生成后会交给后续的脚本读取。')
+    expect(card).not.toHaveTextContent('☐')
+    expect(screen.getByRole('button', { name: /^csv/ })).toHaveTextContent('表格软件能打开')
   })
 
   it('refreshes the card and explains in Chinese when the dialog changed before the answer', async () => {
