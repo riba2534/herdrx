@@ -8,12 +8,9 @@ import (
 // 粘贴或图片在输入框里折叠成的占位，无论颜色都算草稿。
 var placeholderPattern = regexp.MustCompile(`\[(?:Pasted text #\d+|Image #\d+)`)
 
-// HasDraft 判断 Claude 输入框（画面最后两条横线之间，首行以 `❯` 或 `>` 开头）
-// 是否有用户在电脑上打了但没发出去的文字。灰色（SGR 2 dim）文字是 Claude 的预测建议，
-// 不算草稿；Claude 自己的光标（反显，落在第一个灰字上）也不算。bash 模式（`!`）算草稿：
-// 发进去的文字会被当成命令执行。认不出输入框时返回 false，不猜。
-func HasDraft(ansi string) bool {
-	plain, raw := splitLines(ansi)
+// findInputBox 找 Claude 输入框：画面最后两条横线之间，首行以 `❯`、`>` 或 `!`（bash 模式）开头。
+// 返回上下两条横线的行号，认不出时返回 -1, -1。
+func findInputBox(plain []string) (int, int) {
 	bottom := -1
 	for i := len(plain) - 1; i >= 0; i-- {
 		if isRule(plain[i]) {
@@ -22,7 +19,7 @@ func HasDraft(ansi string) bool {
 		}
 	}
 	if bottom < 0 {
-		return false
+		return -1, -1
 	}
 	top := -1
 	for i := bottom - 1; i >= 0; i-- {
@@ -32,16 +29,35 @@ func HasDraft(ansi string) bool {
 		}
 	}
 	if top < 0 || top+1 == bottom {
+		return -1, -1
+	}
+	first := strings.TrimLeft(plain[top+1], " ")
+	if !strings.HasPrefix(first, "❯") && !strings.HasPrefix(first, ">") && !strings.HasPrefix(first, "!") {
+		return -1, -1
+	}
+	return top, bottom
+}
+
+// HasInputBox 判断 Claude 的输入框是否已经画出来。Claude 启动过程中收到的回车会被当成换行、
+// 文字只回填进输入框不提交，Herdr 又在进程出现时就报 idle，所以刚启动的 Claude 要等输入框出现再发。
+func HasInputBox(ansi string) bool {
+	plain, _ := splitLines(ansi)
+	top, _ := findInputBox(plain)
+	return top >= 0
+}
+
+// HasDraft 判断 Claude 输入框是否有用户在电脑上打了但没发出去的文字。灰色（SGR 2 dim）
+// 文字是 Claude 的预测建议，不算草稿；Claude 自己的光标（反显，落在第一个灰字上）也不算。
+// bash 模式（`!`）算草稿：发进去的文字会被当成命令执行。认不出输入框时返回 false，不猜。
+func HasDraft(ansi string) bool {
+	plain, raw := splitLines(ansi)
+	top, bottom := findInputBox(plain)
+	if top < 0 {
 		return false
 	}
 	rows, rawRows := plain[top+1:bottom], raw[top+1:bottom]
-	first := strings.TrimLeft(rows[0], " ")
-	switch {
-	case strings.HasPrefix(first, "!"):
+	if strings.HasPrefix(strings.TrimLeft(rows[0], " "), "!") {
 		return true
-	case strings.HasPrefix(first, "❯"), strings.HasPrefix(first, ">"):
-	default:
-		return false
 	}
 	if placeholderPattern.MatchString(strings.Join(rows, " ")) {
 		return true

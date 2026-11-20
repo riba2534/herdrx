@@ -285,6 +285,33 @@ func TestHasDraft(t *testing.T) {
 	}
 }
 
+// 输入框画出来才算 Claude 能收消息：启动中的 Shell 回显、对话框、只有一条横线都不算。
+func TestHasInputBox(t *testing.T) {
+	cases := []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"empty box", inputBox("❯ "), true},
+		{"draft", inputBox("❯ fix the login bug"), true},
+		{"bash mode", inputBox("! ls -la"), true},
+		{"legacy prompt", inputBox("> hello"), true},
+		{"starting", screen("% claude --session-id 2f1c4b8e-0000-4000-8000-000000000000", ""), false},
+		{"trust", trustPrompt, false},
+		{"permission", permissionPrompt, false},
+		{"question", askQuestion, false},
+		{"one rule", screen(rule, "❯ hello"), false},
+		{"not a prompt row", inputBox("  Esc to cancel"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HasInputBox(tc.screen); got != tc.want {
+				t.Fatalf("HasInputBox=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlainStripsEscapes(t *testing.T) {
 	got := Plain("\x1b]0;title\x07\x1b[1;31mred\x1b[0m\x1b7 x\r")
 	if got != "red x" {

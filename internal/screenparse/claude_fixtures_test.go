@@ -82,7 +82,7 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			if !reflect.DeepEqual(dialog.Options, tc.options) {
 				t.Fatalf("options=%+v", dialog.Options)
 			}
-			if !LooksLikeDialog(text) || HasDraft(text) {
+			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
 				t.Fatal("the send guard disagrees with the parser")
 			}
 			plain := ParseDialog(Plain(text))
@@ -103,6 +103,9 @@ func TestClaudeIdleAndWorkingScreensAreNotDialogs(t *testing.T) {
 			}
 			if LooksLikeDialog(text) || HasDraft(text) {
 				t.Fatal("an idle input box was flagged")
+			}
+			if !HasInputBox(text) {
+				t.Fatal("the input box was not recognized")
 			}
 		})
 	}

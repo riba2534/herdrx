@@ -92,7 +92,7 @@ func (a *API) paneDialog(writer http.ResponseWriter, request *http.Request) {
 	if dialog != nil && dialog.Multiple {
 		dialog = nil
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog})
+	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog, "input_ready": screenparse.HasInputBox(text)})
 }
 
 // dialogKeys 是选中编号为 index 的选项要按的键：编号对话框直接按数字；否则从当前光标

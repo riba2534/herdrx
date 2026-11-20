@@ -56,9 +56,17 @@ func TestPaneDialogReturnsParsedDialogOrNull(t *testing.T) {
 	if first := options[0].(map[string]any); first["index"] != float64(1) || first["label"] != "Yes" || first["selected"] != true {
 		t.Fatalf("options=%v", options)
 	}
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["input_ready"] != false {
+		t.Fatalf("result=%v", result)
+	}
 	f.endpoint.setScreen(idleScreen)
 	result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200)
-	if value, present := result["dialog"]; !present || value != nil {
+	if value, present := result["dialog"]; !present || value != nil || result["input_ready"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	// Claude 还在启动：只有 Shell 回显，没有输入框。
+	f.endpoint.setScreen(promptScreen("% claude --session-id 2f1c4b8e-0000-4000-8000-000000000000", ""))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] != nil || result["input_ready"] != false {
 		t.Fatalf("result=%v", result)
 	}
 	f.endpoint.readErr = errors.New("boom")
