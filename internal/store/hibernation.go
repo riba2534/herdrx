@@ -22,8 +22,8 @@ type HibernationSettings struct {
 	UpdatedAt            time.Time `json:"updated_at"`
 }
 
-// Hibernation states. A row in hibernating, hibernated or waking means the
-// pane's shell must not receive Claude prompts.
+// Hibernation states. In every state but failed Claude has left or is leaving
+// the pane, so its shell must not receive Claude prompts.
 const (
 	HibernationHibernating = "hibernating"
 	HibernationHibernated  = "hibernated"
@@ -161,6 +161,15 @@ OR EXISTS (SELECT 1 FROM agent_hibernations a WHERE a.host_id=h.id) ORDER BY h.c
 
 const hibernationColumns = `host_id,pane_id,terminal_id,workspace_id,tab_id,session_id,cwd,launcher,bypass,allow_bypass,permission_mode,name,title,agent_status,state_change_seq,state,error_code,created_at,updated_at`
 
+func scanAgentHibernation(row interface{ Scan(...any) error }) (AgentHibernation, error) {
+	var item AgentHibernation
+	var created, updated string
+	err := row.Scan(&item.HostID, &item.PaneID, &item.TerminalID, &item.WorkspaceID, &item.TabID, &item.SessionID, &item.CWD, &item.Launcher, &item.Bypass, &item.AllowBypass,
+		&item.PermissionMode, &item.Name, &item.Title, &item.AgentStatus, &item.StateChangeSeq, &item.State, &item.ErrorCode, &created, &updated)
+	item.CreatedAt, item.UpdatedAt = parseTime(created), parseTime(updated)
+	return item, err
+}
+
 // AgentHibernations returns the host's hibernation rows keyed by pane ID.
 func (s *Store) AgentHibernations(ctx context.Context, hostID string) (map[string]AgentHibernation, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+hibernationColumns+` FROM agent_hibernations WHERE host_id=?`, hostID)
@@ -170,16 +179,22 @@ func (s *Store) AgentHibernations(ctx context.Context, hostID string) (map[strin
 	defer rows.Close()
 	items := make(map[string]AgentHibernation)
 	for rows.Next() {
-		var item AgentHibernation
-		var created, updated string
-		if err := rows.Scan(&item.HostID, &item.PaneID, &item.TerminalID, &item.WorkspaceID, &item.TabID, &item.SessionID, &item.CWD, &item.Launcher, &item.Bypass, &item.AllowBypass,
-			&item.PermissionMode, &item.Name, &item.Title, &item.AgentStatus, &item.StateChangeSeq, &item.State, &item.ErrorCode, &created, &updated); err != nil {
+		item, err := scanAgentHibernation(rows)
+		if err != nil {
 			return nil, err
 		}
-		item.CreatedAt, item.UpdatedAt = parseTime(created), parseTime(updated)
 		items[item.PaneID] = item
 	}
 	return items, rows.Err()
+}
+
+// AgentHibernation returns the pane's row, or ErrNotFound.
+func (s *Store) AgentHibernation(ctx context.Context, hostID, paneID string) (AgentHibernation, error) {
+	item, err := scanAgentHibernation(s.db.QueryRowContext(ctx, `SELECT `+hibernationColumns+` FROM agent_hibernations WHERE host_id=? AND pane_id=?`, hostID, paneID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentHibernation{}, ErrNotFound
+	}
+	return item, err
 }
 
 // PutAgentHibernation inserts or replaces the pane's row; created_at survives a replace.

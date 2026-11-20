@@ -91,6 +91,12 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 		got.Title != "Fix login" || got.StateChangeSeq != 12 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}
+	if one, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p2"); err != nil || one.SessionID != "sess-1" || one.CWD != "/srv/proj" {
+		t.Fatalf("row = %+v, %v", one, err)
+	}
+	if _, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p9"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing row: %v", err)
+	}
 	created := got.CreatedAt
 	row.State, row.ErrorCode = HibernationFailed, "exit_timeout"
 	if err := dataStore.PutAgentHibernation(ctx, row); err != nil {
