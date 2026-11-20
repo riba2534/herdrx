@@ -784,9 +784,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
   const loadWorkspaceBranch = (workspace: Workspace) => {
     const state = gitWorkspaces[workspace.workspace_id]
-    // A successful lookup and a workspace that already shows its branch need no call;
-    // a failed one is retried, otherwise missing branch text could never recover.
-    if (workspace.branch || workspaceBranchText(workspace, workspaceBranches) || state === true) return
+    // A successful lookup needs no call; a failed one is retried. The snapshot branch
+    // does not count: Herdr refreshes it only while its TUI is attached.
+    if (workspaceBranches[workspace.workspace_id] || state === true) return
     if (state === false && !workspace.worktree) return
     void refreshWorkspaceBranches(workspace.workspace_id)
   }

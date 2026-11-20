@@ -734,6 +734,20 @@ describe('workbench workspace groups', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('worktree.list', { workspace_id: 'w2' }))
   })
 
+  it('looks up a snapshot branch from the workspace menu', async () => {
+    // 没有 repo_key 的工作区不在轮询里，快照里的分支可能早已过期。
+    snapshot.workspaces[0] = { ...snapshot.workspaces[0], branch: 'stale' }
+    snapshot.panes[0] = { ...snapshot.panes[0], cwd: '/workspace/scratch' }
+    call.mockImplementation(async (method: string, params?: { workspace_id?: string }) => {
+      if (method === 'worktree.list' && params?.workspace_id === 'w1') return { type: 'worktree_list', worktrees: [{ path: '/workspace/scratch', open_workspace_id: 'w1', branch: 'main' }] }
+      return {}
+    })
+    const { container } = render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('stale'))
+    fireEvent.contextMenu(screen.getByText('stale').closest('button')!)
+    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('main'))
+  })
+
   it('selects an indented child workspace', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
