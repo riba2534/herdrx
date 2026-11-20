@@ -266,6 +266,10 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"]):not(:has(> .console-interaction)) { padding-top: 0; }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"] .console-mode) + .chat-media-composer .chat-media-toolbar { flex-wrap: nowrap; padding-right: 112px; }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"] .console-mode) + .chat-media-composer .chat-media-pick { flex: 0 0 auto; }
+/* 卡片展开时输入区可以压缩对话记录、最多占满对话区，放不下的部分在卡片里滚动。 */
+.chat-view:has(.chat-compose .console-card) .chat-log-wrap { flex-basis: 0; }
+.chat-compose:has(.console-card) { flex-shrink: 1; }
+.chat-compose:has(.console-card), .chat-compose-column:has(.console-card), .chat-console-controls:has(.console-card), .console-interaction:has(> .console-card) { min-height: 0; display: flex; flex-direction: column; }
 
 /* 手机：正文 16px；Web UI 正文列两侧各留 20px。 */
 @container chat-view (max-width: 700px) {

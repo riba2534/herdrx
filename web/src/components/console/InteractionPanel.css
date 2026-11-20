@@ -15,10 +15,13 @@
   font-size: 13px;
 }
 
+/* 竖排 flex：输入区被压缩时只有中间的滚动区变矮，标题、固定项和底部动作保持原高。 */
 .console-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--console-space-3);
   min-width: 0;
+  min-height: 0;
   padding: var(--console-space-4);
   border: 1px solid var(--console-line);
   border-radius: var(--console-radius-md);
@@ -276,7 +279,8 @@
 
 @media (max-width: 767px), (pointer: coarse) {
   .console-card { padding: var(--console-space-3); }
-  .console-card-scroll { max-height: 32dvh; }
+  /* 不再限高：卡片最多占满对话区（见 ChatView.css 输入区），放不下的在这里滚动。 */
+  .console-card-scroll { max-height: none; }
   .console-option { padding: var(--console-space-3); }
   .console-free-input { font-size: var(--console-font-mobile-body); }
   .console-choice-row .console-button { flex: 1; min-height: var(--console-tap); }
