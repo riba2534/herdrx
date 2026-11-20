@@ -82,11 +82,19 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			if !reflect.DeepEqual(dialog.Options, tc.options) {
 				t.Fatalf("options=%+v", dialog.Options)
 			}
+			// 提问框夹具都是两个答案、自由填写项、“Chat about this”；打过字的自由填写项照样认。
+			free, chat := 0, 0
+			if tc.kind == KindQuestion {
+				free, chat = 3, 4
+			}
+			if dialog.FreeIndex != free || dialog.ChatIndex != chat {
+				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
+			}
 			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
 				t.Fatal("the send guard disagrees with the parser")
 			}
 			plain := ParseDialog(Plain(text))
-			if plain == nil || plain.Fingerprint != dialog.Fingerprint || plain.Kind != dialog.Kind || plain.FreeText != dialog.FreeText {
+			if plain == nil || plain.Fingerprint != dialog.Fingerprint || plain.Kind != dialog.Kind || plain.FreeText != dialog.FreeText || plain.FreeIndex != dialog.FreeIndex || plain.ChatIndex != dialog.ChatIndex {
 				t.Fatalf("plain text parsed differently: %+v", plain)
 			}
 		})

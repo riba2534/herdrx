@@ -52,6 +52,9 @@ type Dialog struct {
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
 	// 标签的那一项），键入的文字进入对话框自己的输入框。
 	FreeText bool `json:"-"`
+	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
+	FreeIndex int `json:"free_index,omitempty"`
+	ChatIndex int `json:"chat_index,omitempty"`
 }
 
 // Selected 返回当前光标所在的选项位置（Options 下标），没有时为 -1。
@@ -621,6 +624,10 @@ func (d *Dialog) classify(plan bool) *Dialog {
 	case d.Numbered && last >= 2 && d.Options[last].Label == "Chat about this":
 		d.Kind = KindQuestion
 		d.FreeText = !d.Multiple && (freeLabel || (cursor == last-1 && d.Options[cursor].Description == ""))
+		d.ChatIndex = d.Options[last].Index
+		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) || (!d.Multiple && free.Description == "") {
+			d.FreeIndex = free.Index
+		}
 	case d.Numbered && last == 1 && d.Options[0].Label == "Submit answers" && d.Options[1].Label == "Cancel" && slices.Contains(d.Lines, "Review your answers"):
 		d.Kind = KindReview
 	case !d.Numbered && slices.ContainsFunc(d.Options, func(option Option) bool { return option.Label == "Yes, I trust this folder" }):

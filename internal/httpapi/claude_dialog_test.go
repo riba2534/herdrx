@@ -26,12 +26,12 @@ func claudeScreen(t *testing.T, name string) string {
 	return string(data)
 }
 
-// 卡片接口原样带出对话框种类与选项说明。
+// 卡片接口原样带出对话框种类、选项说明，以及自由填写项和“Chat about this”的编号。
 func TestPaneDialogCarriesKindAndDescriptions(t *testing.T) {
 	f := newPromptFixture(t, claudeScreen(t, "question-multi"))
 	dialog := f.dialog(t)
 	options, _ := dialog["options"].([]any)
-	if dialog["kind"] != "question" || dialog["title"] != "测试框架用 pytest 还是 unittest？" || len(options) != 4 {
+	if dialog["kind"] != "question" || dialog["title"] != "测试框架用 pytest 还是 unittest？" || len(options) != 4 || dialog["free_index"] != 3.0 || dialog["chat_index"] != 4.0 {
 		t.Fatalf("dialog=%v", dialog)
 	}
 	if first := options[0].(map[string]any); first["label"] != "pytest" || first["description"] != "使用 pytest 作为测试框架" {
@@ -43,8 +43,11 @@ func TestPaneDialogCarriesKindAndDescriptions(t *testing.T) {
 		t.Fatalf("an option without a description must omit the field: %v", last)
 	}
 	f.endpoint.setScreen(dialogScreen)
-	if _, present := f.dialog(t)["kind"]; present {
-		t.Fatal("a dialog Claude did not draw must omit kind")
+	plain := f.dialog(t)
+	for _, key := range []string{"kind", "free_index", "chat_index"} {
+		if _, present := plain[key]; present {
+			t.Fatalf("a dialog Claude did not draw must omit %s: %v", key, plain)
+		}
 	}
 }
 
@@ -118,7 +121,7 @@ func TestPromptRefusesARealOptionAboveChat(t *testing.T) {
 		lines = slices.Delete(lines, i, i+2) // 去掉“Type something.”和它下面的分隔线
 	}
 	screen := strings.NewReplacer("  4. Chat about this", "  3. Chat about this", "❯ 1. pytest", "  1. pytest", "  2. unittest", "❯ 2. unittest").Replace(strings.Join(lines, "\n"))
-	if dialog := screenparse.ParseDialog(screen); dialog == nil || dialog.Kind != screenparse.KindQuestion || dialog.Selected() != 1 {
+	if dialog := screenparse.ParseDialog(screen); dialog == nil || dialog.Kind != screenparse.KindQuestion || dialog.Selected() != 1 || dialog.FreeIndex != 0 || dialog.ChatIndex != 3 {
 		t.Fatalf("dialog=%+v", dialog)
 	}
 	f := newPromptFixture(t, screen)
