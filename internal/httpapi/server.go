@@ -79,9 +79,10 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	hosts := &hostruntime.Factory{Config: cfg, Store: dataStore, Vault: vault}
 	api := &API{
 		config: cfg, store: dataStore, vault: vault, assets: assets, logger: logger,
-		hosts:              &hostruntime.Factory{Config: cfg, Store: dataStore, Vault: vault},
+		hosts:              hosts,
 		passwordHashes:     make(chan struct{}, cfg.AuthHashConcurrency),
 		registrationHashes: make(chan struct{}, 1),
 		access:             newAccessManager(dataStore),
@@ -89,6 +90,7 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 		enrollmentRunning: make(map[string]bool),
 		cliReleases:       newCLIReleaseCache(),
 	}
+	hosts.Wake = api.wakeFromHost
 	// Voice is off unless HERDRX_VOICE_ENABLED is set and both the upstream
 	// origin and the credential are configured. A half-configured deployment
 	// that asked for voice fails loudly here instead of silently disabling it,

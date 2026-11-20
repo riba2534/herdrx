@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/store"
 )
@@ -495,5 +496,136 @@ func TestWakeOfASessionThatIsNotHibernated(t *testing.T) {
 	other := f.addMemberHost(t)
 	if got := requestJSON(t, f.client, "POST", f.url(other, "/panes/"+url.PathEscape("w1:p2")+"/wake"), f.csrf, map[string]any{}, 404); got["code"] != "host_not_found" {
 		t.Fatalf("other host: %v", got)
+	}
+}
+
+func TestWakeFromHostResumesTheSessionNamedByIDOrOldPID(t *testing.T) {
+	for name, request := range map[string]agent.WakeRequest{
+		"session id": {SessionID: hibernateTestSession},
+		"old pid":    {PID: 52},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
+			if reply := f.api.wakeFromHost(context.Background(), "session-host", request); reply != (agent.WakeReply{SessionID: hibernateTestSession}) {
+				t.Fatalf("reply %+v", reply)
+			}
+			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+				t.Fatalf("typed %q", typed)
+			}
+			if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("row stayed: %v", err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["via"] != "cli" || audits[0]["new_tab"] != false {
+				t.Fatalf("audits %v", audits)
+			}
+		})
+	}
+}
+
+// The host comes from the connection the request arrived on, never from the request.
+func TestWakeFromHostOnlyFindsSessionsOnThatHost(t *testing.T) {
+	f := newWakeFixture(t)
+	ctx := context.Background()
+	if err := f.db.CreateHost(ctx, store.Host{ID: "other-host", OwnerID: f.owner, Name: "Other", Transport: "ssh", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	const otherSession = "9b2f8f4e-5c1d-4a57-9d3e-2f0c6a7b8e11"
+	other := store.AgentHibernation{HostID: "other-host", PaneID: "w1:p2", TerminalID: "term_2", WorkspaceID: "w1", TabID: "w1:t2", SessionID: otherSession, CWD: "/srv/proj",
+		Launcher: "xcc", PermissionMode: "acceptEdits", ShellPrompt: promptHash("user@host ~/proj $"), ClaudePID: 77, State: store.HibernationHibernated}
+	if err := f.db.PutAgentHibernation(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []agent.WakeRequest{{SessionID: otherSession}, {PID: 77}, {}} {
+		if reply := f.api.wakeFromHost(ctx, "session-host", request); reply.Code != "not_hibernated" || reply.SessionID != "" {
+			t.Fatalf("%+v: reply %+v", request, reply)
+		}
+	}
+	if typed := f.endpoint.typed(); len(typed) != 0 {
+		t.Fatalf("typed %q", typed)
+	}
+	if row, err := f.db.AgentHibernation(ctx, "other-host", "w1:p2"); err != nil || row.State != store.HibernationHibernated {
+		t.Fatalf("other row %+v, %v", row, err)
+	}
+	if audits := f.audits(t); len(audits) != 0 {
+		t.Fatalf("audits %v", audits)
+	}
+}
+
+func TestWakeFromHostAnswersAtOnceWhenNothingIsHibernated(t *testing.T) {
+	f := newWakeFixture(t)
+	if err := f.db.DeleteAgentHibernation(context.Background(), "session-host", "w1:p2"); err != nil {
+		t.Fatal(err)
+	}
+	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{SessionID: hibernateTestSession}); reply.Code != "not_hibernated" || reply.Message == "" {
+		t.Fatalf("reply %+v", reply)
+	}
+	if calls := f.endpoint.called("pane.process_info"); len(calls) != 0 {
+		t.Fatalf("read the pane %v", calls)
+	}
+}
+
+func TestWakeFromHostAsksForTheSessionIDWhenAnOldPIDIsShared(t *testing.T) {
+	f := newWakeFixture(t)
+	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
+	f.put(t, func(row *store.AgentHibernation) {
+		row.PaneID, row.TerminalID, row.SessionID, row.ClaudePID = "w1:p3", "term_3", "0d6f3c1a-7b2e-4f5d-8a9c-1e2d3f4a5b6c", 52
+	})
+	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply.Code != "ambiguous" {
+		t.Fatalf("reply %+v", reply)
+	}
+	if typed := f.endpoint.typed(); len(typed) != 0 {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
+func TestWakeFromHostSendsWhatItCannotResumeInPlaceToTheWebPage(t *testing.T) {
+	for name, test := range map[string]struct {
+		setup func(*wakeFixture, *testing.T)
+		code  string
+	}{
+		"typed after the prompt": {func(f *wakeFixture, _ *testing.T) { f.endpoint.panes["w1:p2"].screen += "git sta" }, "wake_needs_new_tab"},
+		"pane gone": {func(f *wakeFixture, _ *testing.T) {
+			f.endpoint.snapshot.Panes = nil
+			delete(f.endpoint.panes, "w1:p2")
+		}, "wake_needs_new_tab"},
+		"pane closed": {func(f *wakeFixture, t *testing.T) {
+			f.put(t, func(row *store.AgentHibernation) {
+				row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+			})
+		}, "wake_needs_new_tab"},
+		"still hibernating": {func(f *wakeFixture, t *testing.T) {
+			f.put(t, func(row *store.AgentHibernation) { row.State = store.HibernationHibernating })
+		}, "pane_hibernating"},
+		"last wake unconfirmed": {func(f *wakeFixture, t *testing.T) {
+			f.put(t, func(row *store.AgentHibernation) {
+				row.State, row.ErrorCode = store.HibernationWakeFailed, "resume_failed"
+			})
+		}, "wake_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			test.setup(f, t)
+			before, err := f.row(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{SessionID: hibernateTestSession})
+			if reply.Code != test.code || reply.SessionID != "" {
+				t.Fatalf("reply %+v", reply)
+			}
+			if test.code == "wake_needs_new_tab" && reply.Message != "请在 HerdRx 网页上唤醒，会开新标签页" {
+				t.Fatalf("message %q", reply.Message)
+			}
+			if typed := f.endpoint.typed(); len(typed) != 0 {
+				t.Fatalf("typed %q", typed)
+			}
+			if created := f.endpoint.called("tab.create"); len(created) != 0 {
+				t.Fatalf("tab.create %v", created)
+			}
+			if row, err := f.row(t); err != nil || row.State != before.State || row.ErrorCode != before.ErrorCode {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+		})
 	}
 }
