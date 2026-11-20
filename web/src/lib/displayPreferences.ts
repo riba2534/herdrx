@@ -149,6 +149,7 @@ export function useCompactLayout() {
   useEffect(() => {
     const media = window.matchMedia(COMPACT_WORKBENCH_QUERY)
     const update = () => setCompact(media.matches)
+    update()
     media.addEventListener('change', update)
     return () => media.removeEventListener('change', update)
   }, [])
