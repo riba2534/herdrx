@@ -151,16 +151,14 @@ export function markWorkbenchVisit(storage: Storage | undefined = sessionStorage
   }
 }
 
+// 只在打开应用时交接到最后的位置；刷新时本标签页已有访问记录，哪台设备最后写入都不交接。
 export function shouldRestoreWorkbenchSession(
   session: WorkbenchSession | null | undefined,
-  options: { path?: string; deviceID: string; clientClass: WorkbenchClientClass; hasVisit: boolean },
+  options: { path?: string; hasVisit: boolean },
 ) {
   if (!session?.host_id) return false
   if (options.path && options.path !== '/') return false
-  if (!options.hasVisit) return true
-  if (session.device_id && session.device_id !== options.deviceID) return true
-  if (session.client_class && session.client_class !== options.clientClass) return true
-  return false
+  return !options.hasVisit
 }
 
 export function matchWorkbenchLocation(snapshot: Snapshot, location: Omit<WorkbenchLocation, 'host_id'> | WorkbenchLocation) {

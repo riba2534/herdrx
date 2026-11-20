@@ -33,16 +33,14 @@ const snapshot: Snapshot = {
 describe('shouldRestoreWorkbenchSession', () => {
   const session = { host_id: 'hst_desk', workspace_id: 'w2', device_id: 'pc-1', client_class: 'desktop' as const }
 
-  it('restores a cold start and a PC ↔ phone device handoff', () => {
-    expect(shouldRestoreWorkbenchSession(session, { path: '/', deviceID: 'pc-1', clientClass: 'desktop', hasVisit: false })).toBe(true)
-    expect(shouldRestoreWorkbenchSession(session, { path: '/', deviceID: 'phone-1', clientClass: 'mobile', hasVisit: true })).toBe(true)
-    expect(shouldRestoreWorkbenchSession(session, { path: '/', deviceID: 'pc-1', clientClass: 'mobile', hasVisit: true })).toBe(true)
+  it('hands off only when this tab opens the app, not when it refreshes', () => {
+    expect(shouldRestoreWorkbenchSession(session, { path: '/', hasVisit: false })).toBe(true)
+    expect(shouldRestoreWorkbenchSession(session, { path: '/', hasVisit: true })).toBe(false)
   })
 
-  it('keeps an explicit hosts visit on the same client', () => {
-    expect(shouldRestoreWorkbenchSession(session, { path: '/', deviceID: 'pc-1', clientClass: 'desktop', hasVisit: true })).toBe(false)
-    expect(shouldRestoreWorkbenchSession(session, { path: '/h/hst_desk', deviceID: 'phone-1', clientClass: 'mobile', hasVisit: false })).toBe(false)
-    expect(shouldRestoreWorkbenchSession(null, { path: '/', deviceID: 'pc-1', clientClass: 'desktop', hasVisit: false })).toBe(false)
+  it('keeps a direct link and a missing location where they are', () => {
+    expect(shouldRestoreWorkbenchSession(session, { path: '/h/hst_desk', hasVisit: false })).toBe(false)
+    expect(shouldRestoreWorkbenchSession(null, { path: '/', hasVisit: false })).toBe(false)
   })
 })
 

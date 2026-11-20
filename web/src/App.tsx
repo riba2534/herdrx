@@ -19,8 +19,6 @@ import {
   markWorkbenchVisit,
   shouldRestoreWorkbenchSession,
   cacheWorkbenchSession,
-  workbenchClientClass,
-  workbenchDeviceID,
 } from './lib/workbenchSession'
 
 const WorkbenchPage = lazy(() => import('./pages/WorkbenchPage').then((module) => ({ default: module.WorkbenchPage })))
@@ -108,12 +106,7 @@ function useRootWorkbenchRestore(enabled: boolean, path: string) {
               return
             }
           }
-        } else if (shouldRestoreWorkbenchSession(session, {
-          path,
-          deviceID: workbenchDeviceID(),
-          clientClass: workbenchClientClass(),
-          hasVisit: hasWorkbenchVisit(),
-        }) && session) {
+        } else if (shouldRestoreWorkbenchSession(session, { path, hasVisit: hasWorkbenchVisit() }) && session) {
           const { hosts } = await api.hosts()
           if (cancelled) return
           if (hosts?.some((host) => host.id === session.host_id)) {

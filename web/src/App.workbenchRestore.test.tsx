@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { api } from './lib/api'
 import { navigate } from './lib/navigation'
-import { resetWorkbenchSessionCache } from './lib/workbenchSession'
+import { markWorkbenchVisit, resetWorkbenchSessionCache } from './lib/workbenchSession'
 
 vi.mock('./auth', () => ({ useAuth: () => ({ user: { id: 'user', role: 'admin' }, sessionID: 'login', loading: false, bootstrapRequired: false, error: '' }) }))
 vi.mock('./lib/pwa', () => ({ usePWA: () => ({ online: true }) }))
@@ -42,6 +42,15 @@ describe('root workbench restore navigation', () => {
     render(<App/>)
     await screen.findByText('工作台测试')
     await waitFor(() => expect(window.location.pathname).toBe('/h/host'))
+    expect(api.workbenchSession).toHaveBeenCalledOnce()
+  })
+
+  it('stays on the host list when the root is refreshed after another device wrote last', async () => {
+    markWorkbenchVisit()
+    window.history.replaceState({}, '', '/')
+    render(<App/>)
+    await screen.findByText('主机列表测试')
+    expect(window.location.pathname).toBe('/')
     expect(api.workbenchSession).toHaveBeenCalledOnce()
   })
 })
