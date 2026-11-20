@@ -47,6 +47,8 @@ type Dialog struct {
 	Numbered    bool     `json:"numbered"`
 	Fingerprint string   `json:"fingerprint"`
 	Kind        string   `json:"kind,omitempty"`
+	// Header：提问框标签行里高亮的那一项（这一题的 header），只有带 ANSI 的画面认得出，不进指纹。
+	Header string `json:"header,omitempty"`
 	// Multiple：多选题（选项带勾选框）。卡片不作答，用户回终端操作。
 	Multiple bool `json:"-"`
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
@@ -198,6 +200,9 @@ func ParseDialog(ansi string) *Dialog {
 		if dialog != nil && dialog.Kind == KindPlan {
 			dialog.pinPlan(region)
 		}
+		if dialog != nil && dialog.Kind == KindQuestion {
+			dialog.Header = lines.questionHeader(len(region), dialog.Lines)
+		}
 		return dialog
 	}
 	region := lines.aboveStatus()
@@ -217,10 +222,12 @@ func LooksLikeDialog(ansi string) bool {
 	return lines.footerLine() >= 0 || hasNumberedCursor(lines.aboveStatus())
 }
 
-// screenView 是去掉边框左右竖线、末尾空行与边框底边后的纯文本行；dim 标出整行都是灰字的行。
+// screenView 是去掉边框左右竖线、末尾空行与边框底边后的纯文本行；dim 标出整行都是灰字的行，
+// raw 是对应的带 ANSI 原始行。
 type screenView struct {
 	plain []string
 	dim   []bool
+	raw   []string
 	// boxBottom：被去掉的末尾里有边框底边 `╰──╯`（输入框或对话框的边框画到了最后一行）。
 	boxBottom bool
 }
@@ -241,8 +248,37 @@ func screenLines(ansi string) screenView {
 	for _, line := range lines.plain[end:] {
 		lines.boxBottom = lines.boxBottom || isBoxBottom(line)
 	}
-	lines.plain, lines.dim = lines.plain[:end], lines.dim[:end]
+	lines.plain, lines.dim, lines.raw = lines.plain[:end], lines.dim[:end], raw[:end]
 	return lines
+}
+
+// tabLine：提问框顶上的标签行，多题时是 `←  ☒ 测试框架  ☐ 类型注解  ✔ Submit  →`，单题时只有 `☐ 输出格式`。
+var tabLine = regexp.MustCompile(`^(?:←\s*)?[☐☒✔]\s`)
+
+// questionHeader 取标签行里带背景色的那一项作为这一题的 header：从选项区往上找第一行属于说明
+// 的标签行。高亮的是“✔ Submit”、或画面没有颜色（纯文本）时为空。
+func (lines screenView) questionHeader(end int, context []string) string {
+	for i := end - 1; i >= 0; i-- {
+		text := strings.TrimSpace(lines.plain[i])
+		if !tabLine.MatchString(text) || !slices.Contains(context, text) {
+			continue
+		}
+		runs, _ := styleRuns(lines.raw[i], sgrState{})
+		var highlighted strings.Builder
+		for _, run := range runs {
+			if run.background {
+				highlighted.WriteString(run.text)
+			} else if highlighted.Len() > 0 {
+				break
+			}
+		}
+		header := strings.TrimSpace(highlighted.String())
+		if !strings.HasPrefix(header, "☐") && !strings.HasPrefix(header, "☒") {
+			return ""
+		}
+		return strings.TrimSpace(strings.TrimLeft(header, "☐☒"))
+	}
+	return ""
 }
 
 // wholeLineDim：一行里所有可见字符都是 dim（Claude 底部状态行的画法）。

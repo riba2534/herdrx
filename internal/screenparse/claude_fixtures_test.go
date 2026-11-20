@@ -101,6 +101,26 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 	}
 }
 
+// 提问框的 header 是标签行里带背景色的那一项；确认页高亮的是“✔ Submit”，没有 header。纯文本
+// 画面认不出高亮，header 为空（指纹一致已在上面的用例里比过）。
+func TestClaudeQuestionHeader(t *testing.T) {
+	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式"} {
+		t.Run(name, func(t *testing.T) {
+			text := fixture(t, name)
+			if dialog := ParseDialog(text); dialog == nil || dialog.Header != want {
+				t.Fatalf("dialog=%+v", dialog)
+			}
+			if plain := ParseDialog(Plain(text)); plain == nil || plain.Header != "" {
+				t.Fatalf("plain text: %+v", plain)
+			}
+		})
+	}
+	encoded, _ := json.Marshal(ParseDialog(fixture(t, "question-multi")))
+	if !strings.Contains(string(encoded), `"header":"测试框架"`) {
+		t.Fatalf("json=%s", encoded)
+	}
+}
+
 // 空闲与工作中的全屏画面（输入框、自定义状态栏、模式行、spinner 行）没有对话框，发送也不拦。
 func TestClaudeIdleAndWorkingScreensAreNotDialogs(t *testing.T) {
 	for _, name := range []string{"idle", "working-1", "working-2", "working-3", "working-4", "working-5", "working-6"} {

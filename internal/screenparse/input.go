@@ -99,22 +99,22 @@ func typedText(rows []string) bool {
 }
 
 type styledRun struct {
-	text         string
-	dim, inverse bool
+	text                     string
+	dim, inverse, background bool
 }
 
 // sgrState 是跨行延续的 dim / 反显状态：一个灰字建议可能折到下一行，而下一行不一定重发 SGR。
-type sgrState struct{ dim, inverse bool }
+type sgrState struct{ dim, inverse, background bool }
 
-// styleRuns 按 dim（SGR 2）与反显（SGR 7）切分一行。38/48/58 颜色参数整体跳过，
+// styleRuns 按 dim（SGR 2）、反显（SGR 7）与背景色（SGR 48）切分一行。38/48/58 颜色参数整体跳过，
 // 免得 `38;2;r;g;b` 里的 2 被当成 dim；冒号形式（`38:2::r:g:b`）本身就是一个参数。
 func styleRuns(line string, state sgrState) ([]styledRun, sgrState) {
 	var runs []styledRun
-	dim, inverse := state.dim, state.inverse
+	dim, inverse, background := state.dim, state.inverse, state.background
 	offset := 0
 	for _, match := range escapePattern.FindAllStringSubmatchIndex(line, -1) {
 		if match[0] > offset {
-			runs = append(runs, styledRun{line[offset:match[0]], dim, inverse})
+			runs = append(runs, styledRun{line[offset:match[0]], dim, inverse, background})
 		}
 		offset = match[1]
 		if match[4] < 0 || line[match[4]:match[5]] != "m" {
@@ -132,6 +132,7 @@ func styleRuns(line string, state sgrState) ([]styledRun, sgrState) {
 			}
 			switch code {
 			case "38", "48", "58":
+				background = background || code == "48"
 				if i+1 < len(codes) {
 					switch codes[i+1] {
 					case "5":
@@ -140,8 +141,10 @@ func styleRuns(line string, state sgrState) ([]styledRun, sgrState) {
 						i += 4
 					}
 				}
+			case "49":
+				background = false
 			case "", "0", "00":
-				dim, inverse = false, false
+				dim, inverse, background = false, false, false
 			case "2":
 				dim = true
 			case "22":
@@ -154,7 +157,7 @@ func styleRuns(line string, state sgrState) ([]styledRun, sgrState) {
 		}
 	}
 	if offset < len(line) {
-		runs = append(runs, styledRun{line[offset:], dim, inverse})
+		runs = append(runs, styledRun{line[offset:], dim, inverse, background})
 	}
-	return runs, sgrState{dim, inverse}
+	return runs, sgrState{dim, inverse, background}
 }
