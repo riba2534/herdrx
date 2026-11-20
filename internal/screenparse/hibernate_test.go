@@ -2,7 +2,7 @@ package screenparse
 
 import "testing"
 
-// idle-accept-edits、background-shell、exit-background 是 Claude Code 2.1.311 非全屏渲染，
+// idle-accept-edits、background-shell、exit-background、exit-inline 是 Claude Code 2.1.311 非全屏渲染，
 // *-fullscreen 与 idle-dontask-fullscreen 是全屏渲染（CLAUDE_CODE_NO_FLICKER=1）；目录与分支已脱敏。
 func TestPermissionModeFixtures(t *testing.T) {
 	cases := []struct {
@@ -102,5 +102,28 @@ func TestLastLine(t *testing.T) {
 		if got := LastLine(test[0]); got != test[1] {
 			t.Errorf("%s: LastLine = %q, want %q", name, got, test[1])
 		}
+	}
+}
+
+// Claude 非全屏退出后旧输入框留在提示符上方，恢复命令那一行以上不能当成新起的 Claude 画的。
+func TestBelow(t *testing.T) {
+	const session = "8a14cc69-d64c-4822-9926-a6bb9444d517"
+	typed := fixture(t, "exit-inline") + "claude --resume " + session + "\n"
+	if !HasInputBox(typed) {
+		t.Fatal("exit-inline: the old input box is no longer seen; this test checks nothing")
+	}
+	if got := Below(typed, session); got != "" {
+		t.Errorf("typed: Below = %q, want nothing", got)
+	}
+	ready := fixture(t, "idle-accept-edits")
+	if got := Below(typed+ready, session); !HasInputBox(got) {
+		t.Errorf("drawn: Below = %q, want Claude's input box", got)
+	}
+	if got := Below(ready, session); got != ready {
+		t.Errorf("scrolled away: Below = %q, want the whole screen", got)
+	}
+	wrapped := screen("❯ /exit", rule, "$ claude --resume "+session[:10], session[10:], "Resuming…")
+	if got := Below(wrapped, session); got != "Resuming…" {
+		t.Errorf("wrapped: Below = %q", got)
 	}
 }

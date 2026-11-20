@@ -60,6 +60,24 @@ func ExitBlockedByBackgroundWork(ansi string) bool {
 	return false
 }
 
+// Below 是画面上最后一处 marker 所在行以下的部分，画面上没有 marker 时是整个画面。marker 不含空白，
+// 可以被软换行拆在相邻几行。
+func Below(ansi, marker string) string {
+	plain, raw := splitLines(ansi)
+	end := strings.LastIndex(strings.Join(plain, ""), marker)
+	if end < 0 {
+		return ansi
+	}
+	end += len(marker)
+	for row, line := range plain {
+		if end <= len(line) {
+			return strings.Join(raw[row+1:], "\n")
+		}
+		end -= len(line)
+	}
+	return ""
+}
+
 // LastLine 是画面最后一个非空行的纯文本，去掉右侧空白；唤醒前拿它比对 shell 提示符行。
 func LastLine(ansi string) string {
 	plain, _ := splitLines(ansi)
