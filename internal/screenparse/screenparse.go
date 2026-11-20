@@ -478,19 +478,24 @@ func parseNumbered(lines []string, requireEdge bool) *Dialog {
 // optionDetails 检查 option 下方这些行都属于它，并取出说明。属于它的是说明行（缩进比编号所在列
 // 更深）或折行的续行（缩进可以与编号列对齐，但上一行几乎占满画面宽度）；缩进不够又不像折行时
 // 无法确定，返回 false。选项文字的续行不算说明，说明的续行接回同一行，多行说明用换行连接。
+// 说明是单独一段文字，从第一行起就另起一行：按词折行只在说明内部的行之间判断。
 func optionDetails(option string, lines []string, numberColumn, width int) (string, bool) {
 	var parts []string
 	previous := option
 	for _, line := range lines {
-		wrapped := fillsWidth(previous, width)
+		filled := fillsWidth(previous, width)
+		text := strings.TrimSpace(line)
+		word := len(parts) > 0 && wordWrapped(previous, text, width)
 		previous = line
-		switch text := strings.TrimSpace(line); {
-		case !wrapped && len(line)-len(strings.TrimLeft(line, " ")) <= numberColumn:
+		switch {
+		case !filled && !word && len(line)-len(strings.TrimLeft(line, " ")) <= numberColumn:
 			return "", false
-		case !wrapped:
+		case !filled && !word:
 			parts = append(parts, text)
-		case len(parts) > 0:
+		case filled && len(parts) > 0:
 			parts[len(parts)-1] = joinWrapped(parts[len(parts)-1], text)
+		case word:
+			parts[len(parts)-1] += " " + text
 		}
 	}
 	return strings.Join(parts, "\n"), true
@@ -499,6 +504,14 @@ func optionDetails(option string, lines []string, numberColumn, width int) (stri
 // fillsWidth：一行几乎占满画面宽度（以最宽的一行为准，按列计），下一行是它的折行续行。
 func fillsWidth(line string, width int) bool {
 	return cells(line) >= width-12
+}
+
+// wordWrapped：Ink 只在空格处断行，下一行的第一个词接在上一行后面放不下时是在这里换的行，
+// 原文是一个空格。比一行还长的词会接着上一行硬折，不会整个挪到下一行：第一个词几乎占满一行
+// 时是新起的一段。去掉的边框竖线让上一行少算一列，再留一列余量。
+func wordWrapped(previous, next string, width int) bool {
+	word, _, _ := strings.Cut(next, " ")
+	return word != "" && !fillsWidth(word, width) && cells(previous)+1+cells(word) > width-2
 }
 
 func valueAt(match []string, index int) string {
@@ -585,25 +598,28 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 		top = unboundedTop(lines, rows[0].line, top)
 	}
 
-	// 终端折行的长句接回一行：上一行几乎占满画面宽度（以最宽的一行为准，按列计）时，下一行是它的续行。
+	// 终端折行的长句接回一行：上一行几乎占满画面宽度（以最宽的一行为准，按列计），或者下一行的
+	// 第一个词接在上一行后面放不下时，下一行是它的续行。
 	width := 0
 	for _, line := range lines {
 		width = max(width, cells(line))
 	}
 	var context []string
-	wrapped := false
+	previous := ""
 	for _, line := range lines[top:rows[0].line] {
 		text := strings.TrimSpace(line)
-		if text == "" || isBoxEdge(line) {
-			wrapped = false
+		switch {
+		case text == "" || isBoxEdge(line):
+			previous = ""
 			continue
-		}
-		if wrapped {
+		case previous != "" && fillsWidth(previous, width):
 			context[len(context)-1] = joinWrapped(context[len(context)-1], text)
-		} else {
+		case previous != "" && wordWrapped(previous, text, width):
+			context[len(context)-1] += " " + text
+		default:
 			context = append(context, text)
 		}
-		wrapped = fillsWidth(line, width)
+		previous = line
 	}
 	dialog := &Dialog{Numbered: numbered, Lines: []string{}}
 	// 标题取最后一行问句（信任目录提示末尾是“Security guide”链接），其余作说明行。

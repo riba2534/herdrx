@@ -26,6 +26,7 @@ const (
 	planTitle      = "Claude has written up a plan and is ready to execute. Would you like to proceed?"
 	planBypass     = "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session"
 	planFeedback   = "shift+tab to approve with this feedback"
+	wrappedTitle   = "天气预报说周六上午多云、下午转晴，周日全天可能有阵雨，参考的是 weather.example.com 的预报，我们想安排一次轻松的户外活动，最好路程不要太远、中途能随时休息，你觉得下面哪一种安排最合适？"
 )
 
 func TestParseDialogClaudeFixtures(t *testing.T) {
@@ -55,6 +56,15 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 		{"question-typed", KindQuestion, "输出格式用 json 还是 yaml？", []string{"☐ 输出格式"}, []Option{
 			{1, "json", false, "输出格式用 JSON"}, {2, "yaml", false, "输出格式用 YAML"}, {3, "toml", true, ""}, {4, "Chat about this", false, ""},
 		}, true, true},
+		// Claude Code 2.1.311 本机录制，问句左侧有一道竖线。第一项说明在全角字中间硬折；问句和第三项
+		// 说明在空格处折行，上一行离右边还很远（下一个词放不下）。
+		{"question-wrapped", KindQuestion, wrappedTitle, []string{"☐ 周末安排"}, []Option{
+			{1, "公园野餐", true, "周六下午去附近的公园野餐，带上折叠桌椅和遮阳伞，路程短、随时可以回家休息，适合老人和小朋友一起参加，也方便根据天气临时调整出发时间。"},
+			{2, "湖边骑行", false, "沿湖边绿道骑行十公里左右，中途有补给点和休息亭。"},
+			{3, "植物园散步", false, "上午去植物园看看温室和花展，园内有观光车，走累了可以坐车，记得带上保温杯和 snacks，下午早点回家避开晚高峰的人流和车流。"},
+			{4, "室内博物馆", false, "周日去室内博物馆，不受阵雨影响。"},
+			{5, "Type something.", false, ""}, {6, "Chat about this", false, ""},
+		}, true, false},
 		// 计划批准框的页脚只有编辑器快捷键和计划文件路径；计划正文在横线上方，不进说明。
 		{"plan-dialog", KindPlan, planTitle, []string{}, []Option{
 			{1, planBypass, true, ""}, {2, "Yes, manually approve edits", false, ""}, {3, "Tell Claude what to change", false, planFeedback},
@@ -82,10 +92,10 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			if !reflect.DeepEqual(dialog.Options, tc.options) {
 				t.Fatalf("options=%+v", dialog.Options)
 			}
-			// 提问框夹具都是两个答案、自由填写项、“Chat about this”；打过字的自由填写项照样认。
+			// 提问框夹具的末两项都是自由填写项和“Chat about this”；打过字的自由填写项照样认。
 			free, chat := 0, 0
 			if tc.kind == KindQuestion {
-				free, chat = 3, 4
+				free, chat = len(tc.options)-1, len(tc.options)
 			}
 			if dialog.FreeIndex != free || dialog.ChatIndex != chat {
 				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
@@ -104,7 +114,7 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 // 提问框的 header 是标签行里带背景色的那一项；确认页高亮的是“✔ Submit”，没有 header。纯文本
 // 画面认不出高亮，header 为空（指纹一致已在上面的用例里比过）。
 func TestClaudeQuestionHeader(t *testing.T) {
-	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式"} {
+	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式", "question-wrapped": "周末安排"} {
 		t.Run(name, func(t *testing.T) {
 			text := fixture(t, name)
 			if dialog := ParseDialog(text); dialog == nil || dialog.Header != want {
