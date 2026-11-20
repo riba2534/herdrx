@@ -354,6 +354,18 @@ func (h *sharedHandle) TranscriptUnavailableReason() string {
 	return ""
 }
 
+func (h *sharedHandle) ClaudeLog(ctx context.Context, cwd, sessionID string, offset int64) (herdr.ClaudeLogChunk, error) {
+	endpoint, ok := herdr.AsClaudeLogEndpoint(h.entry.endpoint)
+	if !ok {
+		return herdr.ClaudeLogChunk{}, herdr.ErrClaudeLogUnsupported
+	}
+	value, err := endpoint.ClaudeLog(ctx, cwd, sessionID, offset)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
 // Launchers forwards the optional launcher discovery. An endpoint without it
 // reports unsupported_agent; a failed discovery is a result, and only a broken
 // transport drops the shared connection.
