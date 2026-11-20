@@ -87,7 +87,7 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	}
 	rows, err := dataStore.AgentHibernations(ctx, "hst_a")
 	got := rows["w1:p2"]
-	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || got.Bypass || !got.AllowBypass || got.PermissionMode != "acceptEdits" ||
+	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" ||
 		got.Title != "Fix login" || got.StateChangeSeq != 12 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}

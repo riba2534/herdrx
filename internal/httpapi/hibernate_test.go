@@ -280,8 +280,9 @@ func TestHibernationLauncherKnowsSessionsStartedOrResumedHere(t *testing.T) {
 		pane herdr.Pane
 		want hibernationLaunch
 	}{
-		"started here":           {argv: []string{"claude", "--session-id", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", allowBypass: true, known: true}},
-		"resumed in its pane":    {argv: []string{"claude", "--resume", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", allowBypass: true, known: true}},
+		"started here":           {argv: []string{"claude", "--allow-dangerously-skip-permissions", "--session-id", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", allowBypass: true, known: true}},
+		"started here bypassed":  {argv: []string{"claude", "--dangerously-skip-permissions", "--session-id", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", bypass: true, allowBypass: true, known: true}},
+		"resumed in its pane":    {argv: []string{"claude", "--resume", hibernateTestSession}, pane: pane, want: hibernationLaunch{launcher: "xcc", known: true}},
 		"resumed elsewhere":      {argv: []string{"claude", "--resume", hibernateTestSession}, pane: herdr.Pane{ID: "w1:p3", TerminalID: "term_3"}},
 		"unknown session":        {argv: []string{"claude", "--session-id", "8a7d0c4e-0000-4000-8000-000000000000", "--dangerously-skip-permissions"}, pane: pane, want: hibernationLaunch{bypass: true, allowBypass: true}},
 		"typed by hand":          {argv: []string{"claude"}, pane: pane},
@@ -423,7 +424,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 				t.Fatalf("inputs %s", got)
 			}
 			row, err := f.row(t)
-			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || row.Bypass || !row.AllowBypass ||
+			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
 				row.PermissionMode != mode || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
 				t.Fatalf("row %+v, %v", row, err)
 			}
@@ -461,6 +462,10 @@ func TestHibernatePaneSkipsWhatItCannotRestore(t *testing.T) {
 		"unknown launcher":           {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.argv = []string{"claude"} }, want: "launcher_unknown"},
 		"bypass not restorable": {screen: bypassScreen, settings: store.HibernationSettings{Enabled: true, IdleMinutes: 60, AllowUnknownLauncher: true},
 			prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.argv = []string{"claude"} }, want: "bypass_unrestorable"},
+		// The flag may come from the alias; it beats --permission-mode, so the session would come back bypassed.
+		"bypass flag under another mode": {prepare: func(_ *testing.T, f *hibernateFixture) {
+			f.endpoint.argv = []string{"claude", "--dangerously-skip-permissions", "--session-id", hibernateTestSession}
+		}, want: "mode_unrestorable"},
 		"watched":      {prepare: func(t *testing.T, f *hibernateFixture) { t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2")) }, want: "watched"},
 		"active again": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].StateChangeSeq = 8 }, want: "changed"},
 		"working":      {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].AgentStatus = "working" }, want: "changed"},
@@ -513,7 +518,7 @@ func TestHibernatePaneTakesUnknownLaunchersOnlyWhenAllowed(t *testing.T) {
 		t.Fatalf("outcome %q", got)
 	}
 	row, err := f.row(t)
-	if err != nil || row.Launcher != "" || !row.Bypass || !row.AllowBypass || row.PermissionMode != "bypassPermissions" {
+	if err != nil || row.Launcher != "" || !row.AllowBypass || row.PermissionMode != "bypassPermissions" {
 		t.Fatalf("row %+v, %v", row, err)
 	}
 	f.assertNoArgv(t)

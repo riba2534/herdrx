@@ -346,6 +346,7 @@ func hibernationSessionID(pane herdr.Pane, agent herdr.Agent) string {
 }
 
 // hibernationLaunch 是恢复会话要用的启动方式。known 为 false 时启动器未知，恢复时用 claude。
+// 两个免授权开关取自 argv（alias 正文里的也算）。
 type hibernationLaunch struct {
 	launcher    string
 	bypass      bool
@@ -379,20 +380,22 @@ func claudeLaunchFlags(argv []string) (sessionID, resumeID string, skip, allowSk
 }
 
 // hibernationLauncher 认出这个 Claude 是不是从 Web 新建（或恢复）的：argv 里的 --session-id 有启动记录，
-// 或 --resume 的会话有同一终端里的启动记录。Web 启动的会话总带着两个免授权参数之一。
+// 或 --resume 的会话有同一终端里的启动记录。
 func (a *API) hibernationLauncher(ctx context.Context, hostID string, pane herdr.Pane, argv []string) hibernationLaunch {
 	sessionID, resumeID, skip, allowSkip := claudeLaunchFlags(argv)
+	launch := hibernationLaunch{bypass: skip, allowBypass: skip || allowSkip}
 	if sessionID != "" {
-		if launch, err := a.store.AgentLaunch(ctx, hostID, sessionID); err == nil {
-			return hibernationLaunch{launcher: launch.Launcher, bypass: launch.Bypass, allowBypass: true, known: true}
+		if record, err := a.store.AgentLaunch(ctx, hostID, sessionID); err == nil {
+			launch.launcher, launch.known = record.Launcher, true
+			return launch
 		}
 	}
 	if resumeID != "" {
-		if launch, err := a.store.AgentLaunch(ctx, hostID, resumeID); err == nil && launch.TerminalID != "" && launch.TerminalID == pane.TerminalID {
-			return hibernationLaunch{launcher: launch.Launcher, bypass: launch.Bypass, allowBypass: true, known: true}
+		if record, err := a.store.AgentLaunch(ctx, hostID, resumeID); err == nil && record.TerminalID != "" && record.TerminalID == pane.TerminalID {
+			launch.launcher, launch.known = record.Launcher, true
 		}
 	}
-	return hibernationLaunch{bypass: skip, allowBypass: skip || allowSkip}
+	return launch
 }
 
 func hibernationTarget(snapshot herdr.Snapshot, paneID string) (*herdr.Pane, *herdr.Agent) {
@@ -464,6 +467,10 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	if mode == "bypassPermissions" && !launch.allowBypass {
 		return "bypass_unrestorable"
 	}
+	// --dangerously-skip-permissions 压过 --permission-mode，恢复后会比休眠前宽。
+	if launch.bypass && mode != "bypassPermissions" {
+		return "mode_unrestorable"
+	}
 	if a.viewers.watched(host.ID, paneID) {
 		return "watched"
 	}
@@ -474,7 +481,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 		}
 	}
 	row := store.AgentHibernation{HostID: host.ID, PaneID: paneID, TerminalID: pane.TerminalID, WorkspaceID: pane.WorkspaceID, TabID: pane.TabID, SessionID: sessionID, CWD: cwd,
-		Launcher: launch.launcher, Bypass: launch.bypass, AllowBypass: launch.allowBypass, PermissionMode: mode, Name: agent.Name, Title: pane.TerminalTitleStripped,
+		Launcher: launch.launcher, AllowBypass: launch.allowBypass, PermissionMode: mode, Name: agent.Name, Title: pane.TerminalTitleStripped,
 		AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, State: store.HibernationHibernating}
 	if err := a.store.PutAgentHibernation(ctx, row); err != nil {
 		return "database_error"
