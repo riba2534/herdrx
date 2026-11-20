@@ -45,6 +45,23 @@ describe('DialogCard', () => {
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
   })
 
+  it('shows the same wording as the Web UI card for the free-text and chat items', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-q', kind: 'question', title: '输出格式用 json 还是 yaml？', lines: [], free_index: 3, chat_index: 4, options: [
+      { index: 1, label: 'json', selected: false, description: '输出格式用 JSON' },
+      { index: 2, label: 'yaml', selected: false, description: '输出格式用 YAML' },
+      { index: 3, label: 'Type something.', selected: true },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValueOnce({ dialog: question }).mockResolvedValue({ dialog: null })
+    const answer = vi.spyOn(api, 'answerPaneDialog').mockResolvedValue({ ok: true })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    await screen.findByRole('group', { name: question.title })
+    expect([...document.querySelectorAll('.dialog-card-label')].map((label) => label.textContent)).toEqual(['json', 'yaml', '自己填写答案', '不选，直接和 Claude 聊'])
+    fireEvent.click(screen.getByRole('button', { name: /直接和 Claude 聊/ }))
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('host', 'w1:p1', 'fp-q', 4))
+    expect(await screen.findByText('已选择：不选，直接和 Claude 聊')).toBeInTheDocument()
+  })
+
   it('refreshes the card and explains in Chinese when the dialog changed before the answer', async () => {
     const changed = { ...dialog, fingerprint: 'fedcba9876543210', title: 'Would you like to proceed?' }
     vi.spyOn(api, 'paneDialog').mockResolvedValueOnce({ dialog }).mockResolvedValue({ dialog: changed })

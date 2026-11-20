@@ -67,7 +67,7 @@ describe('matchQuestion', () => {
 
 describe('questionOptions', () => {
   it('takes labels and descriptions from the transcript and indexes from the screen', () => {
-    const options = questionOptions(dialog('测试框架用 pytest 还是 unittest？', ['pytest', 'unittest', 'Type something.', 'Chat about this']), questions[0])
+    const options = questionOptions({ ...dialog('测试框架用 pytest 还是 unittest？', ['pytest', 'unittest', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }, questions[0])
     expect(options).toEqual([
       { index: 1, label: 'pytest', description: '使用 pytest 作为测试框架', role: 'answer' },
       { index: 2, label: 'unittest', description: '使用 unittest 作为测试框架', role: 'answer' },
@@ -76,17 +76,16 @@ describe('questionOptions', () => {
     ])
   })
 
-  it('recognizes the free-text item after the user typed into it on the computer', () => {
-    const options = questionOptions(dialog('输出格式', ['json', 'yaml', ['toml', true], 'Chat about this']), { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] })
-    expect(options.map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
-    // 打的字恰好和某个选项一样时，按位置仍是自由填写。
-    expect(questionOptions(dialog('输出格式', ['json', 'yaml', ['json', true], 'Chat about this']), { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] })[2].role).toBe('free')
-    // 不知道题目时只认 Type something。
-    expect(questionOptions(dialog('?', ['a', 'toml', 'Type something.'])).map((option) => option.role)).toEqual(['answer', 'answer', 'free'])
+  it('takes the free-text and chat items from the server indexes, not the labels', () => {
+    // 打的字恰好和某个选项一样时，仍按编号算自由填写。
+    const typed = { ...dialog('输出格式', ['json', 'yaml', ['json', true], 'Chat about this']), free_index: 3, chat_index: 4 }
+    expect(questionOptions(typed, { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] }).map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
+    // 服务端没认出提问框时，同样的文字也只是普通选项。
+    expect(questionOptions(dialog('?', ['a', 'Type something.', 'Chat about this'])).map((option) => option.role)).toEqual(['answer', 'answer', 'answer'])
   })
 
   it('uses only the screen text when the question does not match', () => {
-    const screen: PaneDialog = { ...dialog('q', ['pytest', 'Type something.', 'Chat about this']), options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, { index: 2, label: 'Type something.', selected: false }, { index: 3, label: 'Chat about this', selected: false }] }
+    const screen: PaneDialog = { ...dialog('q', ['pytest', 'Type something.', 'Chat about this']), free_index: 2, chat_index: 3, options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, { index: 2, label: 'Type something.', selected: false }, { index: 3, label: 'Chat about this', selected: false }] }
     expect(questionOptions(screen)).toEqual([
       { index: 1, label: 'pytest', description: '屏幕上的说明', role: 'answer' },
       { index: 2, label: 'Type something.', role: 'free' },

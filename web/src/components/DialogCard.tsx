@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { MessageSquareWarning, X } from 'lucide-react'
 import { APIError, api } from '../lib/api'
+import { optionRole } from '../lib/console/interaction'
+import { questionOptionLabels } from '../lib/labels'
 import type { PaneDialog } from '../types'
 import { Toast } from './Toast'
 import './DialogCard.css'
@@ -171,20 +173,24 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
       </header>
       {dialog.lines.length > 0 && <div className="dialog-card-lines">{dialog.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
       <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
-        {dialog.options.map((option) => <div role="listitem" key={option.index}>
-          <button
-            type="button"
-            className={`dialog-card-option${option.selected ? ' dialog-card-option-selected' : ''}`}
-            data-tooltip={option.label}
-            disabled={answering !== null}
-            aria-busy={answering === option.index || undefined}
-            aria-describedby={option.selected ? `${titleID}-current` : undefined}
-            onClick={() => void answer(option.index, option.label)}
-          >
-            <span className="dialog-card-index" aria-hidden="true">{option.index}</span>
-            <span className="dialog-card-label">{option.label}</span>
-          </button>
-        </div>)}
+        {dialog.options.map((option) => {
+          const role = optionRole(dialog, option.index)
+          const label = role === 'answer' ? option.label : questionOptionLabels[role]
+          return <div role="listitem" key={option.index}>
+            <button
+              type="button"
+              className={`dialog-card-option${option.selected ? ' dialog-card-option-selected' : ''}`}
+              data-tooltip={label}
+              disabled={answering !== null}
+              aria-busy={answering === option.index || undefined}
+              aria-describedby={option.selected ? `${titleID}-current` : undefined}
+              onClick={() => void answer(option.index, label)}
+            >
+              <span className="dialog-card-index" aria-hidden="true">{option.index}</span>
+              <span className="dialog-card-label">{label}</span>
+            </button>
+          </div>
+        })}
       </div>
       <span id={`${titleID}-current`} hidden>终端光标当前所在</span>
       <p className="dialog-card-hint">选择后会直接按下对应的键。认不出的对话框请回终端操作。</p>

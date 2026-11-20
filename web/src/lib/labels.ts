@@ -27,6 +27,12 @@ export const agentAttentionLabels = {
   unknown: '状态未知',
 } as const
 
+// 提问框两个固定项的卡片文案，屏幕上是 `Type something.`（打过字时是那段文字）和 `Chat about this`。
+export const questionOptionLabels = {
+  free: '自己填写答案',
+  chat: '不选，直接和 Claude 聊',
+} as const
+
 const contextMenuLabels = {
   sidebar: '侧栏右键菜单',
   workspace: '工作区右键菜单',

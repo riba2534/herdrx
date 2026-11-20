@@ -17,9 +17,9 @@ const answered = (records: ChatRecord[], callID: string): ChatRecord[] => [...re
 const pane = (agent_status: Pane['agent_status'] = 'idle') => ({ pane_id: 'p1', workspace_id: 'w1', tab_id: 't1', terminal_id: 'term1', agent: 'claude', agent_status, focused: true, revision: 1 }) as Pane
 
 const options = (labels: string[], selected = 0) => labels.map((label, index) => ({ index: index + 1, label, selected: index === selected }))
-const q1: PaneDialog = { fingerprint: 'fp-q1', kind: 'question', title: '测试框架用 pytest 还是 unittest？', lines: ['←  ☐ 测试框架  ☐ 类型注解  ✔ Submit  →'], options: options(['pytest', 'unittest', 'Type something.', 'Chat about this']) }
+const q1: PaneDialog = { fingerprint: 'fp-q1', kind: 'question', title: '测试框架用 pytest 还是 unittest？', lines: ['←  ☐ 测试框架  ☐ 类型注解  ✔ Submit  →'], options: options(['pytest', 'unittest', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }
 const q1Free: PaneDialog = { ...q1, fingerprint: 'fp-q1-free', options: options(['pytest', 'unittest', 'Type something.', 'Chat about this'], 2) }
-const q2: PaneDialog = { fingerprint: 'fp-q2', kind: 'question', title: '要不要加类型注解？', lines: [], options: options(['要', '不要', 'Type something.', 'Chat about this']) }
+const q2: PaneDialog = { fingerprint: 'fp-q2', kind: 'question', title: '要不要加类型注解？', lines: [], options: options(['要', '不要', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }
 const review: PaneDialog = { fingerprint: 'fp-review', kind: 'review', title: 'Ready to submit your answers?', lines: ['Review your answers', '● 测试框架用 pytest 还是 unittest？', '→ pytest', '● 要不要加类型注解？', '→ 要'], options: options(['Submit answers', 'Cancel']) }
 const planDialog: PaneDialog = { fingerprint: 'fp-plan', kind: 'plan', title: 'Would you like to proceed?', lines: [], options: options(['Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session', 'Yes, manually approve edits', 'Tell Claude what to change']) }
 const trust: PaneDialog = { fingerprint: 'fp-trust', kind: 'trust', title: 'Accessing workspace:', lines: ['/tmp/project', 'Quick safety check'], options: options(['No, exit', 'Yes, I trust this folder']) }

@@ -204,7 +204,8 @@ export type PaneDialogOption = { index: number; label: string; selected: boolean
 //   question: one AskUserQuestion step   review: the "Review your answers / Submit" step
 //   plan: ExitPlanMode approval           trust: "Do you trust this folder"
 export type PaneDialogKind = 'question' | 'review' | 'plan' | 'trust'
-export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind }
+// free_index / chat_index: option numbers of a question's free-text item and "Chat about this" (omitted when none).
+export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind; free_index?: number; chat_index?: number }
 
 // Claude launchers discovered on the remote host (GET /api/hosts/{id}/launchers).
 // Only alias names and three flags leave the host: alias bodies carry gateway

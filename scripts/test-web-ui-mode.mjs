@@ -47,7 +47,7 @@ const QUESTION_DIALOG = { fingerprint: 'fp-q1', kind: 'question', title: QUESTIO
   ...QUESTION.options.map((option, index) => ({ index: index + 1, label: option.label, selected: index === 0 })),
   { index: 5, label: 'Type something.', selected: false },
   { index: 6, label: 'Chat about this', selected: false },
-] }
+], free_index: 5, chat_index: 6 }
 const LAUNCHERS = { supported: true, launchers: [
   { name: 'cc', bypass: false, fullscreen: false, teammate: false },
   { name: 'xcc', bypass: true, fullscreen: true, teammate: true },

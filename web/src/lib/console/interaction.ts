@@ -109,22 +109,21 @@ export function matchQuestion(dialog: PaneDialog, questions: readonly AskQuestio
 export type OptionRole = 'answer' | 'free' | 'chat'
 export type OptionView = { index: number; label: string; description?: string; role: OptionRole }
 
-const FREE_TEXT = /^type something/i
-const CHAT = /^chat about this/i
+/** 提问框的自由填写项和 `Chat about this` 由服务端读屏认出，按编号对上。 */
+export function optionRole(dialog: PaneDialog, index: number): OptionRole {
+  if (index === dialog.chat_index) return 'chat'
+  if (index === dialog.free_index) return 'free'
+  return 'answer'
+}
 
 /**
- * 题目的选项：标签、编号取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目
- * 选项逐一相同，补上对话记录里的说明；紧随其后的是自由填写（`Type something.`，用户在电脑上
- * 打过字时会原地变成那段文字）和 `Chat about this`。对不上时只认得出这两个固定项。
+ * 题目的选项：标签、编号、角色取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目
+ * 选项逐一相同，补上对话记录里的说明。
  */
 export function questionOptions(dialog: PaneDialog, question?: AskQuestion): OptionView[] {
   return dialog.options.map((option, position) => {
-    const known = question?.options[position]
-    let role: OptionRole = 'answer'
-    if (CHAT.test(option.label)) role = 'chat'
-    else if (!known && (FREE_TEXT.test(option.label) || position === question?.options.length)) role = 'free'
-    const description = known?.description || option.description
-    return { index: option.index, label: option.label, ...(description ? { description } : {}), role }
+    const description = question?.options[position]?.description || option.description
+    return { index: option.index, label: option.label, ...(description ? { description } : {}), role: optionRole(dialog, option.index) }
   })
 }
 

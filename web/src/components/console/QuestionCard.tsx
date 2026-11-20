@@ -1,6 +1,7 @@
 // Adapted from Cindy (https://github.com/makecindy/cindy, Apache-2.0) apps/desktop/src/renderer/components/new-chat/AskUserQuestionPrompt.tsx@19dad9c225
 import { MessageCircle, Pencil, SquareTerminal } from 'lucide-react'
 import { matchQuestion, questionOptions, type AskQuestion } from '../../lib/console/interaction'
+import { questionOptionLabels } from '../../lib/labels'
 import { answeringAt, CardStatus, FreeTextEntry, KeyBadge, typingAt, type CardProps } from './cardParts'
 import { InteractionCardShell } from './InteractionCardShell'
 import { useDigitShortcuts } from './shortcuts'
@@ -46,12 +47,12 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
       ? <FreeTextEntry draftKey={`${draftScope}:${position}`} label="自己填写的答案" placeholder="输入你的答案，回车提交" submitLabel="提交答案" session={session}/>
       : <button type="button" className="console-option console-option-free" disabled={session.busy} onClick={() => choose(free.index)}>
         <Pencil size={15} aria-hidden="true"/>
-        <span className="console-option-text"><span className="console-option-label">自己填写答案</span></span>
+        <span className="console-option-text"><span className="console-option-label">{questionOptionLabels.free}</span></span>
         <KeyBadge index={free.index}/>
       </button>)}
     footer={<>
       {!multiple && chat && <button type="button" className="console-link-button" disabled={session.busy} data-tooltip="不选任何答案，回到对话里和 Claude 说明" onClick={() => choose(chat.index)}>
-        <MessageCircle size={14} aria-hidden="true"/>不选，直接和 Claude 聊<KeyBadge index={chat.index}/>
+        <MessageCircle size={14} aria-hidden="true"/>{questionOptionLabels.chat}<KeyBadge index={chat.index}/>
       </button>}
       <CardStatus session={session}/>
     </>}

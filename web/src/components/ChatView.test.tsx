@@ -892,7 +892,7 @@ describe('console variant', () => {
 
 describe('console status bar and interaction cards', () => {
   const ask: ChatRecord = { id: 'ask', role: 'assistant', blocks: [{ type: 'tool-call', call_id: 'call-ask', name: 'AskUserQuestion', input: { questions: [{ header: '测试框架', multiSelect: false, question: '测试框架用 pytest 还是 unittest？', options: [{ label: 'pytest', description: '使用 pytest' }, { label: 'unittest', description: '使用 unittest' }] }] } }] }
-  const question: PaneDialog = { fingerprint: 'fp-q', kind: 'question', title: '测试框架用 pytest 还是 unittest？', lines: [], options: ['pytest', 'unittest', 'Type something.', 'Chat about this'].map((label, index) => ({ index: index + 1, label, selected: index === 0 })) }
+  const question: PaneDialog = { fingerprint: 'fp-q', kind: 'question', title: '测试框架用 pytest 还是 unittest？', lines: [], options: ['pytest', 'unittest', 'Type something.', 'Chat about this'].map((label, index) => ({ index: index + 1, label, selected: index === 0 })), free_index: 3, chat_index: 4 }
   const verified = (messages: ChatRecord[]) => boundPage(messages, { binding: 'verified', session: 'cand-1' })
 
   function setVisibility(state: DocumentVisibilityState) {
