@@ -474,7 +474,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			row, err := f.row(t)
 			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
-				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
+				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			audits := f.audits(t)
