@@ -18,11 +18,12 @@ export function syncAppBadge(count: number) {
 
 // followLink keeps modified clicks (new tab, new window) native and routes a
 // plain click through the single-page navigation.
-export function followLink(url: string) {
+export function followLink(url: string, state?: Record<string, unknown>) {
   return (event: ReactMouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    navigate(url)
+    if (state) navigate(url, { state })
+    else navigate(url)
   }
 }
 
@@ -52,7 +53,7 @@ export function AgentBadgeSync() {
 export function AgentOverviewLink({ className = '', compact = false }: { className?: string; compact?: boolean }) {
   const count = useAgentAttentionCount()
   const label = count > 0 ? `Agent 总览，${count} 个需要你处理` : 'Agent 总览'
-  return <a href="/agents" className={`agent-overview-link${compact ? ' agent-overview-compact' : ''} ${className}`} aria-label={label} data-tooltip={label} onClick={followLink('/agents')}>
+  return <a href="/agents" className={`agent-overview-link${compact ? ' agent-overview-compact' : ''} ${className}`} aria-label={label} data-tooltip={label} onClick={followLink('/agents', { from: 'app' })}>
     <Bot size={compact ? 18 : 16} aria-hidden="true"/>
     {!compact && <span className="nav-action-label">Agent 总览</span>}
     {count > 0 && <span className="agent-overview-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}

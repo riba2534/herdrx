@@ -81,6 +81,9 @@ function AgentOverviewPage() {
   const working = agents.filter((agent) => agent.attention === 'working')
   const idle = agents.filter((agent) => agent.attention === 'seen' || agent.attention === 'unknown')
   const failedHosts = overview?.hosts.filter((host) => host.status === 'error') || []
+  // 从站内入口进来时退回原页面，工作台回到原会话；直接打开时没有上一页，去主机列表。
+  const fromApp = (window.history.state as { from?: string } | null)?.from === 'app'
+  const back = () => fromApp ? window.history.back() : navigate('/')
 
   let content
   if (!overview) {
@@ -116,7 +119,7 @@ function AgentOverviewPage() {
   return <div className="app-shell">
     <header className="topbar">
       <a className="brand" href="/" onClick={followLink('/')}><BrandLogo/></a>
-      <div className="topbar-actions"><AppearanceToggle/><Button className="button-ghost" onClick={() => navigate('/')}><ArrowLeft size={16}/>返回主机</Button></div>
+      <div className="topbar-actions"><AppearanceToggle/><Button className="button-ghost" onClick={back}><ArrowLeft size={16}/>{fromApp ? '返回' : '返回主机'}</Button></div>
     </header>
     <main className="page page-agents">
       <div className="page-heading">

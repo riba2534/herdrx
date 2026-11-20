@@ -126,6 +126,24 @@ describe('AgentsPage', () => {
     expect(screen.getByText(/各主机的 Herdr 里还没有识别到 Agent/)).toBeInTheDocument()
   })
 
+  it('goes back to the page it was opened from', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    window.history.replaceState({ from: 'app' }, '', '/agents')
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '返回' }))
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('offers the host list when there is no page to go back to', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    window.history.replaceState(null, '', '/agents')
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '返回主机' }))
+    expect(navigate).toHaveBeenCalledWith('/')
+    expect(back).not.toHaveBeenCalled()
+  })
+
   it('builds encoded deep links', () => {
     expect(agentPaneURL('h 1', 'w1:p/2')).toBe('/h/h%201?pane=w1%3Ap%2F2')
   })
