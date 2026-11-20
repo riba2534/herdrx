@@ -256,7 +256,7 @@ async function enterChatView(page, index = 0) {
     return
   }
   await page.locator('.pane-position').nth(index).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '显示对话视图' }).click()
+  await page.getByRole('menuitem', { name: '切换到对话视图' }).click()
 }
 
 /** 选图入口（真实文件选择器），走「添加图片」按钮。 */

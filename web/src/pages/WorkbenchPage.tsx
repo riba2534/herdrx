@@ -950,7 +950,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       { id: 'select-all', label: '全选', icon: <TextSelect size={15}/>, onSelect: () => { surface?.selectAll() } },
       { id: 'clear-selection', label: '清除选区', icon: <Square size={15}/>, onSelect: () => { surface?.clearSelection() } },
       { id: 'search', label: '搜索', icon: <Search size={15}/>, separatorBefore: true, onSelect: () => { surface?.openSearch() } },
-      { id: 'view-mode', label: paneModeFor(pane.pane_id) === 'chat' ? '显示终端视图' : '显示对话视图', icon: paneModeFor(pane.pane_id) === 'chat' ? <SquareTerminal size={15}/> : <MessageSquare size={15}/>, onSelect: () => togglePaneMode(pane.pane_id, paneModeFor(pane.pane_id) === 'chat' ? 'terminal' : 'chat') },
       { id: 'rename', label: '重命名终端', icon: <Pencil size={15}/>, separatorBefore: true, onSelect: () => openPrompt({ title: '重命名终端', label: '名称', value: pane.label || '', submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } }) },
     ]
     if (pane.label) items.push({ id: 'clear-name', label: '清除终端名称', icon: <X size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.rename', { pane_id: pane.pane_id, label: null }) }) })
@@ -1400,7 +1399,7 @@ function workspaceSidebarItem(workspace: Workspace, options: {
 
 // Web UI 模式一次只看一个会话，没有分屏。
 const SHELL_ONLY_PREFIX_ACTIONS = new Set<PrefixAction>(['split-right', 'split-down', 'zoom', 'resize-mode', 'swap-left', 'swap-down', 'swap-up', 'swap-right'])
-const SHELL_ONLY_PANE_ITEMS = new Set(['copy', 'paste', 'select-all', 'clear-selection', 'search', 'view-mode', 'view-terminal', 'view-chat', 'split-right', 'split-down', 'swap', 'zoom', 'right-click'])
+const SHELL_ONLY_PANE_ITEMS = new Set(['copy', 'paste', 'select-all', 'clear-selection', 'search', 'view-terminal', 'view-chat', 'split-right', 'split-down', 'swap', 'zoom', 'right-click'])
 
 function SidebarSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return <section className="sidebar-section"><div className="sidebar-section-title"><span>{title}</span>{action}</div><div className="sidebar-list">{children}</div></section>

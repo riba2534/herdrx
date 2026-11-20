@@ -376,7 +376,7 @@ try {
       // 另一个 pane 保持终端视图，模式按 pane 隔离（走面板右键菜单这条入口）。
       await withFixture(browser, desktop, {}, async (iso) => {
         await iso.page.locator('.pane-position').nth(1).click({ button: 'right' })
-        await iso.page.getByRole('menuitem', { name: '显示对话视图' }).click()
+        await iso.page.getByRole('menuitem', { name: '切换到对话视图' }).click()
         const second = iso.page.getByRole('region', { name: '对话视图' })
         await expect(second).toBeVisible()
         await expect(iso.page.getByRole('switch', { name: '对话视图' }).nth(1)).toHaveAttribute('aria-checked', 'true')
@@ -390,7 +390,7 @@ try {
         await expect(iso.page.getByRole('heading', { name: '选择此终端的会话记录' })).toHaveCount(1)
         await expect(iso.page.getByRole('region', { name: '对话视图' })).toHaveCount(1)
         await iso.page.locator('.pane-position').nth(1).click({ button: 'right' })
-        await iso.page.getByRole('menuitem', { name: '显示终端视图' }).click()
+        await iso.page.getByRole('menuitem', { name: '切换到终端视图' }).click()
         await expect(iso.page.getByRole('region', { name: '对话视图' })).toHaveCount(0)
         await expect(iso.page.locator('.xterm-rows').nth(1)).toContainText('Chat terminal')
         assert.deepEqual(iso.errors, [])
