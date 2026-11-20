@@ -12,6 +12,9 @@ import { chooseOption, enterShellMode } from './browser-controls.mjs'
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 // A busy machine can take longer than expect's default 5s to show the first frame.
 const FIRST_FRAME_TIMEOUT_MS = 15000
+// A freshly launched Firefox spends 2-3s longer on its first page than on any later
+// one. A throwaway page takes that hit, so the first fixture is timed warm.
+const WARMUP_OPTIONS = { viewport: { width: 1440, height: 900 } }
 // Keep in step with RESIZE_SETTLE_MS in web/src/components/TerminalPane.tsx.
 const RESIZE_SETTLE_MS = 250
 const host ={ id: 'display-test', name: '测试主机', transport: 'ssh' }
@@ -382,6 +385,9 @@ try {
   for (const name of engines) {
     const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: true, ...(name === 'chromium' && process.env.HERDRX_TEST_CHROMIUM ? { executablePath: process.env.HERDRX_TEST_CHROMIUM } : {}) })
     try {
+      // Not a check: a slow warmup is what it is for, and the fixtures below assert the same frame.
+      await fixture(browser, WARMUP_OPTIONS).catch(() => {})
+      await Promise.all(browser.contexts().map((context) => context.close()))
       for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
         const restored = await fixture(browser, { viewport }, snapshot, {
           desktop: { mode: 'responsive', fontSize: 14, zoom: 100 },
