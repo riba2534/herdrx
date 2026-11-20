@@ -78,7 +78,7 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	dataStore := hibernationStore(t)
 	ctx := context.Background()
 	row := AgentHibernation{HostID: "hst_a", PaneID: "w1:p2", TerminalID: "term_1", WorkspaceID: "w1", TabID: "w1:t2", SessionID: "sess-1", CWD: "/srv/proj",
-		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, State: HibernationHibernating}
+		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", ShellPrompt: "c0ffee", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, State: HibernationHibernating}
 	if err := dataStore.PutAgentHibernation(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	}
 	rows, err := dataStore.AgentHibernations(ctx, "hst_a")
 	got := rows["w1:p2"]
-	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" ||
+	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" || got.ShellPrompt != "c0ffee" ||
 		got.Title != "Fix login" || got.StateChangeSeq != 12 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}

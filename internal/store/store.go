@@ -313,6 +313,7 @@ CREATE TABLE IF NOT EXISTS agent_hibernations (
   launcher TEXT NOT NULL DEFAULT '',
   allow_bypass INTEGER NOT NULL DEFAULT 0,
   permission_mode TEXT NOT NULL DEFAULT '',
+  shell_prompt TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   agent_status TEXT NOT NULL DEFAULT '',
