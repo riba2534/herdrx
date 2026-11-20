@@ -41,6 +41,7 @@ import { applyAttachWindowForm, cacheWorkbenchSession, matchWorkbenchLocation, p
 import { readWorkbenchSession, useWorkbenchSessionPersistence } from '../lib/workbenchSessionPersistence'
 import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspaceBranchText, workspaceGroupHasChildren, workspaceGroupKey, workspaceRepoKey } from '../lib/workspaceGroups'
 import { useWorkspaceBranches } from '../lib/useWorkspaceBranches'
+import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { terminalThemes } from '../lib/themes'
 import type { Agent, HostAgentsResult, Host, HostAgent, Layout, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
 
@@ -183,7 +184,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const creatingWorkspace = useRef(false)
   const pendingWorkspaceSelection = useRef<string | null>(null)
   const userPickedLocation = useRef(false)
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => loadCollapsedGroups(hostID))
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => loadCollapsedGroups(collapsedSpacesKey(hostID)))
   // 侧栏正在拖动的工作区组，以及悬停的组和落在它前面还是后面。
   const [groupDrag, setGroupDrag] = useState<{ workspaceID: string; over?: string; after?: boolean } | null>(null)
   const [rightClickTargets, setRightClickTargets] = useState<Record<string, 'herdr' | 'pane'>>(() => loadRightClickTargets(hostID))
@@ -439,7 +440,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   } : null, mobile)
 
   useEffect(() => {
-    setCollapsedGroups(loadCollapsedGroups(hostID))
+    setCollapsedGroups(loadCollapsedGroups(collapsedSpacesKey(hostID)))
   }, [hostID])
 
   const worktreeFetchKey = gitWorkspaceFetchKey(snapshot?.workspaces || [])
@@ -452,7 +453,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       if (!current.has(key)) return current
       const next = new Set(current)
       next.delete(key)
-      persistCollapsedGroups(hostID, next)
+      persistCollapsedGroups(collapsedSpacesKey(hostID), next)
       return next
     })
   }, [workspaceID, hostID, worktreeFetchKey])
@@ -829,7 +830,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setCollapsedGroups((current) => {
       const next = new Set(current)
       if (!next.delete(groupKey)) next.add(groupKey)
-      persistCollapsedGroups(hostID, next)
+      persistCollapsedGroups(collapsedSpacesKey(hostID), next)
       return next
     })
   }
@@ -1504,24 +1505,6 @@ function loadRightClickTargets(hostID: string): Record<string, 'herdr' | 'pane'>
 
 function collapsedSpacesKey(hostID: string) {
   return `herdrx.collapsed-spaces.${hostID}`
-}
-
-function loadCollapsedGroups(hostID: string): Set<string> {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(collapsedSpacesKey(hostID)) || '[]') as unknown
-    if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0))
-  } catch {
-    return new Set()
-  }
-}
-
-function persistCollapsedGroups(hostID: string, groups: Set<string>) {
-  try {
-    localStorage.setItem(collapsedSpacesKey(hostID), JSON.stringify([...groups]))
-  } catch {
-    // ignore quota or private-mode failures
-  }
 }
 
 function agentsUnavailableText(reason?: HostAgentsResult['reason']) {

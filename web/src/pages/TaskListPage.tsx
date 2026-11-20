@@ -7,6 +7,7 @@ import { useConfirm } from '../components/useConfirm'
 import { Button, EmptyState, StatusDot } from '../components/ui'
 import { overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
+import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { callHost } from '../lib/hostCall'
 import { agentAttentionLabels, overviewTitle } from '../lib/labels'
 import { navigate } from '../lib/navigation'
@@ -61,24 +62,6 @@ function workspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]
     groups.set(key, group)
   }
   return [...groups.values()]
-}
-
-function loadCollapsed(): Set<string> {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]') as unknown
-    if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length > 0))
-  } catch {
-    return new Set()
-  }
-}
-
-function persistCollapsed(groups: Set<string>) {
-  try {
-    localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...groups]))
-  } catch {
-    // ignore quota or private-mode failures
-  }
 }
 
 function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; showHost: boolean; inGroup: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
@@ -136,7 +119,7 @@ export function TaskListPage() {
   const [filter, setFilter] = useState(readFilter)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [prompt, setPrompt] = useState<PromptState | null>(null)
-  const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const [collapsed, setCollapsed] = useState(() => loadCollapsedGroups(COLLAPSED_STORAGE_KEY))
   const { confirm, dialog: confirmationDialog } = useConfirm()
 
   const load = useVisiblePoll(async (signal) => {
@@ -194,7 +177,7 @@ export function TaskListPage() {
     setCollapsed((current) => {
       const next = new Set(current)
       if (!next.delete(key)) next.add(key)
-      persistCollapsed(next)
+      persistCollapsedGroups(COLLAPSED_STORAGE_KEY, next)
       return next
     })
   }
