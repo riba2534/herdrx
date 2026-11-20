@@ -50,11 +50,8 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .boot-error section { max-width: 460px; }
 .boot-error p { color: var(--muted); overflow-wrap: anywhere; }
 .boot-error button { min-height: 44px; padding: 10px 16px; border: 0; border-radius: 6px; font-weight: 700; }
-.brand-icon, .brand-mark { display: inline-grid; place-items: center; font-weight: 800; }
+.brand-icon { display: inline-grid; place-items: center; font-weight: 800; }
 .brand-icon { width: 28px; height: 28px; border-radius: 6px; font-size: 14px; }
-.brand-mark { width: 52px; height: 52px; border-radius: 10px; margin-bottom: 26px; }
-.brand-mark span { font-size: 25px; }
-.eyebrow { color: var(--accent); font: 700 11px/1.4 "JetBrains Mono", monospace; letter-spacing: .11em; text-transform: uppercase; }
 
 .auth-shell { min-height: 100dvh; display: grid; place-items: center; padding: 32px 20px; }
 .auth-card { width: min(100%, 420px); }
@@ -114,14 +111,12 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .skeleton-grid i { height: 214px; border-radius: 10px; background-size: 200% 100%; animation: shimmer 1.4s infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
-.modal-backdrop, .switcher-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(17, 24, 39, .48); }
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(17, 24, 39, .48); }
 .modal { width: min(100%, 540px); max-height: calc(100dvh - 40px); overflow: auto; border-radius: 10px; padding: 24px; }
 .modal-header { display: flex; justify-content: space-between; align-items: start; margin-bottom: 22px; }
 .modal-header h2 { margin: 4px 0 0; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .key-block { max-height: 180px; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.setup-steps { padding-left: 22px; color: var(--muted); font-size: 13px; }
-.setup-steps li { margin: 7px 0; }
 .pair-card { width: min(100%, 460px); }
 .pair-summary { display: flex; align-items: center; gap: 12px; margin: 20px 0 24px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
 .pair-summary span { display: grid; color: var(--text); }
@@ -172,9 +167,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .hostbar > .tool-button, .hostbar-home, .hostbar .connection { flex-shrink: 0; }
 .tabbar-summary { flex: 0 1 auto; max-width: 40%; align-self: center; padding: 0 10px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-sidebar { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) 28px; border-right: 1px solid var(--border); background: var(--panel); overflow: hidden; }
-.workbench-brand { height: var(--tabbar-height); padding: 0 4px; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); }
-.workbench-brand strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 600; }
-.workbench-brand .icon-button { width: 24px; height: 24px; min-height: 24px; border-radius: 3px; }
 .sidebar-section { min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); }
 .workbench-sidebar > .sidebar-section:first-of-type { max-height: 46dvh; }
 .sidebar-section-title { flex: 0 0 28px; padding: 0 8px 0 12px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; font-weight: 500; }
@@ -202,7 +194,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workspace-branch { color: var(--muted); }
 .workspace-row .status-dot, .workspace-number, .workspace-count { flex-shrink: 0; }
 .sidebar-section-title .workspace-create { width: auto; padding: 0 7px; display: flex; gap: 3px; color: var(--text); background: var(--panel-strong); }
-.sidebar-section-actions { display: flex; align-items: center; gap: 4px; }
 .workspace-create:disabled { opacity: .5; cursor: wait; }
 .workspace-number { min-width: 14px; color: var(--muted); font-size: 11px; }
 .workspace-count { margin-left: auto; padding: 0 3px; }
@@ -250,7 +241,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .tab-close:hover { background: var(--panel-strong); color: var(--text); }
 .tab-add { flex: 0 0 32px; height: 100%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
 .tab-add:hover { background: var(--panel-strong); color: var(--text); }
-.sidebar-reopen { min-height: 0; width: 32px; padding: 0; border: 0; border-radius: 0; color: var(--muted); background: var(--panel); }
 .workbench-sidebar-closed { grid-template-columns: 0 minmax(0, 1fr); }
 .workbench-sidebar-closed .workbench-sidebar { visibility: hidden; }
 .connection { flex: 0 0 auto; padding: 0 4px 0 10px; display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--muted); font-size: 11px; }
@@ -316,7 +306,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .terminal-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .terminal-tools { flex-shrink: 0; display: flex; align-items: center; gap: 2px; }
 .ownership { height: 20px; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
-.ownership-control { color: #fff2a6; }
 .terminal-connection-feedback { position: absolute; z-index: 6; top: 8px; left: 8px; right: 8px; max-height: calc(100% - 16px); overflow: auto; display: flex; align-items: flex-start; gap: 8px; padding: 10px; border: 1px solid var(--blocked); border-radius: 6px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 1.5; }
 .terminal-connection-feedback > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .terminal-connection-feedback > button { flex-shrink: 0; min-height: 44px; }
@@ -381,8 +370,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .terminal-titlebar .status-blocked { color: #ff6652; }.terminal-titlebar .status-working { color: #f4d300; }.terminal-titlebar .status-done { color: #79e8fb; }.terminal-titlebar .status-idle { color: #43d426; }.terminal-titlebar .status-unknown { color: #aac0ce; }
 
 .switcher { width: min(100%, 620px); max-height: min(800px, calc(100dvh - 32px)); overflow: auto; border-radius: 10px; }
-.switcher-header { position: sticky; z-index: 1; top: 0; min-height: 48px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); background: rgba(255,255,255,.96); }
-.switcher-header button { min-height: 36px; display: flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--muted); }
 .switcher-group { padding: 12px; border-bottom: 1px solid var(--border); }
 .switcher-group h3 { margin: 0 0 7px 5px; color: var(--muted); font: 700 11px monospace; letter-spacing: .06em; }
 .switcher-group > div { display: grid; gap: 3px; }
@@ -390,7 +377,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .switcher-group button:hover { background: var(--panel); }
 .switcher-group button > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .switcher-group small { color: var(--muted); }
-.mobile-header, .keybar { display: none; }
+.keybar { display: none; }
 
 /* Every workbench overlay shares the terminal palette; account pages retain
    their existing light UI. Tokens inherit through the workbench root. */
@@ -400,8 +387,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench .terminal-titlebar .status-idle { color: var(--idle); }
 .workbench .terminal-titlebar .status-unknown { color: var(--unknown); }
 .terminal-pane-active .terminal-title > span:not(.status-dot) { color: var(--accent); }
-.workbench .ownership-ready { width: 18px; overflow: hidden; font-size: 0; }
-.workbench .ownership-ready > span { display: flex; }
 .workbench .terminal-search { top: 4px; max-width: calc(100% - 16px); border: 1px solid var(--border); background: var(--surface-raised); border-radius: 4px; box-shadow: none; }
 .workbench .terminal-search input { min-width: 0; width: 180px; background: var(--panel); color: var(--text); }
 .workbench .terminal-search button { min-height: 28px; color: var(--text); }
@@ -427,7 +412,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .context-menu-sheet .context-menu-cancel { margin-top: 6px; grid-template-columns: 0 minmax(0, 1fr) 0; border-top: 1px solid var(--border); border-radius: 0; text-align: center; font-weight: 600; }
 @keyframes context-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .context-menu-sheet { animation: none; } }
-.workbench .modal, .workbench .switcher, .workbench .switcher-header { background: var(--panel); color: var(--text); }
+.workbench .modal, .workbench .switcher { background: var(--panel); color: var(--text); }
 .workbench .modal, .workbench .switcher { border: 1px solid var(--border); border-radius: 8px; }
 .workbench .switcher-group button { color: var(--text); }
 .workbench .switcher-group button:hover { background: var(--panel-strong); }
@@ -508,7 +493,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .workspace-row, .agent-row, .workspace-group-toggle { min-height: 44px; }
   /* Declared on the gutter elements so it beats the inherited density value. */
   .workspace-group-toggle, .workspace-group-spacer { --workspace-gutter: 44px; }
-  .workbench-brand .icon-button, .tab-close, .tab-add, .sidebar-reopen, .workbench .tool-button { min-width: 44px; min-height: 44px; }
+  .tab-close, .tab-add, .workbench .tool-button { min-width: 44px; min-height: 44px; }
   .tab-close { flex-basis: 44px; }
   .sidebar-section-title { min-height: 44px; }
   .sidebar-section-title button { width: 44px; height: 44px; }
@@ -588,7 +573,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .terminal-pane-passthrough .pane-menu-button { display: inline-flex; }
 .pane-menu-standalone { width: 28px; height: 24px; opacity: 0; background: var(--panel); border: 1px solid var(--border); }
 .terminal-pane:hover .pane-menu-standalone, .pane-menu-standalone:focus-visible { opacity: 1; }
-.workbench .modal-backdrop, .workbench .switcher-backdrop { height: var(--workbench-height, 100dvh); bottom: auto; padding-top: max(16px, env(safe-area-inset-top)); padding-right: max(16px, env(safe-area-inset-right)); padding-left: max(16px, env(safe-area-inset-left)); }
+.workbench .modal-backdrop { height: var(--workbench-height, 100dvh); bottom: auto; padding-top: max(16px, env(safe-area-inset-top)); padding-right: max(16px, env(safe-area-inset-right)); padding-left: max(16px, env(safe-area-inset-left)); }
 .workbench .modal { max-height: calc(var(--workbench-height, 100dvh) - 32px); }
 .workbench .settings-modal { scroll-padding-block: 16px; }
 .workbench-compact .display-toolbar .tool-button { min-height: 44px; }
@@ -694,7 +679,6 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .workbench-short .chat-compose .composer.composer-compact .composer-send { min-height: 36px; height: 36px; max-height: 36px; }
 .workbench-short .chat-compose .composer.composer-compact .composer-input { padding-block: 6px; overflow: hidden; }
 .workbench-short .chat-notice { display: none; }
-.workbench-short .chat-output-text { max-height: none; }
 @media (pointer: coarse) {
   .pane-controls-toggle { opacity: 1; }
 }
@@ -723,11 +707,9 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .chat-head-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
 .chat-head-title small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
 .chat-head-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
-.chat-ctrl-status { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .chat-notice { flex: 0 0 auto; margin: 0; padding: 6px 10px; display: flex; align-items: flex-start; gap: 6px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.5; }
 .chat-notice > svg { flex: 0 0 auto; margin-top: 2px; }
 .chat-notice > span { min-width: 0; overflow-wrap: anywhere; }
-.chat-body { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .chat-log-wrap { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; }
 .chat-log { flex: 1; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 10px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .chat-state { margin: auto; padding: 16px; display: grid; justify-items: center; gap: 6px; text-align: center; color: var(--muted); font-size: 12px; }
@@ -736,14 +718,7 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .chat-state-error > svg, .chat-state-error strong { color: var(--blocked); }
 .chat-message-user { align-self: flex-end; max-width: 85%; min-width: 0; display: grid; gap: 3px; justify-items: end; }
 .chat-bubble { margin: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px 8px 4px 8px; background: var(--panel-strong); color: var(--text); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-bubble-status { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.chat-bubble-status-failed, .chat-bubble-status-unknown { color: var(--blocked); }
 .chat-output { min-width: 0; display: grid; gap: 4px; }
-.chat-output-head { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--muted); font-size: 11px; }
-.chat-output-head > span { color: var(--text); font-weight: 600; }
-.chat-output-head small { min-width: 0; overflow-wrap: anywhere; }
-.chat-output-text { margin: 0; padding: 8px 10px; max-width: 100%; max-height: 24rem; overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.chat-jump { position: absolute; z-index: 1; right: 12px; bottom: 12px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface-raised); color: var(--text); font-size: 12px; }
 .chat-disconnected { flex: 0 0 auto; margin: 0; padding: 6px 10px; border-top: 1px solid var(--blocked); background: var(--danger-surface); color: var(--blocked); font-size: 12px; overflow-wrap: anywhere; }
 .chat-compose { flex: 0 0 auto; min-width: 0; padding-bottom: max(0px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--panel); }
 .chat-compose .composer { padding: 8px 10px; }
@@ -753,7 +728,6 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 @container chat-view (max-width: 420px) {
   .chat-head { padding-left: 8px; }
   .chat-head-title small { display: none; }
-  .chat-ctrl-status { display: none; }
   .chat-log { padding: 8px; }
   .chat-message-user { max-width: 92%; }
 }

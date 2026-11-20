@@ -88,14 +88,13 @@ body { background: var(--ui-background); font-family: var(--ui-font); }
 button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 ::selection { color: var(--ui-text); background: var(--ui-selected); }
 .brand { font-size: 17px; font-weight: 600; }
-.brand-icon, .brand-mark { color: var(--ui-accent); background: var(--ui-raised); box-shadow: none; border-radius: 6px; font-weight: 600; }
+.brand-icon { color: var(--ui-accent); background: var(--ui-raised); box-shadow: none; border-radius: 6px; font-weight: 600; }
 .brand-icon { display: block; flex-shrink: 0; object-fit: contain; background: transparent; border-radius: 0; }
 .brand-logo { display: inline-flex; flex: 0 0 auto; width: 96px; height: 24px; align-items: center; gap: 8px; }
 .brand-logo .brand-icon { width: 24px; height: 24px; }
 .brand-wordmark { display: block; width: 64px; height: 18px; background: var(--ui-text); mask: url('/brand/v2/wordmark.png') center / contain no-repeat; mask-mode: luminance; }
 .hostbar-home .brand-icon { width: 18px; height: 18px; }
 .pair-brand-icon { width: 52px; height: 52px; margin-bottom: 26px; }
-.eyebrow { color: var(--ui-muted); font: 500 12px/1.5 var(--ui-font); letter-spacing: 0; text-transform: none; }
 .button { font-weight: 500; border-radius: 6px; }
 .button-primary, .boot-error button { background: var(--ui-accent); color: var(--ui-accent-ink); box-shadow: none; }
 .button-primary:hover { background: var(--ui-accent-hover); }
@@ -149,8 +148,8 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .auth-card .button-wide { min-height: 46px; margin-top: 4px; }
 .trust-note { text-align: left; font-size: 12px; line-height: 1.7; }
 .auth-switch { text-align: left; padding: 0; min-height: 36px; color: var(--ui-accent); }
-.modal-backdrop, .switcher-backdrop { background: var(--ui-overlay); }
-.modal, .switcher, .switcher-header { background: var(--ui-panel); color: var(--ui-text); }
+.modal-backdrop { background: var(--ui-overlay); }
+.modal, .switcher { background: var(--ui-panel); color: var(--ui-text); }
 .modal, .switcher { border: 1px solid var(--ui-border); box-shadow: 0 14px 44px #08172345; border-radius: 10px; }
 .modal-header h2 { font-size: 21px; font-weight: 600; }
 .key-block { background: var(--ui-input); color: var(--ui-text); }
@@ -230,7 +229,6 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench .composer-mode-trigger { background: var(--ui-input); border-color: var(--ui-control-border); color: var(--ui-text); }
 .workbench .composer-modes > button { background: var(--ui-input); border-color: var(--ui-control-border); }
 .workbench .composer-modes > .composer-mode-active { background: var(--ui-selected); color: var(--ui-text); border-color: var(--ui-accent); }
-.workbench .ownership-control { color: var(--ui-accent); }
 .workbench .display-font { font-family: var(--ui-font); }
 .workbench .terminal-title small { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "SFMono-Regular", Consolas, monospace; }
 .workbench-sidebar { grid-template-rows: auto minmax(0,1fr) 32px; --workspace-gutter: 20px; }

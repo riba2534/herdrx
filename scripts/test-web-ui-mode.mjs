@@ -213,7 +213,7 @@ async function expectFits(page, label) {
   const report = await page.evaluate(() => {
     const overflow = []
     if (document.documentElement.scrollWidth > window.innerWidth + 1) overflow.push(`document ${document.documentElement.scrollWidth}>${window.innerWidth}`)
-    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .console-form, .session-sidebar, .task-page, .task-list, .mobile-topbar, .hostbar')) {
+    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .session-sidebar, .task-page, .task-list, .mobile-topbar, .hostbar')) {
       const rect = element.getBoundingClientRect()
       if (!rect.width) continue
       if (rect.right > window.innerWidth + 1 || rect.left < -1) overflow.push(`${element.className} sticks out (${Math.round(rect.left)}..${Math.round(rect.right)})`)

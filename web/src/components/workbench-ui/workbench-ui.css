@@ -91,7 +91,6 @@
 .new-session-wide { grid-column: 1 / -1; }
 .new-session-submit { display: flex; align-items: center; justify-content: space-between; gap: var(--console-space-3); }
 .new-session-submit .console-button-primary { flex: 0 0 auto; border-radius: var(--console-radius-pill); }
-.console-form { display: grid; gap: var(--console-space-4); min-width: 0; }
 .console-field { display: grid; gap: 6px; min-width: 0; }
 .console-label { color: var(--console-text); font-size: 13px; font-weight: 500; }
 .console-label small { margin-left: 6px; color: var(--console-text-3); font-size: var(--console-font-meta); font-weight: 400; }
@@ -157,7 +156,6 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 .console-alert-actions { display: flex; flex-wrap: wrap; gap: var(--console-space-2); max-width: 100%; }
 .console-alert-actions .button.console-button { max-width: 100%; }
 .console-button-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.console-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--console-space-2); }
 
 @media (pointer: coarse) {
   .console-link, .button.console-button, .console-launcher { min-height: var(--console-tap); }
