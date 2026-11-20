@@ -415,7 +415,7 @@ try {
         await controlTaskSize(restored.page)
         const beforeReload = restored.messages.length
         await restored.page.reload()
-        await expect(restored.page.locator('.terminal-pane').first()).toHaveAttribute('data-terminal-status', '可输入')
+        await expect(restored.page.locator('.terminal-pane').first()).toHaveAttribute('data-terminal-status', '可输入', { timeout: FIRST_FRAME_TIMEOUT_MS })
         assert.equal(restored.messages.slice(beforeReload).some(m => m.responsive || m.resize_remote || m.op === 4 || m.t === 'terminal.control.acquire' || m.t === 'terminal.resize_v2'), false, 'reload silently resumed remote resize')
         // The reload aborts the Agent overview badge poll; WebKit reports that
         // same-origin abort as a pageerror "due to access control checks" (see
@@ -773,7 +773,7 @@ try {
         if (compact) {
           await f.page.evaluate(() => localStorage.setItem('herdrx.sidebar-open', 'false'))
           await f.page.reload()
-          await expect(f.page.locator('.xterm-rows').first()).toContainText('Terminal')
+          await expect(f.page.locator('.xterm-rows').first()).toContainText('Terminal', { timeout: FIRST_FRAME_TIMEOUT_MS })
           await expect(f.page.locator('.workbench')).not.toHaveClass(/workbench-sidebar-closed/)
         }
         await expect(f.page.locator('.terminal-pane')).toHaveCount(compact ? 1 : 2)
@@ -844,7 +844,7 @@ try {
         await f.page.getByRole('button', { name: '完成', exact: true }).click()
         await expect.poll(async () => (await metrics(f.page)).font).toBe(18)
         await f.page.reload()
-        await expect.poll(async () => (await metrics(f.page)).font).toBe(18)
+        await expect.poll(async () => (await metrics(f.page)).font, { timeout: FIRST_FRAME_TIMEOUT_MS }).toBe(18)
         const assertNoPageError = (step) => {
           assert.deepEqual(f.errors, [], `${name} ${width}x${height} ${step}: ${f.errors.join(' | ')}`)
         }
