@@ -315,7 +315,7 @@ async function desktop(browser, name) {
 
     // 会话的 ⋯ 菜单：重命名、在 Shell 中打开、关闭。
     await sessionList(page).getByRole('button', { name: /^Claude 的操作$/ }).click()
-    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '在 Shell 中打开', '关闭会话'])
+    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话'])
     await screenshot(page, `${name}-desktop-1280-session-menu`)
     await page.keyboard.press('Escape')
 
