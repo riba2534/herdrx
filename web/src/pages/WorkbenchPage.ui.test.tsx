@@ -46,6 +46,7 @@ vi.mock('../lib/api', () => ({
     launchers: vi.fn(),
     hostAgents: vi.fn(),
     startSession: vi.fn(),
+    markAgentSeen: vi.fn(),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -91,6 +92,7 @@ beforeEach(() => {
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
   vi.mocked(api.launchers).mockReset().mockResolvedValue({ supported: true, launchers: [{ name: 'xcc', bypass: true, fullscreen: true, teammate: true }] })
   vi.mocked(api.startSession).mockReset()
+  vi.mocked(api.markAgentSeen).mockReset().mockResolvedValue({ ok: true })
   vi.mocked(api.hostAgents).mockReset().mockResolvedValue({ supported: true, agents: [
     { kind: 'claude', name: 'Claude Code', command: 'claude', installed: true },
     { kind: 'codex', name: 'Codex', command: 'codex', installed: true },
@@ -111,6 +113,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   window.history.replaceState(null, '', '/')
 })
 
@@ -279,6 +282,24 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
     fireEvent.click(within(composer).getByRole('button', { name: '关闭新建会话' }))
     expect(await screen.findByRole('region', { name: '对话视图' })).toBeInTheDocument()
+  })
+
+  it('does not mark the session behind the new-session page as seen', async () => {
+    // 点开新建页之前窗口没有焦点，什么都不会记；之后再给焦点。
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const dwell = () => act(() => new Promise((resolve) => setTimeout(resolve, 1100)))
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: '新建会话' }))
+    const composer = screen.getByRole('region', { name: '新建会话' })
+    focus.mockReturnValue(true)
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await dwell()
+    expect(api.markAgentSeen).not.toHaveBeenCalled()
+
+    fireEvent.click(within(composer).getByRole('button', { name: '关闭新建会话' }))
+    await dwell()
+    expect(api.markAgentSeen).toHaveBeenCalledWith('host', 'p1', 0)
   })
 
   it('opens the new-session page in Web UI for the task list link and drops the parameter', async () => {

@@ -1095,7 +1095,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const zoomed = !mobile && Boolean(layout?.zoomed)
   // Web UI 模式和手机一样一次只看一个 pane。
   const visiblePanes = mobile || zoomed || uiMode ? panes?.filter((pane) => pane.pane_id === paneID) : panes
-  useAgentSeen(hostID, visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }))
+  // 新建页盖住了会话，paneID 却还指着它，不能记成已读。
+  useAgentSeen(hostID, uiMode && newSessionOpen ? [] : visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }))
   // Take over the pane Herdr zooms, also when its zoom moves to another pane;
   // picking a pane afterwards stays local, like every other selection here.
   const zoomTarget = layout?.zoomed ? layout.focused_pane_id : ''
