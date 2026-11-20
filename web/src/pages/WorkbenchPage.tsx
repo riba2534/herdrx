@@ -35,7 +35,7 @@ import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
 import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
-import { navigate, navigateBack } from '../lib/navigation'
+import { backPath, cameFromApp, navigate, navigateBack } from '../lib/navigation'
 import { usePaneDeepLink, workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { WorkbenchClient } from '../lib/workbench'
 import { agentDisplayName, agentNotificationTitle, agentStatusLabel, connectionLabel, contextMenuLabel, hibernationLabels, hostConnectionText, paneDisplayName, sessionTitle, terminalCountLabel, workspaceCountLabel, workspaceSwitcherDetail } from '../lib/labels'
@@ -1095,6 +1095,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   // 手机退回打开会话的那一页（任务列表或主机列表）；从通知或链接进来时换成任务列表。
   const backToTasks = () => navigateBack('/agents')
+  const backTarget = cameFromApp() ? backPath() : '/agents'
+  const back = { label: backTarget === '/agents' ? '返回任务列表' : backTarget === '/' ? '返回主机' : '返回', onClick: backToTasks }
   const sessionStarted = (result: StartSessionResult, firstMessage: string, requestID: string) => {
     setNewSessionOpen(false)
     goToLocation(result)
@@ -1201,7 +1203,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {showOverlay && <div className={`connection-overlay${connection === 'offline' ? ' connection-overlay-offline' : ''}`}><Server size={28}/><h2>{connection === 'connecting' ? '正在连接主机' : '主机暂时不可用'}</h2><p>{message || '正在建立安全连接…'}{retrySeconds ? ` ${retrySeconds} 秒后重试` : ''}</p><div className="connection-overlay-actions"><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>{herdrMayBeDown && host && <><p className="connection-overlay-hint">远程主机上的 Herdr 可能没有运行。</p><StartHerdrButton host={host} className="button-secondary" onStarted={(feedback) => { setNotice(feedback); client.retryNow() }}/>{uiMode && <Button className="button-secondary" onClick={() => openNewSession('')}><MessageSquarePlus size={15}/>新建会话</Button>}</>}</div>}
   </>
   const sessionHeader = (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => {
-    if (!pane) return mobile ? <SessionHeader title={host?.name || '工作台'} compact onBack={backToTasks} items={[{ id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) }]}/> : null
+    if (!pane) return mobile ? <SessionHeader title={host?.name || '工作台'} compact back={back} items={[{ id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) }]}/> : null
     const workspace = workspaces.find((item) => item.workspace_id === pane.workspace_id)
     const items = [...extra.items, ...sessionItems(pane)]
     if (mobile) items.splice(items.length - 1, 0, { id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) })
@@ -1211,7 +1213,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       subtitle={[agentPaneIDs.has(pane.pane_id) && sessionStatusLabel(pane), mobile && host?.name, workspace?.label].filter(Boolean).join(' · ')}
       status={pane.agent_status}
       compact={mobile}
-      onBack={mobile ? backToTasks : undefined}
+      back={mobile ? back : undefined}
       onRename={() => renameSession(pane)}
       terminal={mobile ? undefined : { open: uiTerminalPane === pane.pane_id, onToggle: () => { if (uiTerminalPane !== pane.pane_id) wakeIfHibernated(pane.pane_id); setUiTerminalPane((current) => current === pane.pane_id ? '' : pane.pane_id) } }}
       actions={extra.actions}

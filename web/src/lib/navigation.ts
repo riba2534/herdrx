@@ -3,11 +3,16 @@ export function cameFromApp() {
   return (window.history.state as { inApp?: boolean } | null)?.inApp === true
 }
 
+/** 后退会回到的站内页面路径；不是站内压栈进来的为 null。 */
+export function backPath() {
+  return cameFromApp() ? (window.history.state as { from?: string }).from ?? null : null
+}
+
 export function navigate(path: string, { replace = false }: { replace?: boolean } = {}) {
   if (window.location.pathname === path) return
   // 替换不改变上一页，沿用当前记录的标记。
   if (replace) window.history.replaceState(window.history.state, '', path)
-  else window.history.pushState({ inApp: true }, '', path)
+  else window.history.pushState({ inApp: true, from: window.location.pathname }, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cameFromApp, navigate, navigateBack } from './navigation'
+import { backPath, cameFromApp, navigate, navigateBack } from './navigation'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -26,6 +26,15 @@ describe('navigation', () => {
     navigate('/agents', { replace: true })
     expect(window.location.pathname).toBe('/agents')
     expect(cameFromApp()).toBe(false)
+    expect(backPath()).toBeNull()
+  })
+
+  it('remembers which page pushed the current one, through a replace', () => {
+    window.history.replaceState(null, '', '/agents')
+    navigate('/h/h1')
+    expect(backPath()).toBe('/agents')
+    navigate('/h/h2', { replace: true })
+    expect(backPath()).toBe('/agents')
   })
 
   it('goes back to the in-app page it came from', () => {

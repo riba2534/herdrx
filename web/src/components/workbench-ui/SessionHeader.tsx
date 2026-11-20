@@ -8,12 +8,13 @@ import './workbench-ui.css'
  * Web UI 模式的会话标题栏：返回（手机）、点击改名的标题、视图自带的工具、终端开关和 ⋮ 菜单。
  * 菜单在手机上是底部面板。
  */
-export function SessionHeader({ title, subtitle, status, compact, onBack, onRename, terminal, actions, items }: {
+export function SessionHeader({ title, subtitle, status, compact, back, onRename, terminal, actions, items }: {
   title: string
   subtitle?: string
   status?: string
   compact: boolean
-  onBack?: () => void
+  /** label 写明后退会回到哪一页。 */
+  back?: { label: string; onClick: () => void }
   onRename?: () => void
   /** 电脑上就地打开这个会话的终端，再点回到对话。 */
   terminal?: { open: boolean; onToggle: () => void }
@@ -23,7 +24,7 @@ export function SessionHeader({ title, subtitle, status, compact, onBack, onRena
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const heading = <>{status && <StatusDot status={status}/>}<span className="session-header-text"><strong>{title}</strong>{subtitle && <small>{subtitle}</small>}</span></>
   return <header className={`session-header${compact ? ' session-header-compact' : ''}`}>
-    {onBack && <button type="button" className="session-header-back" aria-label="返回任务列表" onClick={onBack}><ChevronLeft size={22} aria-hidden="true"/></button>}
+    {back && <button type="button" className="session-header-back" aria-label={back.label} onClick={back.onClick}><ChevronLeft size={22} aria-hidden="true"/></button>}
     {onRename
       ? <button type="button" className="session-header-title" aria-label={`${title}，点击重命名`} data-tooltip="点击重命名" onClick={onRename}>{heading}</button>
       : <span className="session-header-title">{heading}</span>}

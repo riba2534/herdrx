@@ -402,14 +402,17 @@ describe('Web UI mode', () => {
     expect(window.location.pathname).toBe('/agents')
   })
 
-  it('goes back from a phone session to whichever in-app page opened it', async () => {
+  it('goes back from a phone session to whichever in-app page opened it, and names that page', async () => {
     phone()
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-    window.history.replaceState({ inApp: true }, '', '/h/host')
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('region', { name: '对话视图' })
-    fireEvent.click(screen.getByRole('button', { name: '返回任务列表' }))
-    expect(back).toHaveBeenCalledTimes(1)
+    for (const [from, label] of [['/', '返回主机'], ['/agents', '返回任务列表'], ['/h/other', '返回']] as const) {
+      window.history.replaceState({ inApp: true, from }, '', '/h/host')
+      const { unmount } = render(<WorkbenchPage hostID="host"/>)
+      await screen.findByRole('region', { name: '对话视图' })
+      fireEvent.click(screen.getByRole('button', { name: label }))
+      unmount()
+    }
+    expect(back).toHaveBeenCalledTimes(3)
     expect(window.location.pathname).toBe('/h/host')
   })
 
