@@ -756,7 +756,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const startAgent = async (agent: HostAgent) => {
     const pane = snapshot?.panes.find((item) => item.pane_id === paneID)
     const cwd = pane?.cwd || pane?.foreground_cwd || ''
-    if (!cwd.startsWith('/')) throw new Error('当前终端没有可用的目录。请用「新建会话」填写目录后启动。')
+    if (!cwd.startsWith('/')) throw new Error('当前终端没有可用的目录。请切到 Web UI，用「新建会话」填写目录后启动。')
     let launcher = agent.command
     try { launcher = localStorage.getItem(launcherStorageKey(hostID, agent.kind)) || launcher } catch { /* storage unavailable */ }
     const requestID = createClientID()
