@@ -20,16 +20,18 @@ import (
 const wakeTestLine = "xcc --allow-dangerously-skip-permissions --permission-mode acceptEdits --resume " + hibernateTestSession
 
 type wakeTestPane struct {
-	screen  string
-	running bool
-	quitIn  int // process reads before a crashing Claude returns to the prompt
+	screen    string
+	running   bool
+	quitIn    int // process reads before a crashing Claude returns to the prompt
+	drawAfter int // process reads before an inline Claude draws ready
 }
 
 // wakeTestEndpoint plays the hibernated pane w1:p2, its zsh (pid 41) back at
 // the prompt. A line typed with Enter at a prompt runs: a resume does what
 // resumeTo says — "claude" draws ready, "quit" prints an error and draws the
 // prompt again, "slow" starts Claude without ever drawing its input box,
-// "crash" starts it and has it quit a few reads later.
+// "crash" starts it and has it quit a few reads later, "inline" starts it and
+// leaves the typed line on screen until it draws ready a few reads later.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
 	mu          sync.Mutex
@@ -83,6 +85,11 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.running, pane.screen = false, "Error: session file is corrupt\n"+hibernateTestPrompt
 			}
 		}
+		if pane.drawAfter > 0 {
+			if pane.drawAfter--; pane.drawAfter == 0 {
+				pane.screen = e.ready
+			}
+		}
 		group, leader := 41, map[string]any{"pid": 41, "name": "zsh", "argv": []string{"-zsh"}}
 		if pane.running {
 			group, leader = 52, map[string]any{"pid": 52, "name": "claude", "argv": []string{"claude"}}
@@ -106,6 +113,8 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.running, pane.screen = true, ""
 			case "crash":
 				pane.running, pane.screen, pane.quitIn = true, "", 3
+			case "inline":
+				pane.running, pane.screen, pane.drawAfter = true, pane.screen+text+"\n", 3
 			}
 		}
 		return json.RawMessage(`{}`), nil
@@ -384,6 +393,22 @@ func TestWakeCountsAClaudeThatStartedButNeverDrewItsInputBox(t *testing.T) {
 	}
 	if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row stayed: %v", err)
+	}
+}
+
+// Claude exiting without fullscreen leaves its old input box above the prompt.
+func TestWakeWaitsForClaudeToDrawItsOwnInputBox(t *testing.T) {
+	f := newWakeFixture(t)
+	f.endpoint.resumeTo = "inline"
+	f.endpoint.panes["w1:p2"].screen = claudeScreen(t, "exit-inline")
+	f.put(t, func(row *store.AgentHibernation) { row.ShellPrompt = promptHash("➜  proj git:(main)") })
+	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" {
+		t.Fatalf("reply %v", got)
+	}
+	f.endpoint.mu.Lock()
+	defer f.endpoint.mu.Unlock()
+	if left := f.endpoint.panes["w1:p2"].drawAfter; left != 0 {
+		t.Fatalf("woke %d reads before Claude drew its input box", left)
 	}
 }
 

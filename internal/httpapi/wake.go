@@ -273,7 +273,7 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 		reply.target = moved
 		return reply
 	}
-	mode, started := waitForResume(ctx, endpoint, target.ID)
+	mode, started := waitForResume(ctx, endpoint, target.ID, row.SessionID)
 	if !started {
 		return failed("resume_failed", "恢复命令已输入，但 Claude 没有启动起来。请切到终端视图查看原因")
 	}
@@ -287,7 +287,8 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 
 // waitForResume 等恢复的 Claude 画出输入框或对话框，返回模式行上的模式。Claude 起来过又退回 shell，或到时
 // 都没起来，started 为 false；到时 Claude 还在跑但没认出输入框也算起来了。
-func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID string) (mode string, started bool) {
+// 只看恢复命令那一行以下：非全屏退出的 Claude 把旧输入框留在了提示符上方。
+func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID, sessionID string) (mode string, started bool) {
 	deadline := time.Now().Add(hibernationWakeWait)
 	for {
 		select {
@@ -303,9 +304,11 @@ func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID string) 
 			}
 		}
 		if started {
-			if screen, err := readVisibleScreen(ctx, endpoint, paneID); err == nil && (screenparse.HasInputBox(screen) || screenparse.LooksLikeDialog(screen)) {
-				mode, _ = screenparse.PermissionMode(screen)
-				return mode, true
+			if screen, err := readVisibleScreen(ctx, endpoint, paneID); err == nil {
+				if fresh := screenparse.Below(screen, sessionID); screenparse.HasInputBox(fresh) || screenparse.LooksLikeDialog(fresh) {
+					mode, _ = screenparse.PermissionMode(fresh)
+					return mode, true
+				}
 			}
 		}
 		if time.Now().After(deadline) {
