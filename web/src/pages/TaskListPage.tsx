@@ -27,7 +27,7 @@ type View = 'tasks' | 'pending'
 type Filter = { view: View; host: string; terminals: boolean }
 type Task = { kind: 'agent'; item: AgentOverviewItem } | { kind: 'terminal'; item: AgentOverviewTerminal }
 type Menu = { x: number; y: number; task: Task }
-type WorkspaceGroup = { key: string; label: string; hostName: string; agents: AgentOverviewItem[] }
+type TaskWorkspaceGroup = { key: string; label: string; hostName: string; agents: AgentOverviewItem[] }
 
 // The filter lives in the URL so going back from a session returns to the same list.
 function readFilter(): Filter {
@@ -49,10 +49,10 @@ const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
 const toHosts = () => navigate('/', { replace: true })
 
 // 和电脑侧栏一致：工作区沿用 Herdr 的顺序，组内最后活跃在前；state_change_seq 只在同一台主机内可比，主机之间按主机列表排。
-function workspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
+function taskWorkspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
   const hostOrder = new Map(hosts.map((host, index) => [host.host_id, index]))
   const sorted = [...agents].sort((a, b) => hostOrder.get(a.host_id)! - hostOrder.get(b.host_id)! || a.workspace_index - b.workspace_index || b.state_change_seq - a.state_change_seq)
-  const groups = new Map<string, WorkspaceGroup>()
+  const groups = new Map<string, TaskWorkspaceGroup>()
   for (const agent of sorted) {
     const key = `${agent.host_id}:${agent.workspace_id}`
     const group = groups.get(key) || { key, label: agent.workspace_label || agent.workspace_id, hostName: agent.host_name, agents: [] }
@@ -244,7 +244,7 @@ export function TaskListPage() {
       : <EmptyState icon={<Inbox size={32}/>} title="没有待处理或工作中的会话" detail="需要你确认、已完成未看和正在工作的会话会出现在这里。"/>
   } else {
     content = <>
-      {workspaceGroups(agents, hosts).map((group, index) => <TaskGroup key={group.key} id={`tasks-workspace-${index}`} title={group.label} detail={showHost ? group.hostName : undefined} tasks={asTasks(group.agents)} collapsed={collapsed.has(group.key)} onToggle={() => toggleCollapsed(group.key)} {...rowProps}/>)}
+      {taskWorkspaceGroups(agents, hosts).map((group, index) => <TaskGroup key={group.key} id={`tasks-workspace-${index}`} title={group.label} detail={showHost ? group.hostName : undefined} tasks={asTasks(group.agents)} collapsed={collapsed.has(group.key)} onToggle={() => toggleCollapsed(group.key)} {...rowProps}/>)}
       {agents.length === 0 && <EmptyState icon={<Bot size={32}/>} title="还没有会话" detail={failedHosts.length === hosts.length ? '暂时无法读取任何主机，请查看下方原因。' : '点下方「新建」开始一个 Claude Code 会话。'}/>}
     </>
   }
