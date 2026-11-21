@@ -142,6 +142,8 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 		e.snapshot.Panes = append(slices.Clone(e.snapshot.Panes), created)
 		e.panes[created.ID] = &wakeTestPane{screen: hibernateTestPrompt}
 		return json.Marshal(map[string]any{"tab": herdr.Tab{ID: created.TabID, WorkspaceID: workspaceID}, "root_pane": created})
+	case "pane.rename":
+		return json.RawMessage(`{}`), nil
 	}
 	return nil, errors.New("unexpected method " + method)
 }
@@ -363,6 +365,27 @@ func TestWakeInANewTabNamesTheTabAfterTheSession(t *testing.T) {
 				t.Fatalf("tab.create %v", created)
 			}
 		})
+	}
+}
+
+// A name given in herdrx lives on the pane, so the new pane takes it over while the old one is still there to read it from.
+func TestWakeInANewTabKeepsTheNameGivenInHerdrx(t *testing.T) {
+	f := newWakeFixture(t)
+	f.endpoint.snapshot.Panes[0].Label = "修登录"
+	f.wake(t, map[string]any{"new_tab": true}, 200)
+	if renamed := f.endpoint.called("pane.rename"); len(renamed) != 1 || renamed[0]["pane_id"] != "w1:p5" || renamed[0]["label"] != "修登录" {
+		t.Fatalf("pane.rename %v", renamed)
+	}
+
+	closed := newWakeFixture(t)
+	closed.endpoint.snapshot.Panes = nil
+	delete(closed.endpoint.panes, "w1:p2")
+	closed.put(t, func(row *store.AgentHibernation) {
+		row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+	})
+	closed.wake(t, map[string]any{"new_tab": true}, 200)
+	if renamed := closed.endpoint.called("pane.rename"); len(renamed) != 0 {
+		t.Fatalf("pane.rename %v", renamed)
 	}
 }
 

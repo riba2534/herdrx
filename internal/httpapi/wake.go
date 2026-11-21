@@ -294,7 +294,7 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
 		if newTab {
-			return a.wakeInNewTab(ctx, endpoint, host, row)
+			return a.wakeInNewTab(ctx, endpoint, host, row, "") // pane 关了，在 herdrx 里起的名字跟着没了。
 		}
 		return wakeError(http.StatusNotFound, "pane_not_found", paneClosedMessage)
 	}
@@ -306,7 +306,7 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		}
 	}
 	if newTab {
-		return a.wakeInNewTab(ctx, endpoint, host, row)
+		return a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
 	}
 	reason, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
 	if err != nil {
@@ -371,8 +371,8 @@ func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr
 	return "", nil
 }
 
-// wakeInNewTab 在会话的工作区新开一个标签页恢复。任何失败都不关闭已经建好的 pane。
-func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation) wakeReply {
+// wakeInNewTab 在会话的工作区新开一个标签页恢复，新 pane 沿用原 pane 的名字。任何失败都不关闭已经建好的 pane。
+func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation, paneLabel string) wakeReply {
 	params := map[string]any{"workspace_id": row.WorkspaceID, "cwd": row.CWD, "focus": false}
 	if label := wakeTabLabel(row); label != "" {
 		params["label"] = label
@@ -397,6 +397,9 @@ func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host st
 	}
 	if !safePaneID.MatchString(result.PaneID) {
 		return wakeReply{status: http.StatusBadGateway, body: apiError{Error: "Herdr 的回应里没有新终端，不会自动重试。请先在工作台查看是否已出现新的标签页", Code: "start_failed"}, result: "pane_missing", code: "pane_missing"}
+	}
+	if paneLabel != "" {
+		_, _ = endpoint.Call(ctx, "pane.rename", map[string]any{"pane_id": result.PaneID, "label": paneLabel}) // 没设上只是列表里显示自动标题，不影响恢复。
 	}
 	waitForShell(ctx, endpoint, result.PaneID)
 	if outcome, reply := verifyNewPane(ctx, endpoint, startSessionInput{CWD: row.CWD, Launcher: launcher}, result); reply != nil {
