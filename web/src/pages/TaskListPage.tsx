@@ -8,9 +8,9 @@ import { Button, EmptyState, StatusDot } from '../components/ui'
 import { needsAttention, overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
-import { hibernationBadge, useClosedSession } from '../lib/hibernation'
+import { sessionStatusText, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
-import { agentAttentionLabels, overviewTitle } from '../lib/labels'
+import { overviewTitle } from '../lib/labels'
 import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
@@ -76,7 +76,8 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
     ? folder === item.workspace_label ? '' : folder
     : [...new Set([showHost && item.host_name, item.workspace_label, folder].filter(Boolean))].join(' · ')
   const agent = task.kind === 'agent' ? task.item : null
-  const badge = hibernationBadge(agent?.hibernation)
+  // 一行一个徽标：休眠中写休眠状态，否则写要留意的状态；看过且没休眠的不标。
+  const badge = agent && (agent.hibernation || agent.attention !== 'seen') ? sessionStatusText(agent.hibernation, overviewStatus(agent)) : ''
   const openMenuAt = (event: ReactMouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     onMenu(task, { x: rect.right, y: rect.bottom })
@@ -96,8 +97,7 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
     >
       {agent ? <StatusDot status={overviewStatus(agent)}/> : <SquareTerminal className="task-row-icon" size={16} aria-hidden="true"/>}
       <span className="task-row-text"><strong>{title}</strong>{place && <small>{place}</small>}</span>
-      {badge && <span className="agent-badge">{badge}</span>}
-      {agent && agent.attention !== 'seen' && <span className={`agent-badge agent-badge-${agent.attention}`}>{agentAttentionLabels[agent.attention]}</span>}
+      {agent && badge && <span className={`agent-badge${agent.hibernation ? '' : ` agent-badge-${agent.attention}`}`}>{badge}</span>}
     </button>
     <button type="button" className="task-row-more" aria-label={`${title} 的操作`} onClick={openMenuAt}><Ellipsis size={18} aria-hidden="true"/></button>
   </li>

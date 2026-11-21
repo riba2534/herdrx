@@ -11,33 +11,23 @@ export const transportLabels = {
   local: '本机',
 } as const
 
-export const agentStatusLabels = {
+// 唯一的状态文案表：休眠是快照里叠加的字段，和 Agent 状态共用这张表；「需要你」是集合名，不在这里。
+const statusLabels = {
   idle: '空闲',
-  working: '运行中',
+  working: '工作中',
   blocked: '等待确认',
   done: '已完成',
   unknown: '未知',
-} as const
-
-export const agentAttentionLabels = {
-  needs_you: '需要你',
-  unseen_done: '完成未看',
-  working: '工作中',
-  seen: '已看',
-  unknown: '状态未知',
+  hibernating: '正在休眠',
+  hibernated: '已休眠',
+  waking: '正在恢复',
+  wake_failed: '恢复失败',
 } as const
 
 // 提问框两个固定项的卡片文案，屏幕上是 `Type something.`（打过字时是那段文字）和 `Chat about this`。
 export const questionOptionLabels = {
   free: '自己填写答案',
   chat: '不选，直接和 Claude 聊',
-} as const
-
-export const hibernationLabels = {
-  hibernating: '正在休眠',
-  hibernated: '已休眠',
-  waking: '正在恢复',
-  wake_failed: '恢复失败',
 } as const
 
 const contextMenuLabels = {
@@ -60,7 +50,7 @@ export function transportLabel(value?: string) {
 }
 
 export function agentStatusLabel(status: string) {
-  return agentStatusLabels[status as keyof typeof agentStatusLabels] || status
+  return statusLabels[status as keyof typeof statusLabels] || status
 }
 
 type PaneNameSource = { label?: string; agent?: string; terminal_title_stripped?: string; pane_id: string }
@@ -111,8 +101,9 @@ export function workspaceSwitcherDetail(paneCount: number, branch?: string | nul
   return line ? `${line} · ${count}` : count
 }
 
+// 和推送的标题一致（push_monitor.go）。
 export function agentNotificationTitle(name: string, status: string) {
-  return status === 'blocked' ? `${name} 等待你的确认` : `${name} 已完成`
+  return status === 'blocked' ? `${name} 需要你` : `${name} 已完成`
 }
 
 export function contextMenuLabel(kind: string) {

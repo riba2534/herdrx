@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import type { Layout, SeenRounds, Snapshot } from '../types'
+import type { HibernationStatus, Layout, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
@@ -14,7 +14,7 @@ const { call, connection, retryNow, snapshotListeners, paneInput } = vi.hoisted(
   call: vi.fn().mockResolvedValue({}),
   connection: { state: 'ready' as string, message: '', retryAt: 0 },
   retryNow: vi.fn(),
-  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds) => void>,
+  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void>,
   // 辅助键栏把字节交给终端面板注册进来的发送函数；这里替身记录收到的原始字节。
   paneInput: [] as string[],
 }))
@@ -39,7 +39,7 @@ const snapshot: Snapshot = {
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot, seen: SeenRounds) => void) {
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void) {
       snapshotListeners.push(handler)
       handler(snapshot, {})
       return () => {
@@ -143,8 +143,8 @@ async function waitForRestoredWorkbench() {
   })
 }
 
-function emitSnapshot(value: Snapshot = snapshot) {
-  for (const handler of snapshotListeners) handler(value, {})
+function emitSnapshot(value: Snapshot = snapshot, hibernation?: HibernationStatus) {
+  for (const handler of snapshotListeners) handler(value, {}, hibernation)
 }
 
 const savedW2 = { host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', device_id: 'phone-1', client_class: 'mobile' as const }
@@ -197,7 +197,19 @@ describe('workbench page notifications', () => {
   it('falls back to a page notification with the pane deep link when not subscribed', async () => {
     const showNotification = await blockAgentInBackground(null)
     await waitFor(() => expect(showNotification).toHaveBeenCalledTimes(1))
-    expect(showNotification).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ data: { url: '/h/host?pane=w1%3Ap1' } }))
+    expect(showNotification).toHaveBeenCalledWith('agent1 需要你', expect.objectContaining({ data: { url: '/h/host?pane=w1%3Ap1' } }))
+  })
+})
+
+describe('workbench shell sidebar', () => {
+  it('names a hibernated agent by its hibernation state, like the Web UI rows', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const agentRow = () => document.querySelector('.agent-row[aria-current="true"]') as HTMLElement
+    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
+    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, keep_awake: [], closed: [] }))
+    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
+    expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · 1 · 已休眠')
   })
 })
 

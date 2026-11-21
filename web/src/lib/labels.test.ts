@@ -27,9 +27,10 @@ describe('workbench labels', () => {
     expect(transportLabel('tailcat')).toBe('Tailcat')
     expect(transportLabel('local')).toBe('本机')
     expect(agentStatusLabel('idle')).toBe('空闲')
-    expect(agentStatusLabel('working')).toBe('运行中')
+    expect(agentStatusLabel('working')).toBe('工作中')
     expect(agentStatusLabel('blocked')).toBe('等待确认')
     expect(agentStatusLabel('done')).toBe('已完成')
+    expect(agentStatusLabel('hibernated')).toBe('已休眠')
   })
 
   it('formats counts, notifications and host connection text', () => {
@@ -40,7 +41,7 @@ describe('workbench labels', () => {
     expect(workspaceSwitcherDetail(3)).toBe('3 个终端')
     expect(terminalCountLabel(3)).toBe('3 个终端')
     expect(tabCountLabel(1)).toBe('1 个标签页')
-    expect(agentNotificationTitle('Claude', 'blocked')).toBe('Claude 等待你的确认')
+    expect(agentNotificationTitle('Claude', 'blocked')).toBe('Claude 需要你')
     expect(agentNotificationTitle('Claude', 'done')).toBe('Claude 已完成')
     expect(hostConnectionText('ready', 'ssh')).toBe('SSH')
     expect(hostConnectionText('degraded')).toBe('连接受限')

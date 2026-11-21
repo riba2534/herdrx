@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
-import { agentStatusLabel, hibernationLabels, overviewTitle } from './labels'
+import { agentStatusLabel, overviewTitle } from './labels'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
 import { useWakeState, wakePane, type WakeState } from './wake'
@@ -31,14 +31,9 @@ export function withoutClosed(status: HibernationStatus, paneID: string): Hibern
 /** 打开会话的终端或聚焦输入框时顺手唤醒：只唤醒已经休眠好的，恢复失败过的留给用户先看终端。 */
 export const wakesOnOpen = (state: HibernationState | undefined) => state === 'hibernated'
 
-/** 列表上的休眠标记；没休眠时为空。 */
-export function hibernationBadge(state: HibernationState | undefined) {
-  return state ? hibernationLabels[state] : ''
-}
-
 /** 会话的状态文字：休眠中按休眠状态说，否则按 Agent 状态。 */
 export function sessionStatusText(state: HibernationState | undefined, agentStatus: string) {
-  return state ? hibernationLabels[state] : agentStatusLabel(agentStatus)
+  return agentStatusLabel(state || agentStatus)
 }
 
 const notices: Record<HibernationState, string> = {

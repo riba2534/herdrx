@@ -35,6 +35,7 @@ const overview: AgentOverview = {
 
 const group = (name: RegExp) => screen.getByRole('region', { name })
 const row = (title: string) => screen.getByText(title).closest('button') as HTMLElement
+const badges = (title: string) => [...row(title).querySelectorAll('.agent-badge')].map((badge) => badge.textContent)
 
 beforeEach(() => {
   localStorage.clear()
@@ -73,11 +74,21 @@ describe('TaskListPage', () => {
     expect(screen.queryByText('zsh')).not.toBeInTheDocument()
   })
 
-  it('marks a hibernated session in its row', async () => {
-    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' ? { ...agent, hibernation: 'hibernated' } : agent) })
+  it('labels each row once from the shared status table, leaving seen rows plain', async () => {
     await renderPage()
-    expect(within(row('整理文档')).getByText('已休眠')).toBeInTheDocument()
-    expect(within(row('修登录')).queryByText('已休眠')).not.toBeInTheDocument()
+    expect(badges('修登录')).toEqual(['等待确认'])
+    expect(badges('跑发布')).toEqual(['已完成'])
+    expect(badges('reviewer')).toEqual(['工作中'])
+    expect(badges('整理文档')).toEqual([])
+  })
+
+  it('marks a hibernated session in its row instead of its Agent status', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' || agent.pane_id === 'w9:p1' ? { ...agent, hibernation: 'hibernated' } : agent) })
+    await renderPage()
+    expect(badges('整理文档')).toEqual(['已休眠'])
+    // 完成未看的仍由行首色条和圆点表示。
+    expect(badges('跑发布')).toEqual(['已休眠'])
+    expect(badges('修登录')).toEqual(['等待确认'])
   })
 
   it('lists a session whose terminal closed while hibernated and resumes it in a new tab', async () => {
