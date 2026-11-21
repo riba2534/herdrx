@@ -970,6 +970,20 @@ describe('console status bar and interaction cards', () => {
     expect(screen.getByRole('button', { name: /当前模式：默认/ })).toBeInTheDocument()
   })
 
+  it('only shows the mode while hibernated: clicking it sends nothing to the shell', async () => {
+    transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '切模式')]))
+    const client = createClient()
+    const call = vi.mocked(client.call).mockResolvedValue({})
+    render(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: 'bypass' })}/>)
+    await screen.findByText('切模式')
+    act(() => client.watches[0].onFrame(claudeScreen('bypass permissions')))
+    const capsule = screen.getByRole('button', { name: /当前模式：免授权/ })
+    expect(capsule).toBeDisabled()
+    expect(capsule).toHaveAttribute('data-tooltip', '已休眠，唤醒后才能切换模式')
+    fireEvent.click(capsule)
+    expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+  })
+
   it('reads the screen only for a visible Claude pane', async () => {
     transcriptServer(sequence(verified([text('u1', 'user', '问')])))
     const client = createClient()

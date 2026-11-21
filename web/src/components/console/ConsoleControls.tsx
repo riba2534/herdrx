@@ -26,7 +26,7 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
 }) {
   const live = useConsoleLive({ hostID, paneID: pane.pane_id, client, enabled: pane.agent === 'claude' })
   const controls = useConsoleControls({ client, hostID, paneID: pane.pane_id, mode: live.mode })
-  // 休眠后画面上是 shell，Claude 留下的输入框会被认成默认模式：胶囊改显示休眠前记下的。
+  // 休眠后画面上是 shell，Claude 留下的输入框会被认成默认模式：胶囊改显示休眠前记下的，按键会进 shell，只显示不能点。
   const status = hibernation ? { ...live, mode: hibernationMode ?? null } : live
   const [expanded, setExpanded] = useState(false)
   const [dialog, setDialog] = useState(false)
@@ -34,8 +34,9 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
     setExpanded(active)
     onActiveChange(active)
   }, [onActiveChange])
+  const locked = hibernation ? '已休眠，唤醒后才能切换模式' : dialog ? '终端正弹着对话框，先处理它再切换模式或中断' : undefined
   return <div className="chat-console-controls" data-dock={!expanded || undefined}>
-    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={dialog ? '终端正弹着对话框，先处理它再切换模式或中断' : undefined} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode}/>
+    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode}/>
     <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} onOpenShell={onOpenShell}/>
   </div>
 })
