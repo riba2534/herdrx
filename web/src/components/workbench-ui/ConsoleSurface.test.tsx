@@ -23,11 +23,14 @@ vi.mock('../ChatView', () => ({
     {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
-vi.mock('../ScreenView', () => ({
-  ScreenView: (props: { pane: Pane; onSwitchToTerminal?: () => void; renderHeader?: (actions: ReactNode) => ReactNode }) => <div role="region" aria-label="画面视图" data-switch={String(Boolean(props.onSwitchToTerminal))}>
-    {props.renderHeader?.(<span>画面工具</span>)}{props.pane.pane_id}
-  </div>,
-}))
+vi.mock('../ScreenView', async () => {
+  const { createPortal } = await import('react-dom')
+  return {
+    ScreenView: (props: { pane: Pane; onSwitchToTerminal?: () => void; toolsTarget?: HTMLElement | null }) => <div role="region" aria-label="画面视图" data-switch={String(Boolean(props.onSwitchToTerminal))}>
+      {props.toolsTarget && createPortal(<span>画面工具</span>, props.toolsTarget)}{props.pane.pane_id}
+    </div>,
+  }
+})
 
 const pane = (id: string, patch: Partial<Pane> = {}): Pane => ({ pane_id: id, workspace_id: 'w1', tab_id: 't1', terminal_id: id, focused: false, revision: 1, agent_status: 'idle', ...patch })
 const claude = pane('p1', { agent: 'claude', label: 'Claude 会话' })
@@ -98,7 +101,10 @@ describe('ConsoleSurface', () => {
     const { rerender } = show({ renderHeader })
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p1')
     rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
-    expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p2画面工具')
+    // 标题栏和对话、终端一样画在画面卡片外面，画面的工具挂进标题栏。
+    const screenHeader = screen.getByRole('banner', { name: '会话标题栏' })
+    expect(screenHeader).toHaveTextContent('p2画面工具')
+    expect(screen.getByRole('region', { name: '画面视图' })).not.toContainElement(screenHeader)
     rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('没有会话')
   })

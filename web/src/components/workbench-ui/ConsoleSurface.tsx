@@ -193,6 +193,7 @@ export type ConsoleSurfaceProps = {
  */
 export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
+  const [screenTools, setScreenTools] = useState<HTMLElement | null>(null)
   // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
   const preWake = (event: FocusEvent) => {
     if (!pane || !wakesOnOpen(hibernation) || !(event.target as Element).closest?.('.composer-input')) return
@@ -229,8 +230,9 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
   } else if (consoleShowsChat(pane)) {
     content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode}/>
   } else {
+    header = head?.({ items: [], actions: <span className="console-screen-tools" ref={setScreenTools}/> })
     content = <div className="console-screen" key={pane.pane_id}>
-      <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme} renderHeader={head && ((actions) => head({ items: [], actions }))}/></div>
+      <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme} toolsTarget={head ? screenTools : undefined}/></div>
       <ConsoleCommandInput hostID={hostID} paneID={pane.pane_id} connected={connected} onOpenInShell={() => onOpenInShell(pane.pane_id)}/>
     </div>
   }

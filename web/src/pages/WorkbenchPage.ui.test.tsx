@@ -65,7 +65,7 @@ vi.mock('../components/ChatView', () => ({
   </div>,
 }))
 vi.mock('../components/ScreenView', () => ({
-  ScreenView: (props: { pane: Pane; renderHeader?: (actions: ReactNode) => ReactNode }) => <div role="region" aria-label="画面视图">{props.renderHeader?.(null)}{props.pane.pane_id}</div>,
+  ScreenView: (props: { pane: Pane }) => <div role="region" aria-label="画面视图">{props.pane.pane_id}</div>,
 }))
 
 const pane = (id: string, tab: string, patch: Partial<Pane> = {}): Pane => ({ pane_id: id, workspace_id: 'w1', tab_id: tab, terminal_id: id, focused: false, revision: 1, agent_status: 'idle', ...patch })

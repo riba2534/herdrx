@@ -48,6 +48,7 @@
 .console-screen { display: flex; flex-direction: column; gap: var(--console-space-2); width: min(100%, calc(var(--console-reading-width) + 2 * var(--console-space-4))); margin: 0 auto; padding: var(--console-space-3) var(--console-space-4); }
 .console-surface-compact .console-screen { padding: var(--console-space-2); }
 .console-screen-view { position: relative; flex: 1 1 auto; min-height: 0; border: 1px solid var(--console-line); border-radius: var(--console-radius-md); overflow: hidden; }
+.console-screen-tools { display: flex; align-items: center; gap: 2px; }
 .console-command { flex: 0 0 auto; display: grid; gap: var(--console-space-1); padding: var(--console-space-2) var(--console-space-2) var(--console-space-1) var(--console-space-3); border: 1px solid var(--console-line); border-radius: var(--console-radius-md); background: var(--console-card); }
 /* 焦点画在整块输入卡片上，不在卡片里的文本框上再套一圈。 */
 .console-command:focus-within { border-color: var(--console-text-3); }

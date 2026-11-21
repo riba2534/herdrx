@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ScreenView } from './ScreenView'
 import { terminalThemes } from '../lib/themes'
@@ -77,5 +77,20 @@ describe('ScreenView', () => {
     expect(localStorage.getItem('herdrx.screen-wrap')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: '显示终端' }))
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the header to the workbench and puts its tools into the given slot', () => {
+    const { client } = fakeClient()
+    const slot = document.body.appendChild(document.createElement('span'))
+    const view = render(<ScreenView client={client} pane={pane} theme={theme} onSwitchToTerminal={vi.fn()} toolsTarget={slot}/>)
+    const wrap = within(slot).getByRole('button', { name: '自动折行' })
+    expect(within(screen.getByRole('region', { name: '画面视图' })).queryByRole('button', { name: '自动折行' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '显示终端' })).not.toBeInTheDocument()
+    fireEvent.click(wrap)
+    expect(wrap).toHaveAttribute('aria-pressed', 'false')
+    // 标题栏还没挂上时两边都不画。
+    view.rerender(<ScreenView client={client} pane={pane} theme={theme} toolsTarget={null}/>)
+    expect(screen.queryByRole('button', { name: '自动折行' })).not.toBeInTheDocument()
+    slot.remove()
   })
 })

@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { ITheme } from '@xterm/xterm'
 import { AArrowDown, AArrowUp, ArrowDownToLine, Copy, SquareTerminal, WrapText } from 'lucide-react'
 import type { Pane } from '../types'
@@ -42,7 +43,7 @@ const ScreenLine = memo(function ScreenLine({ line, theme }: { line: string; the
 
 type ScreenState = { lines: string[]; start: number; generation: number; truncated: boolean }
 
-export function ScreenView({ client, pane, title, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, renderHeader }: {
+export function ScreenView({ client, pane, title, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, toolsTarget }: {
   client: WorkbenchClient
   pane: Pane
   title?: string
@@ -53,8 +54,8 @@ export function ScreenView({ client, pane, title, compact = false, active = true
   theme: ITheme
   onSwitchToTerminal?: () => void
   onFocus?: () => void
-  /** 由工作台画标题栏时，把折行、字号、复制这几个工具交给它。 */
-  renderHeader?: (actions: ReactNode) => ReactNode
+  /** 标题栏由工作台画在画面外面时传入：这里不画标题栏，折行、字号、复制挂进它给的位置；null 表示位置还没挂上。 */
+  toolsTarget?: HTMLElement | null
 }) {
   const [screen, setScreen] = useState<ScreenState>({ lines: [], start: 0, generation: 0, truncated: false })
   const [requested, setRequested] = useState(SCREEN_LINE_STEPS[0])
@@ -189,7 +190,7 @@ export function ScreenView({ client, pane, title, compact = false, active = true
     <Button className="tool-button" aria-label="复制画面文本" data-tooltip="复制画面文本" disabled={empty} onClick={() => void copyAll()}><Copy size={14}/></Button>
   </>
   return <section className={`screen-view${wrap ? ' screen-view-wrap' : ''}`} role="region" aria-label="画面视图" onPointerDown={onFocus}>
-    {renderHeader ? renderHeader(tools) : <header className="screen-head">
+    {toolsTarget !== undefined ? toolsTarget && createPortal(tools, toolsTarget) : <header className="screen-head">
       <span className="screen-head-title">
         <StatusDot status={status}/><strong>{title || sessionTitle(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
       </span>
