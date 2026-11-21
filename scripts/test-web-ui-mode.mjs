@@ -395,7 +395,7 @@ async function phone(browser, name) {
       await screenshot(page, `${name}-phone-390-tasks-${appearance}`)
       await page.getByRole('button', { name: 'Claude 的操作' }).click()
       const sheet = page.getByRole('menu', { name: '会话操作' })
-      await expect(sheet.getByRole('menuitem')).toHaveText(['打开', '重命名', '清除名称', '在 Shell 中打开', '关闭会话', '取消'])
+      await expect(sheet.getByRole('menuitem')).toHaveText(['打开', '重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话', '取消'])
       await expectFits(page, `${name} phone ${appearance} task sheet`)
       await screenshot(page, `${name}-phone-390-task-sheet-${appearance}`)
       await sheet.getByRole('menuitem', { name: '取消' }).click()
