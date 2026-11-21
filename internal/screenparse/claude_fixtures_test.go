@@ -65,6 +65,11 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			{4, "室内博物馆", false, "周日去室内博物馆，不受阵雨影响。"},
 			{5, "Type something.", false, ""}, {6, "Chat about this", false, ""},
 		}, true, false},
+		// Claude Code 2.1.311 本机录制（非全屏），标签里有占两列的 emoji。
+		{"question-emoji", KindQuestion, "图标用哪套？", []string{"←  ☒ 主题  ☐ 图标  ✔ Submit  →"}, []Option{
+			{1, "📁 文件夹图标", true, "用文件夹图形表示目录与分组"}, {2, "🚀 火箭图标", false, "用火箭图形表示启动与动作类入口"}, {3, "纯文字", false, "不使用图标，只显示文字标签"},
+			{4, "Type something.", false, ""}, {5, "Chat about this", false, ""},
+		}, true, false},
 		// 计划批准框的页脚只有编辑器快捷键和计划文件路径；计划正文在横线上方，不进说明。
 		{"plan-dialog", KindPlan, planTitle, []string{}, []Option{
 			{1, planBypass, true, ""}, {2, "Yes, manually approve edits", false, ""}, {3, "Tell Claude what to change", false, planFeedback},
@@ -114,7 +119,7 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 // 提问框的 header 是标签行里带背景色的那一项；确认页高亮的是“✔ Submit”，没有 header。纯文本
 // 画面认不出高亮，header 为空（指纹一致已在上面的用例里比过）。
 func TestClaudeQuestionHeader(t *testing.T) {
-	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式", "question-wrapped": "周末安排"} {
+	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式", "question-wrapped": "周末安排", "question-emoji": "图标"} {
 		t.Run(name, func(t *testing.T) {
 			text := fixture(t, name)
 			if dialog := ParseDialog(text); dialog == nil || dialog.Header != want {
@@ -157,6 +162,10 @@ func TestClaudePreviewQuestion(t *testing.T) {
 		}},
 		{"question-preview-single", "图标风格选哪种？", "图标", []string{"☐ 图标"}, []Option{
 			{1, "手绘风格图标，笔触粗细不一 (Recommended)", true, ""}, {2, "线性图标", false, ""}, {3, "面性图标", false, ""}, {4, "双色图标", false, ""}, {5, "Chat about this", false, ""},
+		}},
+		// 标签里的 emoji 占两列，按一列算就切不到预览框的左边。
+		{"question-preview-emoji", "界面主题选哪个？", "主题", []string{"←  ☐ 主题  ☐ 图标  ✔ Submit  →"}, []Option{
+			{1, "🎨 彩色主题 (Recommended)", false, ""}, {2, "🌙 夜间主题", false, ""}, {3, "✅ 简洁主题", true, ""}, {4, "浅色 ⭐ 主题", false, ""}, {5, "Chat about this", false, ""},
 		}},
 	}
 	for _, tc := range cases {

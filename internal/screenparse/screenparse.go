@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/width"
 )
 
 // Option 是对话框里的一个选项。Index 对编号对话框是它的编号，否则是从 1 起的位置。
@@ -712,10 +714,7 @@ func cutCells(line string, n int) (left, right string, ok bool) {
 		if col >= n {
 			return line[:i], line[i:], col == n
 		}
-		col++
-		if wide(r) {
-			col++
-		}
+		col += runeCells(r)
 	}
 	return line, "", col <= n
 }
@@ -916,14 +915,21 @@ func wide(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) || (r >= 0x3000 && r <= 0x303f) || (r >= 0xff00 && r <= 0xffef)
 }
 
-// cells 是一行在终端里占的列数（中日韩全角字占两列）。
+// cells 是一行在终端里占的列数（中日韩全角字、emoji 占两列）。
 func cells(line string) int {
 	n := 0
 	for _, r := range line {
-		n++
-		if wide(r) {
-			n++
-		}
+		n += runeCells(r)
 	}
 	return n
+}
+
+// runeCells 按 Unicode 东亚宽度取列数，emoji 属于宽字符。wide 只管折行拼接，不能用来数列：
+// emoji 后面折行时空格要补回来。
+func runeCells(r rune) int {
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	}
+	return 1
 }
