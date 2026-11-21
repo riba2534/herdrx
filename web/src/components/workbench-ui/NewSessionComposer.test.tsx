@@ -114,7 +114,7 @@ describe('NewSessionComposer', () => {
     await screen.findByRole('radio', { name: /xcc/ })
     expect(screen.getByRole('combobox', { name: '新会话的位置' })).toHaveTextContent('alpha（新标签）')
     expect(screen.getByLabelText('首条消息')).toHaveFocus()
-    fireEvent.change(screen.getByLabelText('名称可选'), { target: { value: 'review' } })
+    fireEvent.change(screen.getByLabelText('会话名称可选'), { target: { value: 'review' } })
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     expect(sentInput()).toMatchObject({ target: { kind: 'tab', workspace_id: 'w1' }, label: 'review' })
@@ -261,7 +261,7 @@ describe('NewSessionComposer', () => {
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     const edits: Array<() => void> = [
-      () => fireEvent.change(screen.getByLabelText('名称可选'), { target: { value: 'review' } }),
+      () => fireEvent.change(screen.getByLabelText('会话名称可选'), { target: { value: 'review' } }),
       () => fireEvent.change(cwdField(), { target: { value: '/home/user/notes' } }),
       () => fireEvent.click(screen.getByRole('radio', { name: /ccplain/ })),
       () => chooseLocation('alpha（新标签）'),

@@ -295,4 +295,6 @@ export type StartSessionResult = {
   launcher: string
   /** Set when the agent is not Claude. */
   agent?: string
+  /** The session started, but a step around it, such as naming it, did not. */
+  warning?: string
 }

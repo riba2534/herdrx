@@ -35,6 +35,7 @@ type sessionTestEndpoint struct {
 	createRaw    string
 	createGate   chan struct{}
 	emptyReads   int
+	renameErr    error
 	sendErr      error
 	// processInfo is the pane.process_info result; processErr fails the call.
 	// processSequence, when set, answers the calls in order and then repeats its last entry.
@@ -136,6 +137,11 @@ func (e *sessionTestEndpoint) Call(ctx context.Context, method string, params an
 			text = "\n\n"
 		}
 		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": text}})
+	case "pane.rename":
+		if e.renameErr != nil {
+			return nil, e.renameErr
+		}
+		return json.RawMessage(`{}`), nil
 	case "pane.send_input":
 		if e.sendErr != nil {
 			return nil, e.sendErr

@@ -41,6 +41,10 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 	if len(creates) != 1 || creates[0].params["cwd"] != "/srv/proj one" || creates[0].params["focus"] != false || creates[0].params["label"] != "Demo 演示" {
 		t.Fatalf("creates = %+v", creates)
 	}
+	// The task list names sessions by their pane, so the name goes there too.
+	if renames := f.endpoint.callsOf("pane.rename"); len(renames) != 1 || renames[0].params["pane_id"] != "w9:p1" || renames[0].params["label"] != "Demo 演示" || result["warning"] != nil {
+		t.Fatalf("renames = %+v, result = %v", renames, result)
+	}
 	// The shell prompt is awaited: two empty reads, then the prompt.
 	reads := f.endpoint.callsOf("pane.read")
 	if len(reads) != 3 || reads[0].params["pane_id"] != "w9:p1" || reads[0].params["source"] != "visible" {
@@ -63,7 +67,7 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 			order = append(order, call.method)
 		}
 	}
-	if strings.Join(order, ",") != "workspace.create,pane.process_info,session.snapshot,pane.send_input" {
+	if strings.Join(order, ",") != "workspace.create,pane.rename,pane.process_info,session.snapshot,pane.send_input" {
 		t.Fatalf("order = %v", order)
 	}
 	if info := f.endpoint.callsOf("pane.process_info"); info[0].params["pane_id"] != "w9:p1" {
@@ -93,7 +97,7 @@ func TestStartSessionInAnExistingWorkspaceOpensATab(t *testing.T) {
 	if len(creates) != 1 || creates[0].params["workspace_id"] != "w1" || creates[0].params["cwd"] != "/srv/proj one" || creates[0].params["focus"] != false {
 		t.Fatalf("creates = %+v", creates)
 	}
-	if _, ok := creates[0].params["label"]; ok {
+	if _, ok := creates[0].params["label"]; ok || len(f.endpoint.callsOf("pane.rename")) != 0 {
 		t.Fatal("an empty label was sent")
 	}
 	// claude needs no discovery.
@@ -104,6 +108,27 @@ func TestStartSessionInAnExistingWorkspaceOpensATab(t *testing.T) {
 	missing := f.start(t, sessionBody("request-0003", "claude", map[string]any{"kind": "tab", "workspace_id": "w404"}), 404)
 	if missing["code"] != "workspace_not_found" || len(f.endpoint.callsOf("tab.create")) != 1 {
 		t.Fatalf("missing workspace: %v", missing)
+	}
+}
+
+func TestStartSessionStartsEvenWhenTheNameDoesNotStick(t *testing.T) {
+	for name, err := range map[string]error{
+		"herdr refuses":  &herdr.APIError{Code: "unknown_method", Message: "unknown method"},
+		"result unknown": errors.New("connection lost"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSessionFixture(t)
+			f.endpoint.renameErr = err
+			body := sessionBody("request-0001", "xcc", newWorkspace)
+			body["label"] = "Demo 演示"
+			result := f.start(t, body, 200)
+			if result["pane_id"] != "w9:p1" || result["warning"] != "没能确认会话名称已设上，可以稍后在会话菜单里重命名。" {
+				t.Fatalf("result = %v", result)
+			}
+			if sends := f.endpoint.callsOf("pane.send_input"); len(sends) != 1 {
+				t.Fatalf("sends = %+v", sends)
+			}
+		})
 	}
 }
 

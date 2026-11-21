@@ -77,8 +77,8 @@ function validate(cwd: string, launcher: string, label: string, agent: SessionAg
   else if (CONTROL.test(cwd)) errors.cwd = '目录不能包含换行或控制字符。'
   else if (new TextEncoder().encode(cwd).length > 4096) errors.cwd = '目录太长，最多 4096 字节。'
   if (!LAUNCHER_NAME.test(launcher)) errors.launcher = `${agent === 'claude' ? '启动器' : '启动命令'}只能包含字母、数字、点、下划线和连字符，最多 64 个字符。`
-  if ([...label].length > 64) errors.label = '标签最多 64 个字符。'
-  else if (CONTROL.test(label)) errors.label = '标签不能包含换行或控制字符。'
+  if ([...label].length > 64) errors.label = '会话名称最多 64 个字符。'
+  else if (CONTROL.test(label)) errors.label = '会话名称不能包含换行或控制字符。'
   return errors
 }
 
@@ -103,7 +103,7 @@ function failureFor(error: unknown, launcher: string, agent: SessionAgent): Fail
     case 'invalid_cwd': return { fresh, text: '目录必须是远程主机上的绝对路径，不能包含换行或控制字符。' }
     case 'invalid_launcher': return { fresh, text: '启动器名字只能包含字母、数字、点、下划线和连字符。' }
     case 'launcher_unknown': return { fresh, text: `这台主机上没有名为“${launcher}”的启动器。请点「重新读取」后重新选择，或改用 claude。` }
-    case 'invalid_label': return { fresh, text: '标签最多 64 个字符，且不能包含换行或控制字符。' }
+    case 'invalid_label': return { fresh, text: '会话名称最多 64 个字符，且不能包含换行或控制字符。' }
     case 'invalid_target':
     case 'workspace_not_found': return { fresh, text: '所选工作区已经不存在，请把位置改为「新工作区」后重试。' }
     case 'invalid_request_id': return { fresh, text: '请求编号无效，请返回后重新打开新建页面再试。' }
@@ -355,8 +355,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
             </Select>
           </div>
           <div className="console-field">
-            <label className="console-label" htmlFor={ids.label}>名称<small>可选</small></label>
-            <input id={ids.label} className={`input console-input${errors.label ? ' input-error' : ''}`} value={label} maxLength={128} placeholder={effectiveTarget ? '新标签的名称' : '新工作区的名称'} autoComplete="off" aria-invalid={Boolean(errors.label)} aria-describedby={errors.label ? `${ids.label}-error` : undefined} onChange={(event) => { setLabel(event.target.value); clearError('label') }}/>
+            <label className="console-label" htmlFor={ids.label}>会话名称<small>可选</small></label>
+            <input id={ids.label} className={`input console-input${errors.label ? ' input-error' : ''}`} value={label} maxLength={128} placeholder={effectiveTarget ? '同时用作新标签的名称' : '同时用作新工作区的名称'} autoComplete="off" aria-invalid={Boolean(errors.label)} aria-describedby={errors.label ? `${ids.label}-error` : undefined} onChange={(event) => { setLabel(event.target.value); clearError('label') }}/>
             {errors.label && <span className="field-error" id={`${ids.label}-error`} role="alert">{errors.label}</span>}
           </div>
         </div>

@@ -94,6 +94,7 @@ type startSessionResult struct {
 	SessionID   string `json:"session_id"` // 只有 Claude 有
 	Launcher    string `json:"launcher"`
 	Agent       string `json:"agent,omitempty"`
+	Warning     string `json:"warning,omitempty"` // 会话已启动，但有一步没做成，网页附在启动提示后面。
 }
 
 // sessionReply 是记下来的完整响应，重复的 request_id 原样拿到它。
@@ -315,6 +316,12 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 	if !safePaneID.MatchString(result.PaneID) {
 		a.auditSessionStart(ctx, request, host, input, "", "pane_missing")
 		return sessionError(http.StatusBadGateway, "start_failed", "Herdr 的回应里没有新终端，不会自动重试。请先在工作台查看是否已出现新的工作区或标签页"), true
+	}
+	// 列表按 pane 的名字认会话，工作区或标签页的名字不算。
+	if input.Label != "" {
+		if _, err := endpoint.Call(ctx, "pane.rename", map[string]any{"pane_id": result.PaneID, "label": input.Label}); err != nil {
+			result.Warning = "没能确认会话名称已设上，可以稍后在会话菜单里重命名。"
+		}
 	}
 	waitForShell(ctx, endpoint, result.PaneID)
 	if outcome, reply := verifyNewPane(ctx, endpoint, input, result); reply != nil {

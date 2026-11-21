@@ -1100,7 +1100,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     goToLocation(result)
     queueFirstMessage(hostID, result.pane_id, firstMessage, requestID)
     const name = result.agent ? hostAgents?.result.agents.find((item) => item.kind === result.agent)?.name || result.agent : 'Claude'
-    setNotice({ tone: 'ok', text: firstMessage.trim() ? `已新建会话，${name} 正在启动；就绪后会自动发送首条消息。` : `已新建会话，${name} 正在启动。` })
+    const text = firstMessage.trim() ? `已新建会话，${name} 正在启动；就绪后会自动发送首条消息。` : `已新建会话，${name} 正在启动。`
+    setNotice(result.warning ? { tone: 'warn', text: text + result.warning } : { tone: 'ok', text })
   }
 
   const workspaces = snapshot?.workspaces || []

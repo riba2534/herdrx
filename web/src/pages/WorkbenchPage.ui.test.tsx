@@ -540,6 +540,18 @@ describe('Web UI mode', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(api.panePrompt).toHaveBeenCalledTimes(1)
   })
+
+  it('says so when a new session started but its name did not stick', async () => {
+    vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w2', tab_id: 't2', pane_id: 'p9', session_id: 's', launcher: 'xcc', warning: '没能确认会话名称已设上，可以稍后在会话菜单里重命名。' })
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await within(await screen.findByRole('complementary')).findByRole('button', { name: '新建会话' }))
+    const composer = screen.getByRole('region', { name: '新建会话' })
+    await within(composer).findByRole('radio', { name: /xcc/ })
+    fireEvent.change(within(composer).getByLabelText('会话名称可选'), { target: { value: 'review' } })
+    fireEvent.click(within(composer).getByRole('button', { name: '新建会话' }))
+    const toast = await screen.findByText('已新建会话，Claude 正在启动。没能确认会话名称已设上，可以稍后在会话菜单里重命名。')
+    expect(toast.closest('.action-toast')).toHaveClass('action-toast-warn')
+  })
 })
 
 // 标签栏的「＋」只在 Shell 模式出现。
