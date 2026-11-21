@@ -1326,9 +1326,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} ${uiMode ? 'workbench-ui' : ''} ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
     <h1 className="workbench-title">{host?.name || '工作台'}</h1>
-    {/* 手机顶栏不放任务入口，计数照常同步到应用图标。 */}
-    {mobile && <AgentBadgeSync/>}
+    {/* 手机 Web UI 靠返回键回任务列表，没有任务入口，计数照常同步到应用图标。 */}
+    {mobile && uiMode && <AgentBadgeSync/>}
     {mobile ? !uiMode && <header className="mobile-topbar mobile-topbar-shell" aria-label="工作台导航">
+      <AgentOverviewLink compact/>
       <button className="mobile-location" aria-label="切换工作区或终端" aria-haspopup="dialog" onClick={() => setSwitcherOpen(true)}>
         <span className={`mobile-menu-wrap${otherPaneBlocked ? ' mobile-menu-blocked' : ''}`}><Menu size={18}/></span>
         <StatusDot status={activePane?.agent_status || 'unknown'}/>
@@ -1338,7 +1339,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <ModeSwitch mode={mode} onChange={switchMode}/>
       {paneID && <PaneViewToggle className="mobile-view-toggle" mode={paneModeFor(paneID)} onChange={(mode) => togglePaneMode(paneID, mode)}/>}
       {mobileTerminalButtons}
-      <Button className="tool-button" aria-label="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={18}/></Button>
     </header> : <header className="hostbar" aria-label="主机导航">
       <button className="hostbar-home" aria-label="返回主机列表" data-tooltip="管理主机" onClick={() => navigate('/')}><BrandIcon/><span>herdrx</span></button>
       <Button className="tool-button" aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'} data-tooltip="切换侧边栏 · Ctrl+B B" onClick={() => setSidebarOpen((value) => !value)}>{sidebarOpen ? <PanelLeftClose size={14}/> : <PanelLeftOpen size={14}/>}</Button>

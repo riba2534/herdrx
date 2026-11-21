@@ -445,10 +445,14 @@ describe('Web UI mode', () => {
     expect(within(topbar).getByRole('button', { name: '终端工具' })).toBeInTheDocument()
     expect(within(topbar).getByRole('switch', { name: '对话视图' })).toBeInTheDocument()
     expect(within(topbar).getByRole('radiogroup', { name: '工作台模式' })).toBeInTheDocument()
-    // Shell 模式的顶栏放不下任务入口，入口在切换面板里。
-    expect(within(topbar).queryByRole('link', { name: /^任务/, hidden: true })).not.toBeInTheDocument()
+    // 顶栏的任务入口占了设置的位置，设置从切换面板打开；面板里的任务入口照留。
+    expect(within(topbar).getByRole('link', { name: '任务' })).toHaveAttribute('href', '/agents')
+    expect(within(topbar).queryByRole('button', { name: '工作台设置' })).not.toBeInTheDocument()
     fireEvent.click(within(topbar).getByRole('button', { name: '切换工作区或终端' }))
-    expect(within(await screen.findByRole('dialog', { name: '切换工作区或终端' })).getByRole('link', { name: '任务' })).toHaveAttribute('href', '/agents')
+    const switcher = await screen.findByRole('dialog', { name: '切换工作区或终端' })
+    expect(within(switcher).getByRole('link', { name: '任务' })).toHaveAttribute('href', '/agents')
+    fireEvent.click(within(switcher).getByRole('button', { name: '设置' }))
+    expect(await screen.findByRole('dialog', { name: '工作台设置' })).toBeInTheDocument()
   })
 
   it('opens the terminal of a session in place on a phone too, with the local input, keys and tools of the Shell phone layout', async () => {

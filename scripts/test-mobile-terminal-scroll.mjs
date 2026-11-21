@@ -155,7 +155,9 @@ async function workbenchChecks(browser, engine, history) {
     await page.goto(base + '/h/mobile-test')
     await expect(page.locator('.xterm-rows')).toContainText('Mobile live')
     await expect(page.locator('.terminal-pane')).toHaveAttribute('data-terminal-status', '可输入')
-    await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+    // 手机 Shell 顶栏没有设置按钮，设置从切换面板打开。
+    await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
+    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
     await chooseOption(page.getByRole('combobox', { name: /显示方式/ }), 'fit')
     await page.getByRole('button', { name: '完成', exact: true }).click()
     const input = await touchInput(context, page, engine, '.terminal-viewport')

@@ -275,8 +275,16 @@ async function assertShortKeyboardKeybar(page, keyboard = 360) {
   await expect.poll(() => page.getByRole('button', { name: '发送', exact: true }).evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(keyboard)
 }
 
+// 手机 Shell 顶栏没有设置按钮，设置从切换面板打开。
+async function openSettings(page) {
+  if (await page.locator('.mobile-topbar').count()) {
+    await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
+    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
+  } else await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+}
+
 async function setDisplayMode(page, mode) {
-  await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+  await openSettings(page)
   await chooseOption(page.getByRole('combobox', { name: '显示方式', exact: true }), mode)
   await page.getByRole('button', { name: '完成', exact: true }).click()
 }
@@ -368,7 +376,7 @@ async function touchAndKeyboardChecks(context, page) {
   })
   await assertShortKeyboardKeybar(page, 360)
   await expect(page.locator('.workbench')).toHaveClass(/workbench-short/)
-  await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+  await openSettings(page)
   const dialog = page.getByRole('dialog', { name: '工作台设置' })
   assert.ok((await dialog.boundingBox()).height <= 328)
   await page.getByRole('button', { name: '完成', exact: true }).click()
@@ -837,14 +845,14 @@ try {
           await setDisplayMode(f.page, 'fixed')
           // Releasing preserves the last remote grid. Enlarge the local font
           // explicitly so this remains a real horizontal-panning regression.
-          await f.page.getByRole('button', { name: '工作台设置', exact: true }).click()
+          await openSettings(f.page)
           await setSlider(f.page, '终端字号', 18)
           await f.page.getByRole('button', { name: '完成', exact: true }).click()
           await expect.poll(async () => { const m = await metrics(f.page); return m.contentWidth - m.width }).toBeGreaterThan(40)
           await touchAndKeyboardChecks(f.context, f.page)
           await controlTaskSize(f.page)
         }
-        await f.page.getByRole('button', { name: '工作台设置', exact: true }).click()
+        await openSettings(f.page)
         await expect(f.page.getByRole('slider', { name: '终端字号', exact: true })).toBeVisible()
         await setSlider(f.page, '终端字号', 18)
         await f.page.getByRole('button', { name: '完成', exact: true }).click()

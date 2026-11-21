@@ -463,6 +463,28 @@ async function phone(browser, name) {
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
     })
   }
+  // 手机 Shell：顶栏的任务入口占了原来设置按钮的 44px，位置按钮不变窄，设置从切换面板打开。
+  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell` }, async ({ page }) => {
+    const topbar = page.getByRole('banner', { name: '工作台导航' })
+    await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
+    await expect(topbar.getByRole('radiogroup', { name: '工作台模式' })).toBeVisible()
+    assert.equal(await topbar.getByRole('button', { name: '工作台设置' }).count(), 0, `${name}: the phone Shell top bar has no settings button`)
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 780 })
+      await expectFits(page, `${name} phone ${width} shell`)
+      assert.equal(Math.round((await topbar.getByRole('link', { name: '任务' }).boundingBox()).width), 44, `${name}: the task link must take the 44px of the settings button it replaces`)
+      const nameWidth = await topbar.locator('.mobile-location strong').evaluate((node) => node.getBoundingClientRect().width)
+      // 至少放得下一个字符加省略号。
+      assert.ok(nameWidth >= 16, `${name}: the truncated workspace name must stay visible at ${width}px, got ${nameWidth}px`)
+      await screenshot(page, `${name}-phone-${width}-shell`)
+    }
+    await topbar.getByRole('button', { name: '切换工作区或终端' }).click()
+    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
+    await expect(page.getByRole('dialog', { name: '工作台设置' })).toBeVisible()
+    await page.getByRole('button', { name: '关闭设置' }).click()
+    await topbar.getByRole('link', { name: '任务' }).click()
+    await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+  })
   // 提问的选项超出卡片限高：在卡片里滚到最后一个选项，点得到。
   await withFixture(browser, options, { path: '/agents', question: true }, async ({ page, answers }) => {
     await page.getByText('Claude', { exact: true }).click()
