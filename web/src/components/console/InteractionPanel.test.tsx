@@ -347,8 +347,10 @@ describe('InteractionPanel', () => {
     expect(screen.getByRole('button', { name: '展开卡片：终端在等你选择：Do you want to proceed?' })).toBeInTheDocument()
     // 收成条后输入框回来。
     expect(view.onActiveChange).toHaveBeenLastCalledWith(false)
-    // 对话框消失后同一个对话框再出现，卡片重新展开。消失期间 pane 仍是 blocked，先提示去终端。
+    // 对话框消失后同一个对话框再出现，卡片重新展开。消失期间 pane 仍是 blocked，连续两次读不到才提示去终端。
     shown = null
+    await settle(INTERACTION_POLL_MS)
+    expect(screen.queryByRole('group', { name: '终端里在等你选择' })).toBeNull()
     await settle(INTERACTION_POLL_MS)
     expect(screen.getByRole('group', { name: '终端里在等你选择' })).toBeInTheDocument()
     shown = permission
@@ -444,9 +446,13 @@ describe('InteractionPanel', () => {
     expect(screen.getByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })).toBeInTheDocument()
   })
 
-  it('shows the same notice for a blocked pane without a card', async () => {
+  it('shows the same notice for a blocked pane without a card after two reads', async () => {
     const view = mount({ status: 'blocked' })
     await settle()
+    // 只读到一次可能是刚作答、Herdr 状态还没刷新：先不提示。
+    expect(screen.queryByRole('group', { name: '终端里在等你选择' })).toBeNull()
+    expect(view.onDialogChange).toHaveBeenLastCalledWith(false)
+    await settle(INTERACTION_POLL_MS)
     expect(screen.getByRole('group', { name: '终端里在等你选择' })).toBeInTheDocument()
     expect(view.onDialogChange).toHaveBeenLastCalledWith(true)
     view.update({ status: 'working' })

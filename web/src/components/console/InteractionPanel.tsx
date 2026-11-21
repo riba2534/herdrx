@@ -31,6 +31,9 @@ export type InteractionPanelProps = {
 /** 连续这么多次读不到对话框、pane 又不是 blocked，就收起卡片、停止读屏（Claude 被杀等拿不到结果的情况）。 */
 export const MISSES_BEFORE_IDLE = 3
 
+/** pane 是 blocked、画面却不像对话框时，连续这么多次读屏都这样才提示去终端：刚作答、Herdr 状态还没刷新时不闪一下。 */
+const BLOCKED_MISSES_BEFORE_NOTICE = 2
+
 // 收起只影响这台设备的这一页：按「主机 + pane + 这次交互」记在内存里，新的提问自动展开。
 const collapsedCards = new Set<string>()
 
@@ -110,7 +113,7 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onO
       {multiSelect.map((question, index) => <p className="console-card-question" key={index}>{question.question}</p>)}
       <MultiSelectNotice onOpenShell={onOpenShell}/>
     </InteractionCardShell>
-  } else if (session.loaded && phase.kind === 'idle' && (session.looksLikeDialog || blocked)) {
+  } else if (session.loaded && phase.kind === 'idle' && (session.looksLikeDialog || (blocked && session.misses >= BLOCKED_MISSES_BEFORE_NOTICE))) {
     // 终端里有对话框却出不了卡片（新版式、正在写备注等）：提示去终端；算作有卡片，Esc、Shift+Tab 跟着锁住。
     card = <InteractionCardShell
       label="终端里在等你选择"
