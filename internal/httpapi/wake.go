@@ -434,6 +434,7 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 
 // waitForResume 等恢复的 Claude 画出输入框或对话框，返回模式行上的模式。Claude 起来过又退回 shell，或到时
 // 都没起来，started 为 false；到时 Claude 还在跑但没认出输入框也算起来了。
+// 前台组长的 argv 带着会话编号才算起来：新标签页的 shell 可能还在跑 rc，rc 里的命令也会占前台。
 // 只看恢复命令那一行以下：非全屏退出的 Claude 把旧输入框留在了提示符上方。
 func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID, sessionID string) (mode string, started bool) {
 	deadline := time.Now().Add(hibernationWakeWait)
@@ -444,9 +445,9 @@ func waitForResume(ctx context.Context, endpoint herdr.Endpoint, paneID, session
 		case <-time.After(hibernationExitPoll):
 		}
 		if process, err := readPaneProcess(ctx, endpoint, paneID); err == nil {
-			if process.claudeRunning() {
+			if process.runsSession(sessionID) {
 				started = true
-			} else if started {
+			} else if started && !process.claudeRunning() {
 				return "", false
 			}
 		}

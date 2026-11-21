@@ -23,8 +23,10 @@ const wakeTestLine = "xcc --allow-dangerously-skip-permissions --permission-mode
 type wakeTestPane struct {
 	screen    string
 	running   bool
-	quitIn    int // process reads before a crashing Claude returns to the prompt
-	drawAfter int // process reads before an inline Claude draws ready
+	argv      []string // the running Claude's command line
+	quitIn    int      // process reads before a crashing Claude returns to the prompt
+	drawAfter int      // process reads before an inline Claude draws ready
+	rcLeft    int      // process reads before Claude starts after the shell's rc
 }
 
 // wakeTestEndpoint plays the hibernated pane w1:p2, its zsh (pid 41) back at
@@ -32,7 +34,10 @@ type wakeTestPane struct {
 // resumeTo says — "claude" draws ready, "quit" prints an error and draws the
 // prompt again, "slow" starts Claude without ever drawing its input box,
 // "crash" starts it and has it quit a few reads later, "inline" starts it and
-// leaves the typed line on screen until it draws ready a few reads later.
+// leaves the typed line on screen until it draws ready a few reads later,
+// "rc" first has a command from the shell's rc hold the foreground and exit,
+// and only then starts Claude, which draws ready.
+// The started Claude's argv is the typed line with the launcher expanded.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
 	mu          sync.Mutex
@@ -91,9 +96,16 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.screen = e.ready
 			}
 		}
+		if pane.rcLeft > 0 {
+			if pane.rcLeft--; pane.rcLeft == 0 {
+				pane.running, pane.screen = true, e.ready
+			}
+		}
 		group, leader := 41, map[string]any{"pid": 41, "name": "zsh", "argv": []string{"-zsh"}}
-		if pane.running {
-			group, leader = 52, map[string]any{"pid": 52, "name": "claude", "argv": []string{"claude"}}
+		if pane.rcLeft > 2 {
+			group, leader = 60, map[string]any{"pid": 60, "name": "bash", "argv": []string{"bash", "-c", "true"}}
+		} else if pane.running {
+			group, leader = 52, map[string]any{"pid": 52, "name": "claude", "argv": pane.argv}
 		}
 		return json.Marshal(map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": paneID, "shell_pid": 41, "foreground_process_group_id": group, "foreground_processes": []any{leader}}})
 	case "pane.send_input":
@@ -105,6 +117,7 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 		}
 		text, _ := values["text"].(string)
 		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running && strings.Contains(text, " --resume ") {
+			pane.argv = append([]string{"claude"}, strings.Fields(text)[1:]...)
 			switch e.resumeTo {
 			case "claude":
 				pane.running, pane.screen = true, e.ready
@@ -116,6 +129,8 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.running, pane.screen, pane.quitIn = true, "", 3
 			case "inline":
 				pane.running, pane.screen, pane.drawAfter = true, pane.screen+text+"\n", 3
+			case "rc":
+				pane.screen, pane.rcLeft = pane.screen+text+"\n", 5
 			}
 		}
 		return json.RawMessage(`{}`), nil
@@ -474,6 +489,27 @@ func TestWakeWaitsForClaudeToDrawItsOwnInputBox(t *testing.T) {
 	defer f.endpoint.mu.Unlock()
 	if left := f.endpoint.panes["w1:p2"].drawAfter; left != 0 {
 		t.Fatalf("woke %d reads before Claude drew its input box", left)
+	}
+}
+
+// A new tab's shell may still be running its rc when the line goes in; the
+// shell runs the line once the rc is done.
+func TestWakeIsNotFooledByTheShellsRcHoldingTheForeground(t *testing.T) {
+	f := newWakeFixture(t)
+	f.endpoint.snapshot.Panes = nil
+	delete(f.endpoint.panes, "w1:p2")
+	f.put(t, func(row *store.AgentHibernation) {
+		row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+	})
+	f.endpoint.resumeTo = "rc"
+	if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
+		t.Fatalf("reply %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p5|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+	if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row stayed: %v", err)
 	}
 }
 

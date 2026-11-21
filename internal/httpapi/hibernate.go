@@ -389,6 +389,12 @@ func readPaneProcess(ctx context.Context, endpoint herdr.Endpoint, paneID string
 // claudeRunning：前台进程组不是根 shell，说明 shell 里还跑着程序。
 func (p paneProcess) claudeRunning() bool { return p.group > 0 && p.group != p.shellPID }
 
+// runsSession：前台进程组组长的 argv 带着这个会话编号（--session-id 或 --resume）。
+func (p paneProcess) runsSession(sessionID string) bool {
+	created, resumed, _, _ := claudeLaunchFlags(p.argv)
+	return sessionID != "" && (created == sessionID || resumed == sessionID)
+}
+
 // hibernationSessionID 取 Herdr 集成上报的 Claude 会话编号。它之后会拼进 shell 命令行，
 // 只接受规范的小写 UUID。
 func hibernationSessionID(pane herdr.Pane, agent herdr.Agent) string {
