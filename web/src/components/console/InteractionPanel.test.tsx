@@ -26,6 +26,7 @@ const trust: PaneDialog = { fingerprint: 'fp-trust', kind: 'trust', title: 'Acce
 const permission: PaneDialog = { fingerprint: 'fp-perm', title: 'Do you want to proceed?', lines: ['Bash command', 'rm -rf build'], options: options(['Yes', 'No']) }
 
 let shown: PaneDialog | null = null
+let looks = false
 let read: MockInstance<typeof api.paneDialog>
 let answer: MockInstance<typeof api.answerPaneDialog>
 let prompt: MockInstance<typeof api.panePrompt>
@@ -49,7 +50,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   setVisibility('visible')
   shown = null
-  read = vi.spyOn(api, 'paneDialog').mockImplementation(async () => ({ dialog: shown }))
+  looks = false
+  read = vi.spyOn(api, 'paneDialog').mockImplementation(async () => ({ dialog: shown, looks_like_dialog: looks }))
   answer = vi.spyOn(api, 'answerPaneDialog').mockResolvedValue({ ok: true })
   prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
 })
@@ -345,10 +347,10 @@ describe('InteractionPanel', () => {
     expect(screen.getByRole('button', { name: '展开卡片：终端在等你选择：Do you want to proceed?' })).toBeInTheDocument()
     // 收成条后输入框回来。
     expect(view.onActiveChange).toHaveBeenLastCalledWith(false)
-    // 对话框消失后同一个对话框再出现，卡片重新展开。
+    // 对话框消失后同一个对话框再出现，卡片重新展开。消失期间 pane 仍是 blocked，先提示去终端。
     shown = null
     await settle(INTERACTION_POLL_MS)
-    expect(view.onActiveChange).toHaveBeenLastCalledWith(false)
+    expect(screen.getByRole('group', { name: '终端里在等你选择' })).toBeInTheDocument()
     shown = permission
     await settle(INTERACTION_POLL_MS)
     expect(screen.getByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
@@ -420,6 +422,37 @@ describe('InteractionPanel', () => {
     expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
     expect(onOpenShell).toHaveBeenCalledTimes(1)
+  })
+
+  it('points to the terminal when the screen looks like a dialog but no card can be built', async () => {
+    looks = true
+    const onOpenShell = vi.fn()
+    const view = mount({ records: ask('ask-unknown'), onOpenShell })
+    await settle()
+    expect(screen.getByRole('group', { name: '终端里在等你选择' })).toHaveTextContent('终端里在等你选择，这里还不能直接作答')
+    expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
+    // 和有卡片时一样锁住 Esc、Shift+Tab：按下去会取消或批准终端里的对话框。
+    expect(view.onDialogChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
+    expect(onOpenShell).toHaveBeenCalledTimes(1)
+    // 画面像对话框就一直读，不因连续读不到卡片而停下。
+    for (let round = 0; round < 4; round++) await settle(INTERACTION_POLL_MS)
+    expect(read).toHaveBeenCalledTimes(5)
+    expect(screen.getByRole('group', { name: '终端里在等你选择' })).toBeInTheDocument()
+    shown = q1
+    await settle(INTERACTION_POLL_MS)
+    expect(screen.getByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })).toBeInTheDocument()
+  })
+
+  it('shows the same notice for a blocked pane without a card', async () => {
+    const view = mount({ status: 'blocked' })
+    await settle()
+    expect(screen.getByRole('group', { name: '终端里在等你选择' })).toBeInTheDocument()
+    expect(view.onDialogChange).toHaveBeenLastCalledWith(true)
+    view.update({ status: 'working' })
+    await settle()
+    expect(screen.queryByRole('group', { name: '终端里在等你选择' })).toBeNull()
+    expect(view.onDialogChange).toHaveBeenLastCalledWith(false)
   })
 
   it('folds into a bar on this device and unfolds for a new question', async () => {

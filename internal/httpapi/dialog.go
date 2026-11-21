@@ -87,12 +87,12 @@ func (a *API) paneDialog(writer http.ResponseWriter, request *http.Request) {
 	}
 	defer endpoint.Close()
 	writer.Header().Set("Cache-Control", "no-store")
-	// 多选题不能一键作答，不出卡片。
+	// 多选题不能一键作答，不出卡片。looks_like_dialog 让前端在出不了卡片时也提示去终端、不按 Esc。
 	dialog := screenparse.ParseDialog(text)
 	if dialog != nil && dialog.Multiple {
 		dialog = nil
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog, "input_ready": screenparse.HasInputBox(text)})
+	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog, "input_ready": screenparse.HasInputBox(text), "looks_like_dialog": screenparse.LooksLikeDialog(text)})
 }
 
 // dialogKeys 是选中编号为 index 的选项要按的键：编号对话框直接按数字；否则从当前光标

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { MessageSquareWarning } from 'lucide-react'
+import { MessageSquareWarning, SquareTerminal } from 'lucide-react'
 import { findPendingInteraction, planShownOnScreen } from '../../lib/console/interaction'
 import type { ConsoleLive } from '../../lib/console/useConsoleLive'
 import { useDialogSession } from '../../lib/console/useDialogSession'
@@ -109,6 +109,19 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onO
     >
       {multiSelect.map((question, index) => <p className="console-card-question" key={index}>{question.question}</p>)}
       <MultiSelectNotice onOpenShell={onOpenShell}/>
+    </InteractionCardShell>
+  } else if (session.loaded && phase.kind === 'idle' && (session.looksLikeDialog || blocked)) {
+    // 终端里有对话框却出不了卡片（新版式、正在写备注等）：提示去终端；算作有卡片，Esc、Shift+Tab 跟着锁住。
+    card = <InteractionCardShell
+      label="终端里在等你选择"
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
+      header={<><span className="console-chip"><SquareTerminal size={13} aria-hidden="true"/>终端</span><span className="console-card-title">终端里在等你选择</span></>}
+    >
+      <div className="console-card-note">
+        <p>终端里在等你选择，这里还不能直接作答。</p>
+        {onOpenShell && <button type="button" className="console-button" onClick={onOpenShell}><SquareTerminal size={14} aria-hidden="true"/>在 Shell 中打开</button>}
+      </div>
     </InteractionCardShell>
   }
 

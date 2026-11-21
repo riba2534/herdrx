@@ -24,9 +24,11 @@ export type DialogPhase =
 export type DialogSession = {
   /** 最近一次读到的对话框；没有对话框或还没读到时为 null。 */
   dialog: PaneDialog | null
+  /** 最近一次读屏时画面像对话框（认不出、出不了卡片的也算）。 */
+  looksLikeDialog: boolean
   /** 这一轮读屏至少完成过一次。 */
   loaded: boolean
-  /** 连续读到“没有对话框”的次数；读到对话框或停止读屏时归零。 */
+  /** 连续读到“没有对话框、画面也不像对话框”的次数；读到对话框或停止读屏时归零。 */
   misses: number
   phase: DialogPhase
   /** 正在按键、确认或提交：卡片上的作答按钮此时不可点。 */
@@ -56,6 +58,7 @@ const isBusy = (phase: DialogPhase) => phase.kind === 'answering' || phase.kind 
  */
 export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; paneID: string; enabled: boolean }): DialogSession {
   const [dialog, setDialog] = useState<PaneDialog | null>(null)
+  const [looksLikeDialog, setLooksLikeDialog] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [misses, setMisses] = useState(0)
   const [phase, setPhaseState] = useState<DialogPhase>(IDLE)
@@ -78,13 +81,14 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     setPhaseState(next)
   }, [])
 
-  const applyRead = useCallback((read: PaneDialog | null, sequence: number) => {
+  const applyRead = useCallback((read: PaneDialog | null, looks: boolean, sequence: number) => {
     // 画面没变时沿用旧对象，卡片（含计划正文的 Markdown）不随每轮读屏重渲染。
     const next = read && dialogRef.current && JSON.stringify(read) === JSON.stringify(dialogRef.current) ? dialogRef.current : read
     dialogRef.current = next
     setDialog(next)
+    setLooksLikeDialog(looks)
     setLoaded(true)
-    setMisses((count) => (next ? 0 : count + 1))
+    setMisses((count) => (next || looks ? 0 : count + 1))
     const current = phaseRef.current
     if ((current.kind === 'typing' || current.kind === 'sending') && (!next || (next.title || '') !== current.title)) {
       // 输入期间对话框没了或换了题：输入框跟着收起（草稿由卡片保留）。发送中的请求自己收尾。
@@ -108,7 +112,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     inFlightRef.current = true
     try {
       const result = await api.paneDialog(hostID, paneID, { signal })
-      if (!signal.aborted && pollingRef.current) applyRead(result.dialog, sequence)
+      if (!signal.aborted && pollingRef.current) applyRead(result.dialog, Boolean(result.looks_like_dialog), sequence)
     } catch {
       // 读屏暂时失败：保留上一次的卡片，下一轮再试。
     } finally {
@@ -137,6 +141,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     }
     dialogRef.current = null
     setDialog(null)
+    setLooksLikeDialog(false)
     setLoaded(false)
     setMisses(0)
   }, [polling, run])
@@ -209,5 +214,5 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     if (phaseRef.current.kind === 'typing') setPhase(IDLE)
   }, [setPhase])
 
-  return { dialog, loaded, misses, phase, busy: isBusy(phase), notice, answer, submitText, cancelTyping, refresh }
+  return { dialog, looksLikeDialog, loaded, misses, phase, busy: isBusy(phase), notice, answer, submitText, cancelTyping, refresh }
 }

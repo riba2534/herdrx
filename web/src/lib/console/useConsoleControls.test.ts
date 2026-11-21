@@ -38,6 +38,9 @@ describe('useConsoleControls', () => {
     await expect(view.result.current.cycleMode()).rejects.toThrow('终端正弹着对话框，没有按 Shift+Tab')
     dialog.mockResolvedValueOnce({ dialog: { fingerprint: 'f', kind: 'question', lines: [], options: [] } })
     await expect(view.result.current.interrupt()).rejects.toThrow('终端正弹着对话框，没有按 Esc')
+    // 认不出的对话框照样不按。
+    dialog.mockResolvedValueOnce({ dialog: null, looks_like_dialog: true })
+    await expect(view.result.current.interrupt()).rejects.toThrow('终端正弹着对话框，没有按 Esc')
     dialog.mockRejectedValueOnce(new Error('pane_read_failed'))
     await expect(view.result.current.cycleMode()).rejects.toThrow('读不到终端画面，没有按 Shift+Tab')
     dialog.mockRejectedValueOnce(new Error('pane_read_failed'))

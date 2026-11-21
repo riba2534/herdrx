@@ -11,7 +11,7 @@ export const MODE_CHANGE_TIMEOUT_MS = 3000
  * 控制台对 Claude 的两个按键：中断（Esc）与切换模式（Shift+Tab）。都走 Herdr 的按键接口，
  * 每次只按一下；送达不确定或没看到变化时只报错，不重发——用户看过终端后自己决定。
  * 按键前先读一次屏：弹着对话框时 Esc 会取消它，Shift+Tab 会按下计划批准框里的
- * 「shift+tab to approve with this feedback」；有对话框或读不到画面都不按。
+ * 「shift+tab to approve with this feedback」；有对话框（认不出但画面像也算）或读不到画面都不按。
  */
 export function useConsoleControls({ client, hostID, paneID, mode }: { client: WorkbenchClient; hostID: string; paneID: string; mode: ConsoleMode | null }) {
   // 切换模式时等着的回调：模式行一变就调用。
@@ -21,7 +21,8 @@ export function useConsoleControls({ client, hostID, paneID, mode }: { client: W
   const press = useCallback(async (key: string, label: string) => {
     let dialog: unknown
     try {
-      dialog = (await api.paneDialog(hostID, paneID)).dialog
+      const screen = await api.paneDialog(hostID, paneID)
+      dialog = screen.dialog || screen.looks_like_dialog
     } catch {
       throw new Error(`读不到终端画面，没有按 ${label}。请稍后再试，或到 Shell 模式操作`)
     }

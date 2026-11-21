@@ -51,6 +51,23 @@ func TestPaneDialogCarriesKindAndDescriptions(t *testing.T) {
 	}
 }
 
+// 认不出的对话框（带预览的提问框正在写备注）不出卡片，但告诉前端画面像对话框：前端据此提示去终端，
+// 并锁住 Esc 和 Shift+Tab。
+func TestPaneDialogSaysTheScreenLooksLikeADialog(t *testing.T) {
+	f := newPromptFixture(t, claudeScreen(t, "question-preview-notes"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] != nil || result["looks_like_dialog"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.endpoint.setScreen(claudeScreen(t, "question-preview"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] == nil || result["looks_like_dialog"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.endpoint.setScreen(claudeScreen(t, "idle"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] != nil || result["looks_like_dialog"] != false {
+		t.Fatalf("result=%v", result)
+	}
+}
+
 // 带编号的按数字键，信任目录（不带编号）从当前光标用方向键移动后回车。
 func TestDialogAnswerPressesTheRightKeysForClaudeDialogs(t *testing.T) {
 	cases := []struct {
