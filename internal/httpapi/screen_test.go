@@ -175,7 +175,10 @@ func TestScreenReadIgnoresAnotherWindowsCancellation(t *testing.T) {
 	go func() { _, _, err := a.readScreen(firstCtx, "h", endpoint, "p", 200, time.Time{}); firstDone <- err }()
 	<-started
 	secondDone := make(chan string, 1)
-	go func() { text, _, _ := a.readScreen(context.Background(), "h", endpoint, "p", 200, time.Time{}); secondDone <- text }()
+	go func() {
+		text, _, _ := a.readScreen(context.Background(), "h", endpoint, "p", 200, time.Time{})
+		secondDone <- text
+	}()
 	time.Sleep(20 * time.Millisecond)
 	cancelFirst()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
