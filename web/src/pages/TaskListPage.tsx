@@ -127,7 +127,7 @@ function ClosedSessionRow({ session, showHost, onResumed, onDismissed }: { sessi
   </li>
 }
 
-/** 手机的任务列表：所有主机上的会话按工作区分组，点开进入会话，长按或 ⋯ 管理。 */
+/** 任务列表（手机和电脑共用的 /agents）：所有主机上的会话按工作区分组，点开进入会话，长按、右键或 ⋯ 管理。 */
 export function TaskListPage() {
   const [overview, setOverview] = useState<AgentOverview | null>(null)
   const [error, setError] = useState('')

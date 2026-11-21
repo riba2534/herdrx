@@ -1,4 +1,4 @@
-/* 手机任务列表：顶部标题与筛选随页面吸顶，底部导航固定，列表按页面滚动。 */
+/* 任务列表：顶部标题与筛选随页面吸顶，底部导航固定，列表按页面滚动；宽屏把内容收窄居中。 */
 .task-page { --task-tabbar-height: 56px; min-height: 100dvh; background: var(--ui-background); color: var(--ui-text); }
 .task-header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 4px max(16px, env(safe-area-inset-left)); background: var(--ui-background); }
 .task-header h1 { margin: 0; font-size: 26px; line-height: 1.25; }
@@ -35,7 +35,10 @@
 .task-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .task-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .task-row-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); font-size: 13px; }
-.task-row .agent-badge { flex-shrink: 0; }
+.agent-badge { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--ui-border); background: var(--ui-raised); color: var(--ui-muted); font-size: 12px; }
+.agent-badge-needs_you { border-color: var(--ui-danger); background: var(--ui-danger-bg); color: var(--ui-danger); font-weight: 600; }
+.agent-badge-unseen_done { border-color: var(--ui-done); color: var(--ui-done); }
+.agent-badge-working { border-color: var(--ui-working); color: var(--ui-working); }
 .task-row-more { flex: 0 0 44px; display: grid; place-items: center; border: 0; background: transparent; color: var(--ui-muted); }
 .task-row-more:active { background: var(--ui-raised); }
 .task-host-error { align-items: center; gap: 10px; padding: 10px 12px 10px 14px; }
@@ -49,3 +52,13 @@
 .task-tabbar > button[aria-current="page"] { color: var(--ui-text); font-weight: 600; }
 .task-tab-icon { position: relative; display: inline-grid; }
 .task-tab-badge { position: absolute; top: -5px; left: 13px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--ui-danger); color: var(--ui-panel); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+
+/* 电脑上内容收窄到 880px 居中，吸顶区和底栏的背景仍铺满整宽。 */
+@media (min-width: 768px) {
+  .task-header, .task-chips, .task-body { padding-left: max(16px, calc((100% - 880px) / 2)); padding-right: max(16px, calc((100% - 880px) / 2)); }
+  .task-tabbar { grid-template-columns: repeat(3, minmax(0, 160px)); justify-content: center; }
+  .task-page .context-menu.context-menu-sheet { width: min(480px, calc(100% - 32px)); margin-inline: auto; border-width: 1px 1px 0; }
+}
+@media (hover: hover) {
+  .task-row-main:hover, .task-row-more:hover { background: var(--ui-raised); }
+}

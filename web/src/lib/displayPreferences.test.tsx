@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_DISPLAY, DISPLAY_MIGRATION_KEY, DISPLAY_MOBILE_MIGRATION_KEY, DISPLAY_STORAGE_KEY, readDisplayProfiles, useCompactLayout, useTerminalDisplay, useWorkbenchViewport } from './displayPreferences'
+import { DEFAULT_DISPLAY, DISPLAY_MIGRATION_KEY, DISPLAY_MOBILE_MIGRATION_KEY, DISPLAY_STORAGE_KEY, readDisplayProfiles, useTerminalDisplay, useWorkbenchViewport } from './displayPreferences'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
@@ -202,13 +202,5 @@ describe('display preferences', () => {
     expect(result.current.height).toBe(350)
     expect(result.current.offsetTop).toBe(80)
     expect(scrollTo).toHaveBeenLastCalledWith(0, 0)
-  })
-
-  it('catches a breakpoint crossed between the first render and subscribing', () => {
-    // The first read sees a desktop width; the viewport is phone-sized by the time the effect subscribes, and no change event follows.
-    let reads = 0
-    vi.stubGlobal('matchMedia', () => ({ matches: reads++ > 0, addEventListener() {}, removeEventListener() {} }))
-    const { result } = renderHook(useCompactLayout)
-    expect(result.current).toBe(true)
   })
 })

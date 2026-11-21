@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.mocked(callHost).mockResolvedValue({})
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.mocked(api.agents).mockReset()
   vi.mocked(callHost).mockReset()
@@ -218,6 +219,47 @@ describe('TaskListPage', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: '新建' }))
     expect(navigate).toHaveBeenLastCalledWith('/h/h2?new=1')
     resetWorkbenchSessionCache()
+  })
+
+  it('refreshes every 5s only while visible and mirrors the count on the app badge', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    let visibility: DocumentVisibilityState = 'visible'
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    const badge = { setAppBadge: vi.fn(async () => {}), clearAppBadge: vi.fn(async () => {}) }
+    Object.assign(navigator, badge)
+    await renderPage()
+    expect(api.agents).toHaveBeenCalledTimes(1)
+    expect(badge.setAppBadge).toHaveBeenCalledWith(2)
+
+    visibility = 'hidden'
+    await act(async () => { vi.advanceTimersByTime(15_000) })
+    expect(api.agents).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => ({ ...agent, attention: 'seen' })), attention_count: 0 })
+    visibility = 'visible'
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(api.agents).toHaveBeenCalledTimes(2)
+    expect(badge.clearAppBadge).toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(api.agents).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the last state visible when a refresh fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    await renderPage()
+    vi.mocked(api.agents).mockRejectedValue(new Error('网络中断'))
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(screen.getByRole('alert')).toHaveTextContent('刷新失败：网络中断')
+    expect(screen.getByText('修登录')).toBeInTheDocument()
+  })
+
+  it('lets a host that could not be read be opened', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, hosts: [...overview.hosts, { host_id: 'h3', host_name: '测试机', status: 'error', error: '无法连接主机，请打开主机查看连接状态' }] })
+    await renderPage()
+    const failed = group(/^无法读取的主机/)
+    expect(within(failed).getByText('无法连接主机，请打开主机查看连接状态')).toBeInTheDocument()
+    fireEvent.click(within(failed).getByRole('button', { name: '打开主机' }))
+    expect(navigate).toHaveBeenCalledWith('/h/h3')
   })
 
   it('starts a new session on the filtered host, else the first reachable one', async () => {
