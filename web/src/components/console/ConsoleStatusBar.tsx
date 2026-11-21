@@ -20,6 +20,7 @@ export const CONSOLE_MODE_LABELS: Record<ConsoleMode, string> = {
   manual: '手动确认',
   acceptEdits: '接受编辑',
   plan: '计划',
+  dontAsk: '不询问',
 }
 
 export function formatConsoleElapsed(seconds: number) {

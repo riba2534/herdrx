@@ -1069,6 +1069,18 @@ describe('console status bar and interaction cards', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(call).toHaveBeenCalledTimes(1)
   })
+
+  it("shows don't ask and leaves it like any other mode", async () => {
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
+    const { client, call } = await renderConsole([text('u1', 'user', '切模式')])
+    act(() => client.watches[0].onFrame(claudeScreen("don't ask")))
+    fireEvent.click(screen.getByRole('button', { name: /当前模式：不询问/ }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.send_keys', { pane_id: 'p1', keys: ['shift+tab'] }))
+    // 实测 Shift+Tab 从不询问切到手动确认，之后的循环里不再有不询问。
+    act(() => client.watches[0].onFrame(claudeScreen('manual mode', { seq: 2 })))
+    await waitFor(() => expect(screen.getByRole('button', { name: /当前模式：手动确认/ })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })
 
 describe('new arrivals', () => {

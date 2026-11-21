@@ -122,6 +122,8 @@ describe('parseMode', () => {
     ['⏸ manual mode on', 'manual'],
     ['⏵⏵ accept edits on (shift+tab to cycle)', 'acceptEdits'],
     ['⏸ plan mode on (shift+tab to cycle)', 'plan'],
+    // Claude Code 2.1.311 以 --permission-mode dontAsk 启动时实测的模式行。
+    ["⏵⏵ don't ask on (shift+tab to cycle) · ← for agents", 'dontAsk'],
   ])('reads %s', (line, mode) => {
     expect(parseMode(['content', '─'.repeat(20), '❯ ', '─'.repeat(20), `  ${line}`, ''])).toBe(mode)
   })

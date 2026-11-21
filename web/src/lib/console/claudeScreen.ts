@@ -3,7 +3,7 @@
 // 认不出的一律返回空值，不猜。输入是去掉 ANSI 的行（见 ansiScreen.plainScreenLine）。
 
 // default：没开免授权时的默认模式，屏幕上没有模式行。
-export type ConsoleMode = 'default' | 'bypass' | 'auto' | 'manual' | 'acceptEdits' | 'plan'
+export type ConsoleMode = 'default' | 'bypass' | 'auto' | 'manual' | 'acceptEdits' | 'plan' | 'dontAsk'
 
 export type ConsoleSpinner = {
   /** spinner 动词（Claude 随机挑选），不含省略号，如 `Wibbling`。 */
@@ -34,13 +34,14 @@ const SPINNER = /^([·✻✢✶✳✽✺*])\s+([^\s(…][^(…]{0,47}?)(?:…|\.
 const FINISHED = /^[·✻✢✶✳✽✺*]\s+\S+ for (?:\d+h\s*)?(?:\d+m\s*)?\d+s\b/u
 const DURATION = /^(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?$/
 const TOKENS = /^(?:[↓↑]\s*)?(\d+(?:[.,]\d+)?)\s*([kKmM])?\s*tokens?$/
-const MODE = /(?:⏵⏵|⏵|⏸)\s*(bypass permissions|auto mode|manual mode|accept edits|plan mode)\s+on\b/i
+const MODE = /(?:⏵⏵|⏵|⏸)\s*(bypass permissions|auto mode|manual mode|accept edits|plan mode|don't ask)\s+on\b/i
 const MODE_NAMES: Record<string, ConsoleMode> = {
   'bypass permissions': 'bypass',
   'auto mode': 'auto',
   'manual mode': 'manual',
   'accept edits': 'acceptEdits',
   'plan mode': 'plan',
+  "don't ask": 'dontAsk',
 }
 // 横线：输入框上下边、计划视图的 ▔ 与 ╌ 分隔线；右侧可能带会话名（`──── rename ─`）。
 const RULE = /^\s*[─━═▔▁╌┄-]{8,}/
