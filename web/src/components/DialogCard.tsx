@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { MessageSquareWarning, X } from 'lucide-react'
+import { MessageCircleQuestion, X } from 'lucide-react'
 import { APIError, api } from '../lib/api'
 import { questionView } from '../lib/console/interaction'
 import { questionOptionLabels } from '../lib/labels'
@@ -170,7 +170,7 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
   return <>
     <section className="dialog-card" role="group" aria-labelledby={titleID}>
       <header className="dialog-card-head">
-        <MessageSquareWarning size={16} aria-hidden="true"/>
+        <MessageCircleQuestion size={16} aria-hidden="true"/>
         <strong id={titleID}>{view.title || '终端在等你选择'}</strong>
         <button type="button" className="dialog-card-close" aria-label="收起对话框卡片" onClick={close}><X size={14} aria-hidden="true"/></button>
       </header>

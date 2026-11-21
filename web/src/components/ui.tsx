@@ -28,6 +28,6 @@ export function EmptyState({ icon, title, detail, action }: { icon: ReactNode; t
 }
 
 export function StatusDot({ status }: { status: string }) {
-  const symbol = status === 'blocked' ? '×' : status === 'working' ? '◐' : status === 'done' ? '✓' : status === 'idle' ? '○' : '·'
+  const symbol = status === 'blocked' ? '?' : status === 'working' ? '◐' : status === 'done' ? '✓' : status === 'idle' ? '○' : '·'
   return <span className={`status-dot status-${status}`} role="img" aria-label={agentStatusLabel(status)}>{symbol}</span>
 }

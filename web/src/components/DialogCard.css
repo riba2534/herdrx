@@ -5,7 +5,7 @@
   gap: 8px;
   min-height: 0;
   padding: 10px 12px;
-  border: 1px solid var(--blocked);
+  border: 1px solid var(--ui-waiting);
   border-radius: 6px;
   background: var(--panel-strong, var(--panel));
   color: var(--text);
@@ -19,7 +19,7 @@
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  color: var(--blocked);
+  color: var(--ui-waiting);
 }
 
 .dialog-card-head strong {

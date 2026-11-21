@@ -14,7 +14,8 @@
   --ui-selected: #2a4859;
   --ui-danger: #f0a9b3;
   --ui-danger-bg: #482f3b;
-  --ui-working: #dbc18a;
+  --ui-waiting: #f5b740;
+  --ui-working: #f08a46;
   --ui-done: #a7c9e7;
   --ui-idle: #b1d1ad;
   --ui-overlay: #07131bb8;
@@ -58,7 +59,8 @@
   --ui-selected: #edf2f8;
   --ui-danger: #a62842;
   --ui-danger-bg: #fae8ec;
-  --ui-working: #835400;
+  --ui-waiting: #946200;
+  --ui-working: #c2410c;
   --ui-done: #285e8c;
   --ui-idle: #2d653b;
   --ui-overlay: #162a3f78;
@@ -79,7 +81,8 @@ html[data-appearance-scope="workbench"][data-appearance="solarized-light"] {
   --ui-selected: #e6dcc4;
   --ui-danger: #b52b2b;
   --ui-danger-bg: #f7e0d2;
-  --ui-working: #806000;
+  --ui-waiting: #876400;
+  --ui-working: #a04a12;
   --ui-done: #216b92;
   --ui-idle: #526b20;
   --ui-overlay: #36362966;

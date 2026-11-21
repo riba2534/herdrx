@@ -29,14 +29,14 @@
 .task-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 4px 10px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; -webkit-touch-callout: none; user-select: none; }
 .task-row-main:active { background: var(--ui-raised); }
 .task-row-main:focus-visible, .task-row-more:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
-.task-row-needs_you .task-row-main { box-shadow: inset 3px 0 var(--ui-danger); }
+.task-row-needs_you .task-row-main { box-shadow: inset 3px 0 var(--ui-waiting); }
 .task-row-unseen_done .task-row-main { box-shadow: inset 3px 0 var(--ui-done); }
 .task-row-icon { flex-shrink: 0; color: var(--ui-muted); }
 .task-row-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .task-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .task-row-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-muted); font-size: 13px; }
 .agent-badge { flex-shrink: 0; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--ui-border); background: var(--ui-raised); color: var(--ui-muted); font-size: 12px; }
-.agent-badge-needs_you { border-color: var(--ui-danger); background: var(--ui-danger-bg); color: var(--ui-danger); font-weight: 600; }
+.agent-badge-needs_you { border-color: var(--ui-waiting); color: var(--ui-waiting); font-weight: 600; }
 .agent-badge-unseen_done { border-color: var(--ui-done); color: var(--ui-done); }
 .agent-badge-working { border-color: var(--ui-working); color: var(--ui-working); }
 .task-row-more { flex: 0 0 44px; display: grid; place-items: center; border: 0; background: transparent; color: var(--ui-muted); }
