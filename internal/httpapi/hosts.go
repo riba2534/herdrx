@@ -348,6 +348,7 @@ func (a *API) hostSnapshot(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
+	snapshot, _, _ = a.observeAgents(host.ID, snapshot, time.Now())
 	writeJSON(writer, http.StatusOK, map[string]any{"snapshot": snapshot})
 }
 

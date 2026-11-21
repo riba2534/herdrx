@@ -367,6 +367,39 @@ func TestSnapshotCarriesTheUsersSeenRoundsOfThisHost(t *testing.T) {
 	}
 }
 
+func TestSnapshotShowsAFocusedFinishAsDone(t *testing.T) {
+	endpoint, srv, client := realtimeFixture(t)
+	setAgent := func(status string, seq int64) {
+		endpoint.mu.Lock()
+		endpoint.agents = []herdr.Agent{{PaneID: "p_fixture", Agent: "claude", AgentStatus: status, StateChangeSeq: seq}}
+		endpoint.mu.Unlock()
+	}
+	statusOf := func(message realtimeMessage) (string, string) {
+		t.Helper()
+		snapshot := message.text["snapshot"].(map[string]any)
+		agent := snapshot["agents"].([]any)[0].(map[string]any)
+		pane := snapshot["panes"].([]any)[0].(map[string]any)
+		return agent["agent_status"].(string), pane["agent_status"].(string)
+	}
+	setAgent("working", 4)
+	browser := newRealtimeBrowser(t, srv, client, "realtime-browser-finish")
+	receive(t, endpoint.subscriptions, "the event subscription")
+	message := browser.must("snapshot", time.Second)
+	if agent, _ := statusOf(message); agent != "working" || len(message.text["finished_in_idle"].(map[string]any)) != 0 {
+		t.Fatalf("agent_status = %q, finished_in_idle = %v", agent, message.text["finished_in_idle"])
+	}
+	// Herdr reports idle for the pane it has focused; the page shows a finished round but must not notify it.
+	setAgent("idle", 5)
+	endpoint.push <- herdr.Event{Event: "pane_agent_status_changed"}
+	message = browser.must("snapshot", time.Second)
+	if agent, pane := statusOf(message); agent != "done" || pane != "done" {
+		t.Fatalf("agent_status = %q, pane agent_status = %q", agent, pane)
+	}
+	if finished := message.text["finished_in_idle"].(map[string]any); finished["p_fixture"] != true || len(finished) != 1 {
+		t.Fatalf("finished_in_idle = %v", finished)
+	}
+}
+
 func TestSubscriptionRecoversFromAPaneClosedBeforeSubscribing(t *testing.T) {
 	endpoint, srv, client := realtimeFixture(t)
 	endpoint.agents = []herdr.Agent{{PaneID: "p_gone", Agent: "claude"}}

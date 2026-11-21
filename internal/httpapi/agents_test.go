@@ -262,18 +262,18 @@ func TestAgentActivityOrdersByLastChange(t *testing.T) {
 	at := func(seconds int64) time.Time { return time.Unix(seconds, 0) }
 	pane := func(id string, seq int64) herdr.Agent { return herdr.Agent{PaneID: id, StateChangeSeq: seq} }
 	// 首次看到的 pane 没有时间：它最后一次变化早于工作台开始观察。
-	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 1), pane("w1:p2", 2)}, at(1)); !got["w1:p1"].IsZero() || !got["w1:p2"].IsZero() {
+	if got, _ := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 1), pane("w1:p2", 2)}, at(1)); !got["w1:p1"].IsZero() || !got["w1:p2"].IsZero() {
 		t.Fatalf("first sighting = %v", got)
 	}
-	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(2)); !got["w1:p1"].Equal(at(2)) || !got["w1:p2"].IsZero() {
+	if got, _ := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(2)); !got["w1:p1"].Equal(at(2)) || !got["w1:p2"].IsZero() {
 		t.Fatalf("after a change = %v", got)
 	}
 	// 另一台主机的同号 pane 互不影响。
 	activity.observe("host-b", []herdr.Agent{pane("w1:p1", 1)}, at(2))
-	if got := activity.observe("host-b", []herdr.Agent{pane("w1:p1", 4)}, at(3)); !got["w1:p1"].Equal(at(3)) {
+	if got, _ := activity.observe("host-b", []herdr.Agent{pane("w1:p1", 4)}, at(3)); !got["w1:p1"].Equal(at(3)) {
 		t.Fatalf("host-b = %v", got)
 	}
-	if got := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(4)); !got["w1:p1"].Equal(at(2)) {
+	if got, _ := activity.observe("host-a", []herdr.Agent{pane("w1:p1", 3), pane("w1:p2", 2)}, at(4)); !got["w1:p1"].Equal(at(2)) {
 		t.Fatalf("an unchanged pane kept its time: %v", got)
 	}
 	// 关掉的 pane 被忘掉。
@@ -297,6 +297,121 @@ func TestAgentActivityOrdersByLastChange(t *testing.T) {
 	want := []string{"host-b/w1:p7", "host-b/w1:p1", "host-a/w1:p1", "host-a/w1:p5", "host-a/w1:p2"}
 	if strings.Join(order, " ") != strings.Join(want, " ") {
 		t.Fatalf("order\n got %v\nwant %v", order, want)
+	}
+}
+
+// Herdr 给自己聚焦的 pane 报 idle 而不是 done，工作台要看到这一轮从 working 直接结束才算完成。
+func TestAgentActivityFindsRoundsFinishedInIdle(t *testing.T) {
+	var activity agentActivity
+	steps := []struct {
+		name     string
+		status   string
+		seq      int64
+		finished bool
+	}{
+		{"first sighting", "idle", 1, false},
+		{"working", "working", 2, false},
+		{"finished while focused", "idle", 3, true},
+		{"same round", "idle", 3, true},
+		// 新 Claude 的信任目录提示答完，聚焦与否 Herdr 都从 blocked 变 idle；首条消息要等这个 idle。
+		{"trust prompt", "blocked", 4, false},
+		{"trust answered", "idle", 5, false},
+		{"unfocused finish", "working", 6, false},
+		{"Herdr already says done", "done", 7, false},
+		{"focused in Herdr", "idle", 8, false},
+		{"working before a Herdr restart", "working", 9, false},
+		{"first round after the restart", "idle", 2, false},
+	}
+	for _, step := range steps {
+		_, finished := activity.observe("host-a", []herdr.Agent{{PaneID: "w1:p1", AgentStatus: step.status, StateChangeSeq: step.seq}}, time.Unix(step.seq, 0))
+		if finished["w1:p1"] != step.finished {
+			t.Fatalf("%s: finished = %v, want %v", step.name, finished["w1:p1"], step.finished)
+		}
+	}
+	// 另一台主机的同号 pane 不受影响，关掉的 pane 被忘掉。
+	activity.observe("host-b", []herdr.Agent{{PaneID: "w1:p1", AgentStatus: "working", StateChangeSeq: 3}}, time.Unix(10, 0))
+	if _, finished := activity.observe("host-b", []herdr.Agent{{PaneID: "w1:p1", AgentStatus: "idle", StateChangeSeq: 4}}, time.Unix(11, 0)); !finished["w1:p1"] {
+		t.Fatal("host-b lost its own round")
+	}
+	activity.observe("host-a", []herdr.Agent{{PaneID: "w1:p1", AgentStatus: "working", StateChangeSeq: 3}}, time.Unix(12, 0))
+	activity.observe("host-a", nil, time.Unix(13, 0))
+	if _, finished := activity.observe("host-a", []herdr.Agent{{PaneID: "w1:p1", AgentStatus: "idle", StateChangeSeq: 4}}, time.Unix(14, 0)); finished["w1:p1"] {
+		t.Fatal("a reopened pane inherited the closed pane's round")
+	}
+}
+
+func TestWithFinishedRoundsShowsDoneAndRollsUp(t *testing.T) {
+	snapshot := herdr.Snapshot{
+		Workspaces: []herdr.Workspace{{ID: "w1", AgentStatus: "working"}, {ID: "w2", AgentStatus: "blocked"}},
+		Tabs:       []herdr.Tab{{ID: "w1:t1", WorkspaceID: "w1", AgentStatus: "working"}, {ID: "w1:t2", WorkspaceID: "w1", AgentStatus: "idle"}, {ID: "w2:t1", WorkspaceID: "w2", AgentStatus: "blocked"}},
+		Panes: []herdr.Pane{
+			{ID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", AgentStatus: "idle"},
+			{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1", AgentStatus: "working"},
+			{ID: "w1:p3", WorkspaceID: "w1", TabID: "w1:t2", AgentStatus: "idle"},
+			{ID: "w2:p1", WorkspaceID: "w2", TabID: "w2:t1", AgentStatus: "idle"},
+		},
+		Agents: []herdr.Agent{
+			{PaneID: "w1:p1", AgentStatus: "idle"}, {PaneID: "w1:p2", AgentStatus: "working"},
+			{PaneID: "w1:p3", AgentStatus: "idle"}, {PaneID: "w2:p1", AgentStatus: "idle"},
+		},
+	}
+	got := withFinishedRounds(snapshot, map[string]bool{"w1:p1": true, "w2:p1": true})
+	status := func(items ...string) string { return strings.Join(items, " ") }
+	var agents, panes, tabs, workspaces []string
+	for _, agent := range got.Agents {
+		agents = append(agents, agent.AgentStatus)
+	}
+	for _, pane := range got.Panes {
+		panes = append(panes, pane.AgentStatus)
+	}
+	for _, tab := range got.Tabs {
+		tabs = append(tabs, tab.AgentStatus)
+	}
+	for _, workspace := range got.Workspaces {
+		workspaces = append(workspaces, workspace.AgentStatus)
+	}
+	// done 在 Herdr 的汇总里只排在 blocked 之后。
+	if status(agents...) != "done working idle done" || status(panes...) != "done working idle done" ||
+		status(tabs...) != "done idle blocked" || status(workspaces...) != "done blocked" {
+		t.Fatalf("agents %v panes %v tabs %v workspaces %v", agents, panes, tabs, workspaces)
+	}
+	if snapshot.Agents[0].AgentStatus != "idle" || snapshot.Panes[0].AgentStatus != "idle" || snapshot.Tabs[0].AgentStatus != "working" || snapshot.Workspaces[0].AgentStatus != "working" {
+		t.Fatal("withFinishedRounds changed the caller's snapshot")
+	}
+}
+
+func TestAgentOverviewShowsAFocusedFinishAsUnseenDone(t *testing.T) {
+	f := newAgentsFixture(t)
+	f.addHost(t, f.owner, "host-a", "Alpha")
+	serve := func(status string, seq int64) {
+		f.pool.endpoints["host-a"] = agentsTestEndpoint{snapshot: agentSnapshot(
+			herdr.Agent{Agent: "claude", AgentStatus: status, PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", StateChangeSeq: seq},
+			herdr.Agent{Agent: "claude", AgentStatus: "idle", PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1", StateChangeSeq: 2},
+		)}
+	}
+	attention := func() (map[string]string, int) {
+		got := f.overview(t, f.client)
+		out := map[string]string{}
+		for _, agent := range got.Agents {
+			out[agent.PaneID] = agent.Attention
+		}
+		return out, got.AttentionCount
+	}
+	serve("working", 4)
+	if got, count := attention(); got["w1:p1"] != "working" || got["w1:p2"] != "seen" || count != 0 {
+		t.Fatalf("before the finish: %v %d", got, count)
+	}
+	serve("idle", 5)
+	if got, count := attention(); got["w1:p1"] != "unseen_done" || got["w1:p2"] != "seen" || count != 1 {
+		t.Fatalf("a focused pane that finished: %v %d", got, count)
+	}
+	snapshot := requestJSON(t, f.client, "GET", f.server+"/api/hosts/host-a/snapshot", f.csrf, nil, 200)["snapshot"].(map[string]any)
+	if agent := snapshot["agents"].([]any)[0].(map[string]any); agent["pane_id"] != "w1:p1" || agent["agent_status"] != "done" {
+		t.Fatalf("host snapshot agent %v", agent)
+	}
+	requestJSON(t, f.client, "POST", f.server+"/api/agents/seen", f.csrf, map[string]any{"host_id": "host-a", "pane_id": "w1:p1", "state_change_seq": 5}, 200)
+	if got, count := attention(); got["w1:p1"] != "seen" || count != 0 {
+		t.Fatalf("after looking at it: %v %d", got, count)
 	}
 }
 

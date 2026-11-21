@@ -423,7 +423,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         void showAgentNotification(agentDisplayName(agent, latest.panes), 'done', hostID, paneID, pushStatusRef)
       }, PAGE_DONE_DELAY_MS))
     }
-    const offSnapshot = client.onSnapshot((nextSnapshot, seen, nextHibernation) => {
+    const offSnapshot = client.onSnapshot((nextSnapshot, seen, nextHibernation, finishedInIdle) => {
       latest = nextSnapshot
       setHerdrSnapshot(nextSnapshot)
       setSeenRounds(seen)
@@ -436,7 +436,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         }
         if (previous && previous !== agent.agent_status) {
           if (agent.agent_status === 'blocked' && !documentFocused()) void showAgentNotification(agentDisplayName(agent, nextSnapshot.panes), 'blocked', hostID, agent.pane_id, pushStatusRef)
-          if (agent.agent_status === 'done') notifyDoneLater(agent.pane_id)
+          // Herdr 给聚焦的 pane 报 idle、服务端认作完成的一轮只显示不提醒：用户正在 Herdr 里看着它。
+          if (agent.agent_status === 'done' && !finishedInIdle[agent.pane_id]) notifyDoneLater(agent.pane_id)
         }
         previousStatuses.current.set(agent.pane_id, agent.agent_status)
       }

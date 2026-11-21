@@ -161,6 +161,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		return result, nil, nil
 	}
 	snapshot, states := a.overlayHibernations(ctx, host.ID, snapshot)
+	snapshot, activeAt, _ := a.observeAgents(host.ID, snapshot, now)
 	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
 		panes[pane.ID] = pane
@@ -178,7 +179,6 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		}
 	}
 	items := hostAgentItems(host, snapshot, panes, seen)
-	activeAt := a.agentActivity.observe(host.ID, snapshot.Agents, now)
 	keepAwake, _ := a.store.KeepAwakePanes(ctx, host.ID) // 读不到只是菜单里少写「已开启」，总览照常返回。
 	for index := range items {
 		items[index].activeAt = activeAt[items[index].PaneID]
@@ -287,7 +287,8 @@ func sortAgentOverview(items []agentOverviewItem) {
 
 // agentActivity remembers when this server saw each pane's state_change_seq
 // change. Herdr reports no timestamps, so this is the only clock comparable
-// across hosts. It lives in memory: a restart only loses the cross-host order.
+// across hosts. It lives in memory: a restart loses the cross-host order and
+// the rounds seen finishing in idle.
 type agentActivity struct {
 	mu    sync.Mutex
 	panes map[agentActivityKey]agentActivityEntry
@@ -296,40 +297,97 @@ type agentActivity struct {
 type agentActivityKey struct{ hostID, paneID string }
 
 type agentActivityEntry struct {
-	seq int64
-	at  time.Time // Zero when the pane was first seen: its last change predates us.
+	seq      int64
+	at       time.Time // Zero when the pane was first seen: its last change predates us.
+	status   string
+	finished bool // Went idle at seq straight from working.
 }
 
 const agentActivityLimit = 65536
 
 // observe records the host's current agents, forgets its panes that are gone
-// and returns each live pane's last activity time.
-func (a *agentActivity) observe(hostID string, agents []herdr.Agent, now time.Time) map[string]time.Time {
+// and returns each live pane's last activity time, and the idle panes whose
+// round it saw finish. Herdr reports idle instead of done when the pane it has
+// focused finishes; an unfocused pane gets done for the same round. Blocked to
+// idle does not count: answering the folder trust prompt of a new Claude does
+// that, focused or not, and the first message waits for idle.
+func (a *agentActivity) observe(hostID string, agents []herdr.Agent, now time.Time) (map[string]time.Time, map[string]bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.panes == nil {
 		a.panes = make(map[agentActivityKey]agentActivityEntry)
 	}
 	live := make(map[string]time.Time, len(agents))
+	finished := make(map[string]bool)
 	for _, agent := range agents {
 		key := agentActivityKey{hostID, agent.PaneID}
 		entry, ok := a.panes[key]
 		if ok && entry.seq != agent.StateChangeSeq {
-			entry = agentActivityEntry{seq: agent.StateChangeSeq, at: now}
+			// A lower seq is a restarted Herdr, not the end of a round.
+			ended := agent.StateChangeSeq > entry.seq && entry.status == "working" && agent.AgentStatus == "idle"
+			entry = agentActivityEntry{seq: agent.StateChangeSeq, at: now, status: agent.AgentStatus, finished: ended}
 		} else if !ok {
-			entry = agentActivityEntry{seq: agent.StateChangeSeq}
+			entry = agentActivityEntry{seq: agent.StateChangeSeq, status: agent.AgentStatus}
 		}
 		if ok || len(a.panes) < agentActivityLimit {
 			a.panes[key] = entry
 		}
 		live[agent.PaneID] = entry.at
+		if entry.finished && agent.AgentStatus == "idle" {
+			finished[agent.PaneID] = true
+		}
 	}
 	for key := range a.panes {
 		if _, ok := live[key.paneID]; key.hostID == hostID && !ok {
 			delete(a.panes, key)
 		}
 	}
-	return live
+	return live, finished
+}
+
+// observeAgents feeds agentActivity with a fresh snapshot, already overlaid
+// with hibernations, and shows the rounds it saw finish in idle as done. It
+// also returns those panes: they are shown but never notified, since Herdr
+// reports idle only for the pane it has focused, which the user is watching.
+func (a *API) observeAgents(hostID string, snapshot herdr.Snapshot, now time.Time) (herdr.Snapshot, map[string]time.Time, map[string]bool) {
+	activeAt, finished := a.agentActivity.observe(hostID, snapshot.Agents, now)
+	return withFinishedRounds(snapshot, finished), activeAt, finished
+}
+
+// withFinishedRounds marks the finished panes done, as Herdr would have done
+// had they not been focused, and rolls tabs and workspaces up again: done only
+// yields to blocked. Returns a copy.
+func withFinishedRounds(snapshot herdr.Snapshot, finished map[string]bool) herdr.Snapshot {
+	if len(finished) == 0 {
+		return snapshot
+	}
+	snapshot.Agents = slices.Clone(snapshot.Agents)
+	for index := range snapshot.Agents {
+		if finished[snapshot.Agents[index].PaneID] {
+			snapshot.Agents[index].AgentStatus = "done"
+		}
+	}
+	tabs, workspaces := make(map[string]bool), make(map[string]bool)
+	snapshot.Panes = slices.Clone(snapshot.Panes)
+	for index := range snapshot.Panes {
+		if pane := &snapshot.Panes[index]; finished[pane.ID] {
+			pane.AgentStatus = "done"
+			tabs[pane.TabID], workspaces[pane.WorkspaceID] = true, true
+		}
+	}
+	snapshot.Tabs = slices.Clone(snapshot.Tabs)
+	for index := range snapshot.Tabs {
+		if tab := &snapshot.Tabs[index]; tabs[tab.ID] && tab.AgentStatus != "blocked" {
+			tab.AgentStatus = "done"
+		}
+	}
+	snapshot.Workspaces = slices.Clone(snapshot.Workspaces)
+	for index := range snapshot.Workspaces {
+		if workspace := &snapshot.Workspaces[index]; workspaces[workspace.ID] && workspace.AgentStatus != "blocked" {
+			workspace.AgentStatus = "done"
+		}
+	}
+	return snapshot
 }
 
 // markAgentSeen records a Web read marker only; Herdr is never contacted.

@@ -84,7 +84,7 @@ export class WorkbenchClient {
   private retryBlocked = false
   private retryGeneration = 0
   private nextRetryAt = 0
-  private snapshotHandlers = new Set<(snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus) => void>()
+  private snapshotHandlers = new Set<(snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus, finishedInIdle: Record<string, boolean>) => void>()
   private stateHandlers = new Set<StateHandler>()
   private epochHandlers = new Set<(epoch: number) => void>()
   private terminalHandlers = new Map<number, TerminalHandler>()
@@ -222,7 +222,7 @@ export class WorkbenchClient {
     this.resetControls()
   }
 
-  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus) => void) {
+  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus, finishedInIdle: Record<string, boolean>) => void) {
     this.snapshotHandlers.add(handler)
     return () => this.snapshotHandlers.delete(handler)
   }
@@ -515,7 +515,7 @@ export class WorkbenchClient {
       this.connectionError = ''
       this.connectionErrorCode = ''
       this.emitState('ready')
-      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || noHibernation) as HibernationStatus)
+      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || noHibernation) as HibernationStatus, (message.finished_in_idle || {}) as Record<string, boolean>)
     } else if (message.t === 'conn') {
       this.emitState(message.state as ConnectionState, message.message as string | undefined)
     } else if (message.t === 'server_info') {

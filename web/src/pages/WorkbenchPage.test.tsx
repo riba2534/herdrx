@@ -14,7 +14,7 @@ const { call, connection, retryNow, snapshotListeners, paneInput } = vi.hoisted(
   call: vi.fn().mockResolvedValue({}),
   connection: { state: 'ready' as string, message: '', retryAt: 0 },
   retryNow: vi.fn(),
-  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void>,
+  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus, finishedInIdle?: Record<string, boolean>) => void>,
   // 辅助键栏把字节交给终端面板注册进来的发送函数；这里替身记录收到的原始字节。
   paneInput: [] as string[],
 }))
@@ -39,7 +39,7 @@ const snapshot: Snapshot = {
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void) {
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus, finishedInIdle?: Record<string, boolean>) => void) {
       snapshotListeners.push(handler)
       handler(snapshot, {})
       return () => {
@@ -171,9 +171,9 @@ describe('workbench page notifications', () => {
     return registration
   }
 
-  function emitAgent(status: 'working' | 'blocked' | 'done', seq: number, seen: SeenRounds = {}) {
+  function emitAgent(status: 'working' | 'blocked' | 'done', seq: number, seen: SeenRounds = {}, finishedInIdle: Record<string, boolean> = {}) {
     const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
-    act(() => { for (const handler of snapshotListeners) handler(value, seen) })
+    act(() => { for (const handler of snapshotListeners) handler(value, seen, undefined, finishedInIdle) })
   }
 
   async function blockAgentInBackground(subscription: object | null, status?: { subscribed: boolean } | Error) {
@@ -220,6 +220,23 @@ describe('workbench page notifications', () => {
     expect(registration.showNotification).toHaveBeenCalledWith('agent1 已完成', expect.anything())
   })
 
+  // Herdr 给聚焦的 pane 报 idle，服务端认作完成：只显示，用户正在 Herdr 里看着，不提醒。
+  it('does not notify a round the server only saw finish in idle', async () => {
+    const registration = await renderWithPageNotifications(null)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    vi.useFakeTimers()
+    emitAgent('working', 1)
+    emitAgent('done', 2, {}, { 'w1:p1': true })
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+
+    emitAgent('working', 3)
+    emitAgent('done', 4)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    vi.useRealTimers()
+    await waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1))
+  })
+
   it('leaves background notifications to the debounced server push when the server confirms the subscription', async () => {
     const showNotification = await blockAgentInBackground({ endpoint: 'https://push.example.test/sub' }, { subscribed: true })
     await waitFor(() => expect(api.pushSubscriptionStatus).toHaveBeenCalledWith('https://push.example.test/sub'))
@@ -261,7 +278,7 @@ describe('workbench task count', () => {
 
   function emitAgent(paneID: string, status: 'working' | 'blocked' | 'done', seq: number) {
     const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === paneID ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
-    act(() => { for (const handler of snapshotListeners) handler(value, {}) })
+    act(() => { for (const handler of snapshotListeners) handler(value, {}, undefined, {}) })
   }
 
   // 计数每 30 秒才轮询一次；在这里看完一轮，入口上的数字要马上跟着变。

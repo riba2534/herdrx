@@ -231,6 +231,15 @@ func TestPushDoneWaitsSixtySecondsAndSkipsSeenRounds(t *testing.T) {
 			t.Fatal("a round that started and finished between polls was dropped")
 		}
 	})
+	t.Run("focused pane finished in idle", func(t *testing.T) {
+		f := newPushDebounceFixture(t)
+		f.poll(0, pushAgent("working", 4))
+		// Herdr reports idle for the pane it has focused; the user is watching it there, so the page shows done but nothing is pushed.
+		f.poll(5*time.Second, pushAgent("idle", 5))
+		if got := f.poll(pushDoneDelay, pushAgent("idle", 5)); len(got) != 0 {
+			t.Fatalf("a focused pane's finished round was pushed: %v", got)
+		}
+	})
 	t.Run("pane closed", func(t *testing.T) {
 		f := newPushDebounceFixture(t)
 		f.poll(0, pushAgent("working", 4))
