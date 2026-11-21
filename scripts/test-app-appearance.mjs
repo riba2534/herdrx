@@ -99,6 +99,15 @@ async function changeTheme(page, theme) {
   await page.getByRole('button', { name: theme === 'light' ? '切换为浅色' : '切换为深色', exact: true }).click()
   await expectTheme(page, theme)
 }
+// 电脑 Web UI 模式下终端显示设置收在折叠分组里。
+async function openTerminalDisplay(page) {
+  const group = page.getByRole('dialog', { name: '工作台设置' }).locator('details', { has: page.locator('summary', { hasText: '终端显示' }) })
+  if (!await group.evaluate((element) => element.open)) await group.locator('summary').click()
+}
+async function chooseTerminalTheme(page, theme) {
+  await openTerminalDisplay(page)
+  await chooseOption(page.getByRole('combobox', { name: '终端主题', exact: true }), theme)
+}
 async function compactHeader(page) {
   await expect(page.getByRole('img', { name: 'herdrx', exact: true })).toBeVisible()
   await expect.poll(() => page.locator('.brand-logo .brand-icon').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true)
@@ -245,7 +254,7 @@ try {
           await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#fdf6e3')
           await expectWorkbenchContrast(page)
           await expect(other.locator('html')).toHaveAttribute('data-appearance', 'light')
-          await chooseOption(page.getByRole('combobox', { name: '终端主题', exact: true }), 'Solarized Light')
+          await chooseTerminalTheme(page, 'Solarized Light')
           await page.getByRole('button', { name: '完成', exact: true }).click()
           await expect(page.locator('.workbench')).toHaveCSS('background-color', 'rgb(253, 246, 227)')
           await capture(page, `${name}-solarized-light-desktop`)
@@ -254,18 +263,20 @@ try {
           await expect(page.locator('.workbench-sidebar')).toHaveCSS('background-color', 'rgb(238, 232, 213)')
           await page.getByRole('button', { name: '工作台设置', exact: true }).click()
           await expect(page.getByRole('combobox', { name: '工作台配色', exact: true })).toContainText('Solarized Light')
+          await expect(page.getByRole('dialog', { name: '工作台设置' }).locator('details')).not.toHaveAttribute('open')
+          await openTerminalDisplay(page)
           await expect(page.getByRole('combobox', { name: '终端主题', exact: true })).toContainText('Solarized Light')
           await page.setViewportSize({ width: 390, height: 844 })
           await fit(page)
           await expectWorkbenchContrast(page)
           await capture(page, `${name}-solarized-light-mobile-settings`)
           await page.setViewportSize({ width: 1440, height: 900 })
-          await chooseOption(page.getByRole('combobox', { name: '终端主题', exact: true }), 'Catppuccin Latte')
+          await chooseTerminalTheme(page, 'Catppuccin Latte')
           await page.getByRole('button', { name: '完成', exact: true }).click()
           await expect(page.locator('.workbench')).toHaveCSS('background-color', 'rgb(239, 241, 245)')
           await page.getByRole('button', { name: '工作台设置', exact: true }).click()
           await chooseOption(page.getByRole('combobox', { name: '工作台配色', exact: true }), 'dark')
-          await chooseOption(page.getByRole('combobox', { name: '终端主题', exact: true }), 'Cobalt2')
+          await chooseTerminalTheme(page, 'Cobalt2')
           await expectTheme(page, 'dark')
           await page.getByRole('button', { name: '完成', exact: true }).click()
           await page.getByRole('button', { name: '返回主机列表', exact: true }).click()

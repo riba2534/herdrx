@@ -48,6 +48,7 @@ vi.mock('../lib/api', () => ({
     setKeepAwake: vi.fn(),
     wake: vi.fn(),
     dismissHibernation: vi.fn(),
+    hibernation: vi.fn().mockResolvedValue({ settings: { enabled: false, idle_minutes: 60, allow_unknown_launcher: false, updated_at: '' }, keep_awake: [] }),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -56,7 +57,7 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode}/>,
+  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string; headerControls?: ReactNode }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode}>{props.headerControls}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
   ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant}>
@@ -267,6 +268,23 @@ describe('Web UI mode', () => {
     other.unmount()
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
+  })
+
+  it('folds the terminal display settings into a group unless settings are opened from the in-place terminal', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: /^设置$/ }))
+    let dialog = screen.getByRole('dialog', { name: '工作台设置' })
+    const group = () => within(screen.getByRole('dialog', { name: '工作台设置' })).getByText('终端显示').closest('details')
+    expect(group()).not.toHaveAttribute('open')
+    expect(group()).toContainElement(within(dialog).getByLabelText('终端主题'))
+    expect(group()).not.toContainElement(within(dialog).getByText('Agent 通知'))
+    fireEvent.click(within(dialog).getByRole('button', { name: '完成' }))
+
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    fireEvent.click(screen.getByRole('button', { name: '调整终端字号' }))
+    dialog = screen.getByRole('dialog', { name: '工作台设置' })
+    expect(group()).toHaveAttribute('open')
   })
 
   it('renames a session from its title and closes it only after confirmation', async () => {
