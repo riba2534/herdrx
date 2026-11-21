@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
+// WORKBENCH_VISIT_KEY: a phone's first visit to / goes to the task list; a marked visit stays on the hosts page.
+const workbenchVisitKey = 'herdrx.workbench-visit.v1'
 const hosts = [
   { id: 'dev', name: '开发主机', transport: 'ssh', username: 'dev', hostname: 'dev.example.test', port: 22 },
   { id: 'portable', name: '随身工作站', transport: 'tailcat' },
@@ -139,6 +141,7 @@ try {
         const contextID = `${name}-${width}`
         const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 1024, extraHTTPHeaders: { 'x-ui-role': 'admin', 'x-ui-context': contextID } })
         await context.addInitScript(() => localStorage.setItem('herdrx.appearance.v1', 'dark'))
+        if (width < 768) await context.addInitScript((key) => sessionStorage.setItem(key, '1'), workbenchVisitKey)
         const page = await context.newPage()
         const errors = []
         page.on('pageerror', (error) => errors.push(error.message))
@@ -331,7 +334,13 @@ try {
       await changeTheme(blockedPage, 'dark')
       await changeTheme(blockedPage, 'light')
       await blocked.close()
+      const fresh = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, extraHTTPHeaders: { 'x-ui-role': 'admin' } })
+      const freshPage = await fresh.newPage()
+      await freshPage.goto(base)
+      await expect(freshPage).toHaveURL(base + '/agents')
+      await fresh.close()
       const memberContext = await browser.newContext({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-ui-role': 'user' } })
+      await memberContext.addInitScript((key) => sessionStorage.setItem(key, '1'), workbenchVisitKey)
       const member = await memberContext.newPage()
       await member.goto(base)
       await expect(member.locator('.host-card')).toHaveCount(2)
