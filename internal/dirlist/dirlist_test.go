@@ -117,6 +117,8 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 		t.Skip("python3 is not installed")
 	}
 	home := tree(t)
+	// Apple's python3 caches bytecode under $HOME/Library, adding a directory to this fresh home.
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "1")
 	requests := []string{
 		``, `{}`, `null`, `{"path":"~"}`, `{"path":"~/link"}`, `{"path":"","hidden":true}`,
 		`{"path":"` + home + `/proj a"}`, `{"path":"` + home + `/missing"}`, `{"path":"` + home + `/notes.txt"}`,

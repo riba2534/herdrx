@@ -30,6 +30,8 @@ func TestDirectoriesOverEachTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	// Apple's python3 caches bytecode under $HOME/Library, adding a directory to this fresh home.
+	t.Setenv("PYTHONDONTWRITEBYTECODE", "1")
 	endpoints := map[string]DirectoryEndpoint{
 		"local":   &LocalEndpoint{},
 		"ssh":     dialLauncherEndpoint(t, "ssh"),
