@@ -159,9 +159,22 @@ describe('TaskListPage', () => {
     expect(groupTitles()).toEqual(['发布1'])
     expect(window.location.search).toBe('?host=h2')
 
+    fireEvent.click(within(chips).getByRole('button', { name: '全部' }))
     fireEvent.click(within(chips).getByRole('button', { name: '终端' }))
     expect(screen.getByText('zsh')).toBeInTheDocument()
     expect(screen.queryByText('跑发布')).not.toBeInTheDocument()
+  })
+
+  it('keeps the host filter when switching to plain terminals', async () => {
+    await renderPage()
+    const chips = screen.getByRole('navigation', { name: '筛选' })
+    fireEvent.click(within(chips).getByRole('button', { name: '构建机' }))
+    fireEvent.click(within(chips).getByRole('button', { name: '终端' }))
+    expect(window.location.search).toBe('?host=h2&kind=terminals')
+    expect(within(chips).getByRole('button', { name: '构建机' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(chips).getByRole('button', { name: '终端' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('zsh')).not.toBeInTheDocument()
+    expect(screen.getByText('没有普通终端')).toBeInTheDocument()
   })
 
   it('names a plain terminal after its folder and says which host it is on', async () => {

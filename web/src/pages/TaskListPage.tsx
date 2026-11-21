@@ -256,8 +256,8 @@ export function TaskListPage() {
     </header>
     {hosts.length > 0 && <nav className="task-chips" aria-label="筛选">
       <button type="button" className="task-chip" aria-pressed={!filter.host && !filter.terminals} onClick={() => update({ host: '', terminals: false })}>全部</button>
-      {hosts.map((host) => <button type="button" key={host.host_id} className="task-chip" aria-pressed={filter.host === host.host_id && !filter.terminals} onClick={() => update({ host: host.host_id, terminals: false })}>{host.status === 'error' && <TriangleAlert size={13} aria-hidden="true"/>}{host.host_name}</button>)}
-      {filter.view === 'tasks' && <button type="button" className="task-chip" aria-pressed={filter.terminals} onClick={() => update({ host: '', terminals: true })}>终端</button>}
+      {hosts.map((host) => <button type="button" key={host.host_id} className="task-chip" aria-pressed={filter.host === host.host_id} onClick={() => update({ host: host.host_id, terminals: false })}>{host.status === 'error' && <TriangleAlert size={13} aria-hidden="true"/>}{host.host_name}</button>)}
+      {filter.view === 'tasks' && <button type="button" className="task-chip" aria-pressed={filter.terminals} onClick={() => update({ terminals: true })}>终端</button>}
     </nav>}
     <main className="task-body">
       {overview && error && <div className="notice notice-error" role="alert">刷新失败：{error}。显示的是上一次读取的状态。</div>}
