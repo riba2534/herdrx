@@ -160,6 +160,18 @@ func (e *hibernateTestEndpoint) inputs() []string {
 	return out
 }
 
+func (e *hibernateTestEndpoint) callsOf(method string) []promptCall {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []promptCall
+	for _, call := range e.calls {
+		if call.method == method {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
 func (e *hibernateTestEndpoint) ClaudeLog(_ context.Context, cwd, sessionID string, offset int64) (herdr.ClaudeLogChunk, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1523,5 +1535,30 @@ func TestTheOverviewReconcilesASessionResumedInTheTerminal(t *testing.T) {
 	}
 	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+func TestAPaneThatDidNotMatchIsLeftToTheHibernationRound(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.running = false // Herdr 还报着 Claude，进程已经是 shell。
+	putResumedHibernation(t, f.db, f.host.ID)
+	overview := func() {
+		agents := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)["agents"].([]any)
+		if len(agents) != 1 || agents[0].(map[string]any)["hibernation"] != store.HibernationHibernated {
+			t.Fatalf("agents %v", agents)
+		}
+	}
+	overview()
+	overview()
+	if calls := f.endpoint.callsOf("pane.process_info"); len(calls) != 1 {
+		t.Fatalf("process reads %d", len(calls))
+	}
+	f.api.resumeChecks.panes[hibernationKey(f.host.ID, "w1:p2")] = time.Now().Add(-hibernationInterval)
+	overview()
+	if calls := f.endpoint.callsOf("pane.process_info"); len(calls) != 2 {
+		t.Fatalf("process reads after the interval %d", len(calls))
+	}
+	if _, err := f.row(t); err != nil {
+		t.Fatal(err)
 	}
 }

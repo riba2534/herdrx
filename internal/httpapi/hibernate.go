@@ -939,10 +939,39 @@ func (a *API) overlayHibernations(ctx context.Context, hostID string, snapshot h
 	return hibernationOverlay(snapshot, rows)
 }
 
+// resumeChecks 记着当场对账后行还留着的 pane（没对上或拿不到锁）：一个休眠间隔内交给休眠循环，
+// 每个 pane 每 30 秒最多多读一次进程。只在内存里，重启清空。
+type resumeChecks struct {
+	mu    sync.Mutex
+	panes map[string]time.Time
+}
+
+// due 顺手清掉过期的。
+func (c *resumeChecks) due(key string, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for pane, at := range c.panes {
+		if now.Sub(at) >= hibernationInterval {
+			delete(c.panes, pane)
+		}
+	}
+	_, ok := c.panes[key]
+	return !ok
+}
+
+func (c *resumeChecks) kept(key string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.panes == nil {
+		c.panes = make(map[string]time.Time)
+	}
+	c.panes[key] = now
+}
+
 // reconcileResumed 在 Herdr 一报出 Agent 时就对账，不等休眠循环那一轮：在终端里手动恢复后，界面一两秒内变回醒着。
 // 返回是否删掉了记录。叠上去的行终端都对得上，不需要上一次的位置；waking、hibernating 由持锁的那一方收尾。
 func (a *API) reconcileResumed(ctx context.Context, ownerID string, endpoint herdr.Endpoint, snapshot herdr.Snapshot, overlaid map[string]store.AgentHibernation) bool {
-	removed := false
+	removed, now := false, time.Now()
 	for paneID, row := range overlaid {
 		if row.State != store.HibernationHibernated && row.State != store.HibernationWakeFailed {
 			continue
@@ -951,7 +980,13 @@ func (a *API) reconcileResumed(ctx context.Context, ownerID string, endpoint her
 		if pane == nil || (pane.Agent != "claude" && (agent == nil || agent.Agent != "claude")) {
 			continue
 		}
-		if !a.reconcileHibernation(ctx, ownerID, endpoint, snapshot, nil, row) {
+		key := hibernationKey(row.HostID, paneID)
+		if !a.resumeChecks.due(key, now) {
+			continue
+		}
+		if a.reconcileHibernation(ctx, ownerID, endpoint, snapshot, nil, row) {
+			a.resumeChecks.kept(key, now)
+		} else {
 			removed = true
 		}
 	}

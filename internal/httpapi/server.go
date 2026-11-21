@@ -73,6 +73,8 @@ type API struct {
 	agentActivity agentActivity
 	// viewers counts open screen views and terminals per pane; watched panes are not hibernated (hibernate.go).
 	viewers paneViewers
+	// resumeChecks 记着当场对账没对上的 pane，30 秒内交给休眠循环（hibernate.go）。
+	resumeChecks resumeChecks
 }
 
 func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets fs.FS, logger *slog.Logger) (*API, error) {
