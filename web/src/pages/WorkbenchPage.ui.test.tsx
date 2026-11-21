@@ -57,7 +57,7 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string; headerControls?: ReactNode }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode}>{props.headerControls}</div>,
+  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))}>{props.headerControls}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
   ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant}>
@@ -430,7 +430,6 @@ describe('Web UI mode', () => {
     await screen.findByRole('region', { name: '对话视图' })
     expect(screen.queryByRole('banner', { name: '工作台导航' })).not.toBeInTheDocument()
     for (const name of ['会话', '切换终端']) expect(screen.queryByRole('navigation', { name })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '终端' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '会话操作' }))
     const menu = screen.getByRole('menu')
     expect(menu).toHaveClass('context-menu-sheet')
@@ -444,6 +443,37 @@ describe('Web UI mode', () => {
     expect(within(topbar).queryByRole('link', { name: /^任务/, hidden: true })).not.toBeInTheDocument()
     fireEvent.click(within(topbar).getByRole('button', { name: '切换工作区或终端' }))
     expect(within(await screen.findByRole('dialog', { name: '切换工作区或终端' })).getByRole('link', { name: '任务' })).toHaveAttribute('href', '/agents')
+  })
+
+  it('opens the terminal of a session in place on a phone too, with the local input, keys and tools of the Shell phone layout', async () => {
+    phone()
+    // Shell 里这个 pane 停在对话视图，不影响 Web UI 的终端。
+    writePaneViewMode('host', 'p1', 'chat')
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '终端' }))
+    const terminal = screen.getByTestId('terminal-pane-p1')
+    expect(terminal).toHaveAttribute('data-active', 'true')
+    expect(terminal).toHaveAttribute('data-compact', 'true')
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
+    expect(terminal).toHaveAttribute('data-controls-open', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '终端辅助键' }))
+    expect(screen.getByRole('toolbar', { name: '终端辅助键' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '对话' }))
+    expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
+    for (const name of ['终端工具', '终端辅助键']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    expect(screen.queryByRole('toolbar', { name: '终端辅助键' })).not.toBeInTheDocument()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
+    // 再打开时终端工具是收起的。
+    fireEvent.click(screen.getByRole('button', { name: '终端' }))
+    expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-controls-open', 'false')
   })
 
   it('goes back from a phone session to the task list', async () => {

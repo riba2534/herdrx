@@ -16,7 +16,7 @@ export function SessionHeader({ title, subtitle, status, compact, back, onRename
   /** label 写明后退会回到哪一页。 */
   back?: { label: string; onClick: () => void }
   onRename?: () => void
-  /** 电脑上就地打开这个会话的终端，再点回到对话。 */
+  /** 就地打开这个会话的终端，再点回到对话。 */
   terminal?: { open: boolean; onToggle: () => void }
   actions?: ReactNode
   items: ContextMenuItem[]

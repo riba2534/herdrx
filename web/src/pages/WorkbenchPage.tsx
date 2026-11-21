@@ -97,7 +97,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [newSessionSeq, setNewSessionSeq] = useState(0)
   // 从任务列表进来的新建页看不到当前 pane（它可能是别的设备恢复出来的），默认目录不取它。
   const [newSessionFromList, setNewSessionFromList] = useState(false)
-  // 电脑上在标题栏就地打开终端的 pane，按主机记在本标签页，切换主机或刷新后还开着。
+  // 在标题栏就地打开终端的 pane，按主机记在本标签页，切换主机或刷新后还开着。
   const [uiTerminalPanes, setUiTerminalPanes] = useState<Set<string>>(() => loadUiTerminalPanes(hostID))
   // 新建会话后要选中的位置：接口结果可能先于包含它的快照到达，最多等 10 秒。
   const pendingLocation = useRef<(SessionLocation & { until: number }) | null>(null)
@@ -147,9 +147,11 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     writePaneViewMode(hostID, targetPaneID, mode)
   }
   // 对话视图自带输入框：打开时收起工作台 dock，避免两个输入框同时存在。
-  const chatOpen = Boolean(paneID) && paneModeFor(paneID) === 'chat'
+  const chatOpen = !uiMode && Boolean(paneID) && paneModeFor(paneID) === 'chat'
   // 画面视图没有可聚焦的终端：本地输入框始终显示，并且只能本地输入。
-  const screenOpen = Boolean(paneID) && paneModeFor(paneID) === 'screen'
+  const screenOpen = !uiMode && Boolean(paneID) && paneModeFor(paneID) === 'screen'
+  // 手机上就地打开的终端沿用 Shell 的 dock（本地输入框和辅助键）。
+  const uiTerminalOpen = uiMode && !newSessionOpen && uiTerminalPanes.has(paneID)
   const togglePaneMode = (targetPaneID: string, mode: PaneViewMode) => {
     setPaneMode(targetPaneID, mode)
     if (targetPaneID !== paneID) return
@@ -338,7 +340,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const observer = new ResizeObserver(apply)
     observer.observe(dock)
     return () => observer.disconnect()
-  }, [composerOpen, auxiliaryKeysOpen, mobile, viewportHeight, chatOpen, screenOpen])
+  }, [composerOpen, auxiliaryKeysOpen, mobile, viewportHeight, chatOpen, screenOpen, uiTerminalOpen])
 
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {
@@ -1110,6 +1112,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   const toggleUiTerminal = (targetPaneID: string) => {
     if (!uiTerminalPanes.has(targetPaneID)) wakeIfHibernated(targetPaneID)
+    setMobileToolsOpen(false)
     setUiTerminalPanes((current) => {
       const next = new Set(current)
       if (!next.delete(targetPaneID)) next.add(targetPaneID)
@@ -1241,6 +1244,17 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     {showBanner && <div className="connection-banner" role="status"><span>{connectionLabel(connection)}{message ? ` · ${message}` : ''}{retrySeconds ? ` · ${retrySeconds} 秒后重试` : ''}</span><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>}
     {showOverlay && <div className={`connection-overlay${connection === 'offline' ? ' connection-overlay-offline' : ''}`}><Server size={28}/><h2>{connection === 'connecting' ? '正在连接主机' : '主机暂时不可用'}</h2><p>{message || '正在建立安全连接…'}{retrySeconds ? ` ${retrySeconds} 秒后重试` : ''}</p><div className="connection-overlay-actions"><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>{herdrMayBeDown && host && <><p className="connection-overlay-hint">远程主机上的 Herdr 可能没有运行。</p><StartHerdrButton host={host} className="button-secondary" onStarted={(feedback) => { setNotice(feedback); client.retryNow() }}/>{uiMode && <Button className="button-secondary" onClick={() => openNewSession('')}><MessageSquarePlus size={15}/>新建会话</Button>}</>}</div>}
   </>
+  // 手机终端的辅助键和终端工具：Shell 放在顶栏，Web UI 就地打开的终端放在会话标题栏。
+  const mobileTerminalButtons = <>
+    <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => {
+      const next = !open
+      keysDismissedRef.current = !next
+      if (shortWorkbench && next) patchInput({ composerOpen: false })
+      else if (shortWorkbench && !next) patchInput({ composerOpen: true })
+      return next
+    })}><Keyboard size={18}/></Button>
+    <button type="button" ref={mobileToolsTrigger} className="button tool-button" aria-label="终端工具" data-terminal-controls-trigger aria-expanded={mobileToolsOpen} onClick={() => setMobileToolsOpen((value) => !value)}><MoreHorizontal size={20}/></button>
+  </>
   const sessionHeader = (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => {
     if (!pane) return mobile ? <SessionHeader title={host?.name || '工作台'} compact back={back} items={[{ id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) }]}/> : null
     const workspace = workspaces.find((item) => item.workspace_id === pane.workspace_id)
@@ -1254,14 +1268,18 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       compact={mobile}
       back={mobile ? back : undefined}
       onRename={() => renameSession(pane)}
-      terminal={mobile ? undefined : { open: uiTerminalPanes.has(pane.pane_id), onToggle: () => toggleUiTerminal(pane.pane_id) }}
-      actions={extra.actions}
+      terminal={{ open: uiTerminalPanes.has(pane.pane_id), onToggle: () => toggleUiTerminal(pane.pane_id) }}
+      actions={mobile && uiTerminalPanes.has(pane.pane_id) ? mobileTerminalButtons : extra.actions}
       items={items}
     />
   }
   const terminalSettings = <><DisplaySettings display={display} mobile={mobile} profile={displayProfile} onChange={updateDisplay} onReset={resetDisplay}/><label className="field"><span className="field-label">终端主题</span><Select aria-label="终端主题" className="input" value={themeName} onChange={(event) => { setThemeName(event.target.value); localStorage.setItem('herdrx.terminal-theme', event.target.value) }}>{Object.keys(terminalThemes).map((name) => <SelectOption key={name}>{name}</SelectOption>)}</Select></label><label className="setting-toggle"><Input type="checkbox" checked={enhancedContrast} onChange={(event) => { setEnhancedContrast(event.target.checked); localStorage.setItem('herdrx.enhanced-contrast', String(event.target.checked)) }}/><span><strong>增强终端对比度</strong><small>默认关闭，以免改写主题原色。开启后会提高低对比色的可读性。</small></span></label><label className="setting-toggle"><Input type="checkbox" checked={optionAsMeta} onChange={(event) => { setOptionAsMeta(event.target.checked); localStorage.setItem('herdrx.option-as-meta', String(event.target.checked)) }}/><span><strong>Option 作为 Meta</strong><small>Mac 默认开启。Option 组合键按 Meta 发送，并在按住 Option 点击时强制选择文本。</small></span></label><label className="setting-toggle"><Input type="checkbox" checked={screenReaderMode} onChange={(event) => { setScreenReaderMode(event.target.checked); localStorage.setItem('herdrx.screen-reader-mode', String(event.target.checked)) }}/><span><strong>屏幕阅读器模式</strong><small>让终端向辅助技术暴露可朗读的输出。</small></span></label><div className="setting-row"><span><strong>快捷键</strong><small>查看 Ctrl+B 前缀键位。</small></span><Button className="button-secondary" onClick={() => { setSettingsOpen(false); setHelpOpen(true) }}><Keyboard size={15}/>快捷键</Button></div></>
-  const uiTerminal = uiMode && !mobile && selectedPane && uiTerminalPanes.has(selectedPane.pane_id) && <TerminalPane
+  const uiTerminal = uiTerminalOpen && selectedPane && <TerminalPane
     inputFocusRequest={inputFocusRequest}
+    externalControlsTrigger={mobile ? mobileToolsTrigger : undefined}
+    compact={mobile}
+    controlsOpen={mobile ? mobileToolsOpen : undefined}
+    onControlsOpenChange={mobile ? setMobileToolsOpen : undefined}
     client={client}
     hostID={hostID}
     pane={{ ...selectedPane, right_click_passthrough: rightClickTargets[selectedPane.pane_id] === 'pane' }}
@@ -1283,9 +1301,11 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     display={display}
     onFontSizeChange={setActualFontSize}
     onDisplayChange={updateDisplay}
-    headerControls={<DisplayToolbar display={display} actualFontSize={actualFontSize} onChange={updateDisplay} onSettings={() => setSettingsOpen('terminal')}/>}
+    headerControls={mobile ? undefined : <DisplayToolbar display={display} actualFontSize={actualFontSize} onChange={updateDisplay} onSettings={() => setSettingsOpen('terminal')}/>}
     directInput={directInput}
     onDirectInput={focusDirectInput}
+    keyboardInset={keyboardInset}
+    transformInput={mobile ? consumeModifiers : undefined}
   />
   const sessionRow = (pane: Pane, detail: string) => {
     const active = pane.pane_id === paneID && !newSessionOpen
@@ -1316,14 +1336,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <div className={`connection connection-${connection}`} aria-label={connectionLabel(connection)} data-tooltip={connectionLabel(connection)}><span/><span>{connectionLabel(connection)}</span></div>
       <ModeSwitch mode={mode} onChange={switchMode}/>
       {paneID && <PaneViewToggle className="mobile-view-toggle" mode={paneModeFor(paneID)} onChange={(mode) => togglePaneMode(paneID, mode)}/>}
-      <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => {
-        const next = !open
-        keysDismissedRef.current = !next
-        if (shortWorkbench && next) patchInput({ composerOpen: false })
-        else if (shortWorkbench && !next) patchInput({ composerOpen: true })
-        return next
-      })}><Keyboard size={18}/></Button>
-      <button type="button" ref={mobileToolsTrigger} className="button tool-button" aria-label="终端工具" data-terminal-controls-trigger aria-expanded={mobileToolsOpen} onClick={() => setMobileToolsOpen((value) => !value)}><MoreHorizontal size={20}/></button>
+      {mobileTerminalButtons}
       <Button className="tool-button" aria-label="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={18}/></Button>
     </header> : <header className="hostbar" aria-label="主机导航">
       <button className="hostbar-home" aria-label="返回主机列表" data-tooltip="管理主机" onClick={() => navigate('/')}><BrandIcon/><span>herdrx</span></button>
@@ -1405,7 +1418,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       {/* 当前 pane 的 Agent 在等选择时，浮出对话框答题卡片（认不出的对话框不出卡片）。 */}
       {/* Web UI 模式的 Claude pane 由对话视图自己显示交互卡片。 */}
       {selectedPane?.agent_status === 'blocked' && connection === 'ready' && !(uiMode && (newSessionOpen || consoleShowsChat(selectedPane))) && <div className="workbench-dialog-card"><DialogCard key={`${hostID}\n${paneID}`} primary hostID={hostID} paneID={paneID}/></div>}
-      {!uiMode && ((!chatOpen && (composerOpen || mobile || screenOpen)) || (touchKeys && auxiliaryKeysOpen)) && <div className="workbench-dock" ref={dockRef}>
+      {(!uiMode || (mobile && uiTerminal)) && ((!chatOpen && (composerOpen || mobile || screenOpen)) || (touchKeys && auxiliaryKeysOpen)) && <div className="workbench-dock" ref={dockRef}>
       {!chatOpen && <Composer compact={mobile} hostID={hostID} paneID={paneID} visible={composerOpen || screenOpen} directInput={directInput && !screenOpen} localOnly={screenOpen} sendDisabled={connection !== 'ready'} placeholder={disconnected ? '主机未连接，暂不能发送' : undefined} onDirectInput={focusDirectInput} onLocalInput={() => patchInput({ composerOpen: true, directInput: false })} onPasteImages={(files) => void pasteImages(files)}/>}
       {touchKeys && auxiliaryKeysOpen && <div id="terminal-auxiliary-keys" className="keybar" onPointerDown={(event) => { if ((event.target as HTMLElement).closest('button')) event.preventDefault() }} role="toolbar" aria-label="终端辅助键">
         {[...TERMINAL_AUXILIARY_KEYS, ...TERMINAL_AUXILIARY_EXTRA_KEYS].map((key) => <Fragment key={key.id}>
