@@ -25,7 +25,7 @@ import { DialogCard } from '../components/DialogCard'
 import { StartHerdrButton, type HerdrStartFeedback } from '../components/StartHerdr'
 import { DisplaySettings, DisplayToolbar } from '../components/DisplayControls'
 import { AppearanceToggle } from '../components/AppearanceToggle'
-import { AgentBadgeSync, AgentOverviewLink, followLink } from '../components/AgentOverviewLink'
+import { AgentBadgeSync, AgentOverviewLink, followLink, refreshAgentAttention } from '../components/AgentOverviewLink'
 import { documentFocused, useAgentSeen } from '../lib/useAgentSeen'
 import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
@@ -410,6 +410,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   useEffect(() => {
     void api.host(hostID).then((result) => setHost(result.host)).catch((reason) => setMessage(reason instanceof Error ? reason.message : '无法读取主机'))
     let latest: Snapshot | null = null
+    let attentionKey: string | undefined
     const doneTimers = new Map<string, number>()
     // 完成照推送的规则：等一会儿，这一轮仍是完成且没在哪台设备上看过才提醒。
     const notifyDoneLater = (paneID: string) => {
@@ -439,6 +440,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         }
         previousStatuses.current.set(agent.pane_id, agent.agent_status)
       }
+      // 这台主机上等待确认或完成的会话变了，任务计数立刻重读，不等它 30 秒一次的轮询。
+      const nextAttentionKey = nextSnapshot.agents.filter((agent) => agent.agent_status === 'blocked' || agent.agent_status === 'done').map((agent) => `${agent.pane_id}:${agent.agent_status}:${agent.state_change_seq || 0}`).sort().join(' ')
+      if (attentionKey !== undefined && nextAttentionKey !== attentionKey) refreshAgentAttention()
+      attentionKey = nextAttentionKey
     })
     const offState = client.onState((state, detail, nextRetry) => { setConnection(state); setMessage(detail || ''); setRetryAt(nextRetry || 0) })
     const offEpoch = client.onEpoch(setConnectionEpoch)
@@ -1145,7 +1150,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   // Web UI 模式和手机一样一次只看一个 pane。
   const visiblePanes = mobile || zoomed || uiMode ? panes?.filter((pane) => pane.pane_id === paneID) : panes
   // 新建页盖住了会话，paneID 却还指着它，不能记成已读。
-  useAgentSeen(hostID, uiMode && newSessionOpen ? [] : visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }))
+  useAgentSeen(hostID, uiMode && newSessionOpen ? [] : visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }), refreshAgentAttention)
   // Take over the pane Herdr zooms, also when its zoom moves to another pane;
   // picking a pane afterwards stays local, like every other selection here.
   const zoomTarget = layout?.zoomed ? layout.focused_pane_id : ''

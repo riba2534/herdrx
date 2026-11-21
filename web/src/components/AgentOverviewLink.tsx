@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Bot } from 'lucide-react'
 import { api } from '../lib/api'
 import { navigate } from '../lib/navigation'
@@ -6,6 +6,14 @@ import { useVisiblePoll } from '../lib/useVisiblePoll'
 import './AgentOverviewLink.css'
 
 const ENTRY_REFRESH_MS = 30_000
+
+const attentionReaders = new Set<() => Promise<void>>()
+
+// refreshAgentAttention reads the count now instead of at the next poll, for a
+// page that just saw it change.
+export function refreshAgentAttention() {
+  for (const read of attentionReaders) void read()
+}
 
 // syncAppBadge mirrors the exact attention count onto the installed app icon.
 // Browsers without the Badging API simply skip it.
@@ -31,7 +39,7 @@ export function followLink(url: string, { replace = false }: { replace?: boolean
 // visible, for entry points that only need the "needs you" number.
 function useAgentAttentionCount() {
   const [count, setCount] = useState(0)
-  useVisiblePoll(async (signal) => {
+  const read = useVisiblePoll(async (signal) => {
     try {
       const overview = await api.agents({ signal })
       if (signal.aborted) return
@@ -41,6 +49,10 @@ function useAgentAttentionCount() {
       // Keep the last count; the overview page shows the reason.
     }
   }, ENTRY_REFRESH_MS)
+  useEffect(() => {
+    attentionReaders.add(read)
+    return () => { attentionReaders.delete(read) }
+  }, [read])
   return count
 }
 

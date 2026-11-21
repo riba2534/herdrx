@@ -32,12 +32,14 @@ function useDocumentFocused() {
 // while the page is visible and focused. It only writes herdrx's own marker; it
 // never calls Herdr, and nothing is sent when the page is hidden, unfocused or
 // being left. onSeen hears each round as it is marked, before the server's next
-// snapshot carries it.
-export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] | undefined, agents: readonly SeenAgent[] | undefined, onSeen?: (paneID: string, seq: number) => void) {
+// snapshot carries it; onSaved hears once the server has stored a batch of marks.
+export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] | undefined, agents: readonly SeenAgent[] | undefined, onSeen?: (paneID: string, seq: number) => void, onSaved?: () => void) {
   const visible = useDocumentFocused()
   const sent = useRef(new Map<string, number>())
   const seenHandler = useRef(onSeen)
   seenHandler.current = onSeen
+  const savedHandler = useRef(onSaved)
+  savedHandler.current = onSaved
   const onScreen = new Set(visiblePaneIDs)
   const targets = (agents || []).filter((agent) => onScreen.has(agent.pane_id)).map((agent) => ({ paneID: agent.pane_id, seq: agent.state_change_seq || 0 }))
   const latest = useRef(targets)
@@ -47,6 +49,7 @@ export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] |
   useEffect(() => {
     if (!visible || !key) return
     const timer = window.setTimeout(() => {
+      const marks: Promise<boolean>[] = []
       for (const { paneID, seq } of latest.current) {
         const sentKey = `${hostID}\u0000${paneID}`
         // Exact match: Herdr restarts its counter at 0, so a lower value is a new run.
@@ -54,11 +57,13 @@ export function useAgentSeen(hostID: string, visiblePaneIDs: readonly string[] |
         sent.current.set(sentKey, seq)
         seenHandler.current?.(paneID, seq)
         // Best effort: a failed mark is retried the next time the pane is seen.
-        void (async () => {
-          try { await api.markAgentSeen(hostID, paneID, seq) }
-          catch { if (sent.current.get(sentKey) === seq) sent.current.delete(sentKey) }
-        })()
+        marks.push((async () => {
+          try { await api.markAgentSeen(hostID, paneID, seq); return true }
+          catch { if (sent.current.get(sentKey) === seq) sent.current.delete(sentKey); return false }
+        })())
       }
+      // Once per batch, so a count read afterwards includes every pane just marked.
+      if (marks.length) void Promise.all(marks).then((saved) => { if (saved.includes(true)) savedHandler.current?.() })
     }, SEEN_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
   }, [hostID, key, visible])

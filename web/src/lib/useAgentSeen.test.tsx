@@ -115,6 +115,22 @@ describe('useAgentSeen', () => {
     expect(onSeen).toHaveBeenCalledTimes(1)
   })
 
+  it('says once when a batch of marks is saved, and not when every mark failed', async () => {
+    const onSaved = vi.fn()
+    const { rerender } = renderHook<void, Props>(({ panes, agents }: Props) => useAgentSeen('h1', panes, agents, undefined, onSaved), {
+      initialProps: { panes: ['p1', 'p2'], agents: [{ pane_id: 'p1', state_change_seq: 4 }, { pane_id: 'p2', state_change_seq: 9 }] },
+    })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledTimes(2)
+    expect(onSaved).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.markAgentSeen).mockRejectedValue(new Error('offline'))
+    rerender({ panes: ['p1', 'p2'], agents: [{ pane_id: 'p1', state_change_seq: 5 }, { pane_id: 'p2', state_change_seq: 9 }] })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledTimes(3)
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
   it('does nothing without an on-screen agent', async () => {
     renderHook(() => useAgentSeen('h1', ['p1'], [{ pane_id: 'p2', state_change_seq: 3 }]))
     await act(async () => { vi.advanceTimersByTime(3000) })

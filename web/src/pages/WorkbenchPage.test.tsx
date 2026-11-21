@@ -66,6 +66,8 @@ vi.mock('../lib/api', () => ({
     panePrompt: vi.fn().mockResolvedValue({ delivered: 'sent' }),
     paneDialog: vi.fn().mockResolvedValue({ dialog: null }),
     hibernation: vi.fn().mockResolvedValue({ settings: { enabled: false, idle_minutes: 60, allow_unknown_launcher: false, updated_at: '' }, keep_awake: [] }),
+    agents: vi.fn(),
+    markAgentSeen: vi.fn(),
   },
   APIError: class APIError extends Error {},
   currentSessionID: () => 'workbench-session',
@@ -245,6 +247,50 @@ describe('workbench page notifications', () => {
     const showNotification = await blockAgentInBackground(null)
     await waitFor(() => expect(showNotification).toHaveBeenCalledTimes(1))
     expect(showNotification).toHaveBeenCalledWith('agent1 需要你', expect.objectContaining({ data: { url: '/h/host?pane=w1%3Ap1' } }))
+  })
+})
+
+describe('workbench task count', () => {
+  afterEach(() => {
+    vi.mocked(api.agents).mockReset()
+    vi.mocked(api.markAgentSeen).mockReset()
+    vi.restoreAllMocks()
+  })
+
+  const overview = (count: number) => ({ agents: [], terminals: [], hosts: [], attention_count: count, closed: [] })
+
+  function emitAgent(paneID: string, status: 'working' | 'blocked' | 'done', seq: number) {
+    const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === paneID ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
+    act(() => { for (const handler of snapshotListeners) handler(value, {}) })
+  }
+
+  // 计数每 30 秒才轮询一次；在这里看完一轮，入口上的数字要马上跟着变。
+  it('reads the task count again as soon as a finished round is marked seen', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.mocked(api.markAgentSeen).mockResolvedValue({ ok: true })
+    vi.mocked(api.agents).mockImplementation(async () => overview(vi.mocked(api.markAgentSeen).mock.calls.some(([, , seq]) => seq === 2) ? 0 : 1))
+    snapshot.layouts = [{
+      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false,
+      area: { x: 0, y: 0, width: 80, height: 40 },
+      panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 80, height: 40 } }],
+    }]
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    await screen.findByRole('link', { name: '任务，1 个需要你处理' })
+    emitAgent('w1:p1', 'done', 2)
+    await waitFor(() => expect(api.markAgentSeen).toHaveBeenCalledWith('host', 'w1:p1', 2), { timeout: 3000 })
+    await screen.findByRole('link', { name: '任务' })
+  })
+
+  it('reads the task count again when an agent here starts needing the user', async () => {
+    // 窗口没有焦点就不会记已读，只剩状态变化这一条路。
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    vi.mocked(api.agents).mockResolvedValueOnce(overview(0)).mockResolvedValue(overview(1))
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    await waitFor(() => expect(api.agents).toHaveBeenCalledTimes(1))
+    emitAgent('w2:p1', 'blocked', 3)
+    await screen.findByRole('link', { name: '任务，1 个需要你处理' })
   })
 })
 
