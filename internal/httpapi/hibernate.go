@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/riba2534/herdrx/internal/herdr"
+	"github.com/riba2534/herdrx/internal/hostruntime"
 	"github.com/riba2534/herdrx/internal/screenparse"
 	"github.com/riba2534/herdrx/internal/store"
 )
@@ -49,8 +50,8 @@ var (
 
 const hibernatedInputMessage = "这个会话已休眠，输入没有发出去，免得落进 shell。需要时可切到终端视图直接操作"
 
-// hibernationPaneClosed 是 /exit 后 pane 跟着关掉的失败码：pane 的根进程不是交互 shell（如 `sh -c 'claude; exit'`）。
-// 这种行留着给界面提示在新标签页恢复，直到用户恢复或忽略。
+// hibernationPaneClosed 是原来的终端已经不在的失败码：/exit 后 pane 跟着关掉（根进程不是交互 shell，如 `sh -c 'claude; exit'`），
+// 或 pane 换了终端却没有证据是 Herdr 重启后恢复的同一个。这种行留着给界面提示在新标签页恢复，直到用户恢复或忽略。
 const hibernationPaneClosed = "pane_closed"
 
 func hibernationKey(hostID, paneID string) string { return hostID + "\x00" + paneID }
@@ -103,16 +104,39 @@ type hibernationSkip struct {
 	seq   int64
 }
 
+// panePlace 是 pane 所在的标签页和终端。
+type panePlace struct{ tabID, terminalID string }
+
 // hibernationState 是循环自己的记忆，只在它的 goroutine 里用：每个空闲会话从哪一刻起没动静，
-// 被跳过的会话退避到什么时候，以及会话记录读到了哪里。服务重启后从头计时。
+// 被跳过的会话退避到什么时候，会话记录读到了哪里，以及每台主机上一次读到的各 pane 位置。服务重启后从头计时。
 type hibernationState struct {
 	idle    map[string]hibernationIdle
 	backoff map[string]hibernationSkip
 	logs    map[string]*hibernationLog
+	seen    map[string]map[string]panePlace
 }
 
 func newHibernationState() *hibernationState {
-	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]hibernationSkip), logs: make(map[string]*hibernationLog)}
+	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]hibernationSkip), logs: make(map[string]*hibernationLog),
+		seen: make(map[string]map[string]panePlace)}
+}
+
+// observed 记下这次快照里各 pane 的位置，返回上一次的；刚启动或中间没看到时为 nil。
+func (s *hibernationState) observed(hostID string, snapshot herdr.Snapshot) map[string]panePlace {
+	previous := s.seen[hostID]
+	current := make(map[string]panePlace, len(snapshot.Panes))
+	for _, pane := range snapshot.Panes {
+		current[pane.ID] = panePlace{tabID: pane.TabID, terminalID: pane.TerminalID}
+	}
+	s.seen[hostID] = current
+	return previous
+}
+
+// unobserved 记下这一轮没看到 pane。Herdr 没在运行不算：那期间没有 pane 可变，重启后的第一次快照仍和停下前的对照。
+func (s *hibernationState) unobserved(hostID string, err error) {
+	if !hostruntime.HerdrSocketUnavailable(err) {
+		delete(s.seen, hostID)
+	}
 }
 
 func hibernationIdleStatus(status string) bool { return status == "idle" || status == "done" }
@@ -175,6 +199,11 @@ func (s *hibernationState) forgetHosts(live map[string]bool) {
 			delete(s.logs, key)
 		}
 	}
+	for hostID := range s.seen {
+		if !live[hostID] {
+			delete(s.seen, hostID)
+		}
+	}
 }
 
 // hibernationCandidates 挑出空闲够久的 Claude 会话，最久没动静的在前，最多 hibernationPerRound 个。
@@ -228,6 +257,7 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 	host := item.Host
 	lease, err := a.access.attach(ctx, host.OwnerID, "")
 	if err != nil {
+		state.unobserved(host.ID, err)
 		return
 	}
 	defer lease.release()
@@ -237,20 +267,26 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 	defer cancel()
 	endpoint, err := a.hosts.Open(openCtx, host)
 	if err != nil {
+		state.unobserved(host.ID, err)
 		return
 	}
 	defer endpoint.Close()
 	snapshot, err := endpoint.Snapshot(openCtx)
-	if err != nil || lease.check() != nil {
+	if err == nil {
+		err = lease.check()
+	}
+	if err != nil {
+		state.unobserved(host.ID, err)
 		return
 	}
+	previous := state.observed(host.ID, snapshot)
 	rows, err := a.store.AgentHibernations(ctx, host.ID)
 	if err != nil {
 		a.logger.Warn("load hibernations", "error", err, "host_id", host.ID)
 		return
 	}
 	for paneID, row := range rows {
-		if !a.reconcileHibernation(ctx, host.OwnerID, endpoint, snapshot, row) {
+		if !a.reconcileHibernation(ctx, host.OwnerID, endpoint, snapshot, previous, row) {
 			delete(rows, paneID)
 		}
 	}
@@ -695,16 +731,34 @@ const (
 	hibernationPut
 	hibernationDelete
 	hibernationSupersede // 删掉，pane 编号已归另一个终端
+	hibernationUnbind    // 改记成终端已关闭，pane 编号上现在是无关的 shell
 )
 
+// hibernationRestoreGap 说明换了终端的 pane 为什么不能认作 Herdr 重启后恢复的同一个，能认时为空。
+// 只认循环连续看到的重启：上一次读到时它还是原来的终端，这次各 pane 原样回到原来的标签页，不多不少。
+func hibernationRestoreGap(previous map[string]panePlace, snapshot herdr.Snapshot, row store.AgentHibernation) string {
+	if place, ok := previous[row.PaneID]; !ok || place.terminalID != row.TerminalID {
+		return "observation_gap"
+	}
+	if len(snapshot.Panes) != len(previous) {
+		return "not_restored"
+	}
+	for _, pane := range snapshot.Panes {
+		if place, ok := previous[pane.ID]; !ok || place.tabID != pane.TabID {
+			return "not_restored"
+		}
+	}
+	return ""
+}
+
 // hibernationNext 是一行休眠记录对照 pane 现状的去向。running 只在 Herdr 还报着 Agent 时才查过：
-// Herdr 的 Agent 状态可能比进程退出晚一拍。
-func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.Agent, running bool, now time.Time) (store.AgentHibernation, hibernationAction) {
+// Herdr 的 Agent 状态可能比进程退出晚一拍。restored 是 pane 换了终端时有没有 Herdr 重启并恢复原样的证据。
+func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.Agent, running, restored bool, now time.Time) (store.AgentHibernation, hibernationAction) {
 	if row.State == store.HibernationFailed && row.ErrorCode == hibernationPaneClosed {
-		if pane == nil {
+		if pane == nil || pane.TerminalID == row.TerminalID {
 			return row, hibernationKeep
 		}
-		return row, hibernationSupersede // Herdr 重启后会从现存最大的 workspace 往后编号，同一编号又出现的 pane 是另一个终端
+		return row, hibernationSupersede // Herdr 重启后会从现存最大的 workspace 往后编号，同一编号又换了终端就归了另一个会话
 	}
 	if pane == nil {
 		return row, hibernationDelete
@@ -717,9 +771,13 @@ func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.
 	}
 	action := hibernationKeep
 	if pane.TerminalID != row.TerminalID {
-		// Herdr 重启后 pane 换了终端：shell 还在同一目录才算同一个。
 		if pane.CWD == "" || pane.CWD != row.CWD {
 			return row, hibernationSupersede
+		}
+		// 同一目录不算证据：改绑错了，恢复命令会打进无关的 shell；当作终端已关闭只是换到新标签页恢复。
+		if !restored {
+			row.State, row.ErrorCode, row.TerminalID = store.HibernationFailed, hibernationPaneClosed, pane.TerminalID
+			return row, hibernationUnbind
 		}
 		row.TerminalID = pane.TerminalID
 		action = hibernationPut
@@ -738,7 +796,8 @@ func hibernationNext(row store.AgentHibernation, pane *herdr.Pane, agent *herdr.
 }
 
 // reconcileHibernation 让一行记录跟上 pane 的现状，返回这行是否还在。读不到进程信息或拿不到锁时原样保留。
-func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint herdr.Endpoint, snapshot herdr.Snapshot, row store.AgentHibernation) bool {
+// previous 是上一次读到的各 pane 位置，用来认 Herdr 重启。
+func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint herdr.Endpoint, snapshot herdr.Snapshot, previous map[string]panePlace, row store.AgentHibernation) bool {
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	ctx, cancel := context.WithTimeout(ctx, hibernationOpenTimeout)
 	defer cancel()
@@ -764,7 +823,8 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 		}
 		running = process.claudeRunning()
 	}
-	next, action := hibernationNext(current, pane, agent, running, time.Now())
+	gap := hibernationRestoreGap(previous, snapshot, current)
+	next, action := hibernationNext(current, pane, agent, running, gap == "", time.Now())
 	switch action {
 	case hibernationDelete, hibernationSupersede:
 		if err := a.store.DeleteAgentHibernation(ctx, row.HostID, row.PaneID); err != nil {
@@ -776,9 +836,12 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 			a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
 		}
 		return false
-	case hibernationPut:
+	case hibernationPut, hibernationUnbind:
 		if err := a.store.PutAgentHibernation(ctx, next); err != nil {
 			a.logger.Warn("update hibernation", "error", err, "host_id", row.HostID, "pane_id", row.PaneID)
+		} else if action == hibernationUnbind {
+			encoded, _ := json.Marshal(map[string]any{"pane_id": current.PaneID, "session_id": current.SessionID, "result": "terminal_changed", "reason": gap})
+			a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
 		} else if next.State == store.HibernationHibernated && current.State != store.HibernationHibernated {
 			a.auditReconciledHibernation(ctx, ownerID, current)
 		}

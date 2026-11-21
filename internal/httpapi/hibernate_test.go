@@ -42,20 +42,21 @@ func promptHash(line string) string {
 // hintReads keeps Claude's resume hint as the last line for that many reads
 // after the exit, before the shell draws its prompt.
 type hibernateTestEndpoint struct {
-	mu         sync.Mutex
-	snapshot   herdr.Snapshot
-	screen     string
-	idle       string
-	blocked    string
-	running    bool
-	argv       []string
-	exitTo     string
-	closed     bool
-	rejectExit bool
-	typed      string
-	hintReads  int
-	log        []byte // Claude 会话记录；nil 表示没有
-	calls      []promptCall
+	mu          sync.Mutex
+	snapshot    herdr.Snapshot
+	screen      string
+	idle        string
+	blocked     string
+	running     bool
+	argv        []string
+	exitTo      string
+	closed      bool
+	rejectExit  bool
+	typed       string
+	hintReads   int
+	log         []byte // Claude 会话记录；nil 表示没有
+	calls       []promptCall
+	snapshotErr error // Snapshot fails with it when set
 }
 
 func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
@@ -78,6 +79,9 @@ func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
 func (e *hibernateTestEndpoint) Snapshot(context.Context) (herdr.Snapshot, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.snapshotErr != nil {
+		return herdr.Snapshot{}, e.snapshotErr
+	}
 	return e.snapshot, nil
 }
 
@@ -416,14 +420,15 @@ func TestHibernationNextFollowsThePane(t *testing.T) {
 	claude := &herdr.Pane{ID: "p", TerminalID: "term_1", CWD: "/srv/proj", Agent: "claude"}
 	agent := &herdr.Agent{PaneID: "p", Agent: "claude", StateChangeSeq: 7}
 	for name, test := range map[string]struct {
-		row     store.AgentHibernation
-		pane    *herdr.Pane
-		agent   *herdr.Agent
-		running bool
-		state   string
-		code    string
-		term    string
-		action  hibernationAction
+		row      store.AgentHibernation
+		pane     *herdr.Pane
+		agent    *herdr.Agent
+		running  bool
+		restored bool
+		state    string
+		code     string
+		term     string
+		action   hibernationAction
 	}{
 		"pane gone":               {row: base, action: hibernationDelete},
 		"claude is back":          {row: base, pane: claude, agent: agent, running: true, action: hibernationDelete},
@@ -432,8 +437,12 @@ func TestHibernationNextFollowsThePane(t *testing.T) {
 		"stale herdr agent":       {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationHibernating }), pane: claude, agent: agent, state: store.HibernationHibernated, action: hibernationPut},
 		"failed exit did finish":  {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, "exit_timeout" }), pane: shell, state: store.HibernationHibernated, action: hibernationPut},
 		"settled":                 {row: base, pane: shell, state: store.HibernationHibernated, action: hibernationKeep},
-		"herdr restarted":         {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, state: store.HibernationHibernated, term: "term_2", action: hibernationPut},
-		"new shell elsewhere":     {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/other"}, action: hibernationSupersede},
+		"herdr restarted":         {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, restored: true, state: store.HibernationHibernated, term: "term_2", action: hibernationPut},
+		// The same directory alone is no proof: without a restart seen by the loop the session counts as closed.
+		"new shell unproven": {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, state: store.HibernationFailed, code: hibernationPaneClosed, term: "term_2", action: hibernationUnbind},
+		"waking, new shell unproven": {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationWaking }), pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"},
+			state: store.HibernationFailed, code: hibernationPaneClosed, term: "term_2", action: hibernationUnbind},
+		"new shell elsewhere":     {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/other"}, restored: true, action: hibernationSupersede},
 		"new shell without a cwd": {row: base, pane: &herdr.Pane{ID: "p", TerminalID: "term_2"}, action: hibernationSupersede},
 		"wake never finished": {row: with(func(r *store.AgentHibernation) {
 			r.State, r.UpdatedAt = store.HibernationWaking, now.Add(-3*time.Minute)
@@ -441,9 +450,13 @@ func TestHibernationNextFollowsThePane(t *testing.T) {
 		"waking": {row: with(func(r *store.AgentHibernation) { r.State = store.HibernationWaking }), pane: shell, state: store.HibernationWaking, action: hibernationKeep},
 		"pane closed with claude": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }),
 			state: store.HibernationFailed, code: hibernationPaneClosed, action: hibernationKeep},
-		"closed pane id reused": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }), pane: shell, action: hibernationSupersede},
+		// A closed row keeps the terminal that held the id when it was marked, and goes once the id changes hands.
+		"closed, same terminal": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }), pane: shell,
+			state: store.HibernationFailed, code: hibernationPaneClosed, action: hibernationKeep},
+		"closed pane id reused": {row: with(func(r *store.AgentHibernation) { r.State, r.ErrorCode = store.HibernationFailed, hibernationPaneClosed }),
+			pane: &herdr.Pane{ID: "p", TerminalID: "term_2", CWD: "/srv/proj"}, restored: true, action: hibernationSupersede},
 	} {
-		next, action := hibernationNext(test.row, test.pane, test.agent, test.running, now)
+		next, action := hibernationNext(test.row, test.pane, test.agent, test.running, test.restored, now)
 		if action != test.action {
 			t.Errorf("%s: action %d", name, action)
 			continue
@@ -743,6 +756,168 @@ func TestAClosedPaneWhoseIDComesBackIsAuditedAsSuperseded(t *testing.T) {
 	}
 	if got := len(f.endpoint.inputs()); got != 2 {
 		t.Fatalf("typed %v", f.endpoint.inputs())
+	}
+}
+
+// herdrDown is how a Tailcat or SSH host answers while Herdr itself is not running.
+var herdrDown = errors.New("forward remote herdr socket: ssh: rejected: connect failed (Herdr socket is unavailable)")
+
+// newRestartFixture hibernates w1:p2, lets Herdr stop reporting Claude there, and returns a visit that runs one
+// round of the loop on the state it is given, as monitorHibernation does every interval.
+func newRestartFixture(t *testing.T) (*hibernateFixture, func(*hibernationState)) {
+	t.Helper()
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	f.endpoint.mu.Lock()
+	f.endpoint.snapshot.Panes[0].Agent, f.endpoint.snapshot.Agents = "", nil
+	f.endpoint.mu.Unlock()
+	ctx := context.Background()
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	visit := func(loop *hibernationState) {
+		t.Helper()
+		hosts, err := f.db.HibernationHosts(ctx)
+		if err != nil || len(hosts) != 1 {
+			t.Fatalf("hosts %+v, %v", hosts, err)
+		}
+		f.api.hibernateHost(ctx, loop, hosts[0], time.Now())
+	}
+	return f, visit
+}
+
+// report sets what the next snapshot returns: err, or else these panes.
+func (e *hibernateTestEndpoint) report(err error, panes ...herdr.Pane) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.snapshotErr = err
+	if err == nil {
+		e.snapshot.Panes = panes
+	}
+}
+
+// The loop saw the pane on its old terminal before Herdr stopped, and the first snapshot after it came back has
+// the same panes in the same tabs on new terminals: that is Herdr restoring its workspaces, and the session
+// stays hibernated on the pane's new terminal.
+func TestAHerdrRestartTheLoopSawFollowsThePane(t *testing.T) {
+	f, visit := newRestartFixture(t)
+	loop := newHibernationState()
+	visit(loop)
+	f.endpoint.report(herdrDown)
+	visit(loop)
+	f.endpoint.report(nil, herdr.Pane{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_9", CWD: "/srv/proj"})
+	visit(loop)
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated || row.TerminalID != "term_9" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	overview := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)
+	agents := overview["agents"].([]any)
+	if len(agents) != 1 || agents[0].(map[string]any)["hibernation"] != store.HibernationHibernated || len(overview["closed"].([]any)) != 0 {
+		t.Fatalf("overview %v", overview)
+	}
+	if audits := f.audits(t); len(audits) != 1 {
+		t.Fatalf("audits %+v", audits)
+	}
+	if got := len(f.endpoint.inputs()); got != 2 {
+		t.Fatalf("typed %v", f.endpoint.inputs())
+	}
+}
+
+// The user closed the workspace and a new one opened in the same directory after a Herdr restart takes the
+// pane id. Whether or not the loop saw the close, nothing binds to the new shell and nothing is typed.
+func TestANewWorkspaceInTheSameDirectoryAfterARestartIsNotBound(t *testing.T) {
+	reborn := []herdr.Pane{
+		{ID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1", TerminalID: "term_8", CWD: "/srv/proj"},
+		{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1", TerminalID: "term_9", CWD: "/srv/proj"},
+	}
+	t.Run("close seen", func(t *testing.T) {
+		f, visit := newRestartFixture(t)
+		loop := newHibernationState()
+		visit(loop)
+		f.endpoint.report(nil)
+		visit(loop)
+		f.endpoint.report(herdrDown)
+		visit(loop)
+		f.endpoint.report(nil, reborn...)
+		visit(loop)
+		if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("row %+v, %v", row, err)
+		}
+		if got := len(f.endpoint.inputs()); got != 2 {
+			t.Fatalf("typed %v", f.endpoint.inputs())
+		}
+	})
+	t.Run("close unseen", func(t *testing.T) {
+		f, visit := newRestartFixture(t)
+		loop := newHibernationState()
+		visit(loop)
+		f.endpoint.report(nil, reborn...)
+		visit(loop)
+		row, err := f.row(t)
+		if err != nil || row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed || row.TerminalID != "term_9" {
+			t.Fatalf("row %+v, %v", row, err)
+		}
+		if audits := f.audits(t); len(audits) != 2 || !strings.Contains(string(audits[0].Details), `"reason":"not_restored"`) {
+			t.Fatalf("audits %+v", audits)
+		}
+		if got := len(f.endpoint.inputs()); got != 2 {
+			t.Fatalf("typed %v", f.endpoint.inputs())
+		}
+	})
+}
+
+// Nobody watched while the pane changed terminal: the controlled end dropped, or the workbench itself was down.
+// The session moves to the ones whose terminal closed, with an audit naming it and why, and is never typed into.
+func TestATerminalChangeAcrossAnObservationGapClosesTheSession(t *testing.T) {
+	for name, gap := range map[string]func(f *hibernateFixture, loop *hibernationState, visit func(*hibernationState)) *hibernationState{
+		"controlled end dropped": func(f *hibernateFixture, loop *hibernationState, visit func(*hibernationState)) *hibernationState {
+			f.endpoint.report(fmt.Errorf("read herdr reply: %w", io.ErrUnexpectedEOF))
+			visit(loop)
+			return loop
+		},
+		"workbench restarted": func(*hibernateFixture, *hibernationState, func(*hibernationState)) *hibernationState {
+			return newHibernationState()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, visit := newRestartFixture(t)
+			loop := newHibernationState()
+			visit(loop)
+			loop = gap(f, loop, visit)
+			f.endpoint.report(nil, herdr.Pane{ID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t2", TerminalID: "term_9", CWD: "/srv/proj"})
+			visit(loop)
+			row, err := f.row(t)
+			if err != nil || row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed || row.TerminalID != "term_9" {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			audits := f.audits(t)
+			if len(audits) != 2 {
+				t.Fatalf("audits %+v", audits)
+			}
+			var details map[string]any
+			if err := json.Unmarshal(audits[0].Details, &details); err != nil || details["result"] != "terminal_changed" || details["reason"] != "observation_gap" ||
+				details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
+				t.Fatalf("audit %s, %v", audits[0].Details, err)
+			}
+			overview := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)
+			if closed := overview["closed"].([]any); len(closed) != 1 || closed[0].(map[string]any)["session_id"] != hibernateTestSession {
+				t.Fatalf("overview %v", overview)
+			}
+			// The next round keeps it, and the shell now at the pane id is an ordinary terminal.
+			visit(loop)
+			if row, err := f.row(t); err != nil || row.ErrorCode != hibernationPaneClosed || row.TerminalID != "term_9" {
+				t.Fatalf("next round: row %+v, %v", row, err)
+			}
+			if got := len(f.audits(t)); got != 2 {
+				t.Fatalf("audits after the next round: %d", got)
+			}
+			if got := len(f.endpoint.inputs()); got != 2 {
+				t.Fatalf("typed %v", f.endpoint.inputs())
+			}
+		})
 	}
 }
 

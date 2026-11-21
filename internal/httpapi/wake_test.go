@@ -375,7 +375,7 @@ func TestWakeInANewTabThatFailsKeepsASessionWhosePaneClosed(t *testing.T) {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			// The next round keeps it among the sessions whose terminal closed.
-			if !f.api.reconcileHibernation(context.Background(), f.owner, f.endpoint, f.endpoint.snapshot, row) {
+			if !f.api.reconcileHibernation(context.Background(), f.owner, f.endpoint, f.endpoint.snapshot, nil, row) {
 				t.Fatal("reconcile dropped the session")
 			}
 			audits := f.audits(t)
