@@ -345,6 +345,14 @@ func (a *agentActivity) observe(hostID string, agents []herdr.Agent, now time.Ti
 	return live, finished
 }
 
+// finishedInIdle reports whether observe saw the pane's round at seq finish in idle.
+func (a *agentActivity) finishedInIdle(hostID, paneID string, seq int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entry, ok := a.panes[agentActivityKey{hostID, paneID}]
+	return ok && entry.finished && entry.seq == seq
+}
+
 // observeAgents feeds agentActivity with a fresh snapshot, already overlaid
 // with hibernations, and shows the rounds it saw finish in idle as done. It
 // also returns those panes: they are shown but never notified, since Herdr

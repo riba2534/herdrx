@@ -554,9 +554,14 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 			cwd = fallback
 		}
 	}
+	status := agent.AgentStatus
+	// Herdr 给聚焦的 pane 报 idle：认作完成的一轮照非聚焦的 pane 存 done，完成未看不被休眠吞掉。
+	if a.agentActivity.finishedInIdle(host.ID, paneID, agent.StateChangeSeq) {
+		status = "done"
+	}
 	row := store.AgentHibernation{HostID: host.ID, PaneID: paneID, TerminalID: pane.TerminalID, WorkspaceID: pane.WorkspaceID, TabID: pane.TabID, SessionID: sessionID, CWD: cwd,
 		Launcher: launch.launcher, AllowBypass: launch.allowBypass, PermissionMode: mode, PaneLabel: pane.Label, Name: agent.Name, Title: pane.TerminalTitleStripped,
-		AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, ClaudePID: process.group, State: store.HibernationHibernating}
+		AgentStatus: status, StateChangeSeq: agent.StateChangeSeq, ClaudePID: process.group, State: store.HibernationHibernating}
 	if err := a.store.PutAgentHibernation(ctx, row); err != nil {
 		return "database_error"
 	}

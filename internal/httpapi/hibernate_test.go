@@ -1293,6 +1293,52 @@ func TestHibernatedSessionsStayInTheOverviewAndSnapshot(t *testing.T) {
 	}
 }
 
+func TestAFocusedFinishStaysUnseenDoneAfterHibernating(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	serve := func(status string, seq int64) {
+		f.endpoint.mu.Lock()
+		f.endpoint.snapshot.Panes[0].AgentStatus, f.endpoint.snapshot.Agents[0].AgentStatus, f.endpoint.snapshot.Agents[0].StateChangeSeq = status, status, seq
+		f.endpoint.mu.Unlock()
+	}
+	attention := func() string {
+		for _, agent := range requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)["agents"].([]any) {
+			if agent := agent.(map[string]any); agent["pane_id"] == "w1:p2" {
+				return fmt.Sprint(agent["attention"])
+			}
+		}
+		return ""
+	}
+	serve("working", 6)
+	attention()
+	serve("idle", 7)
+	if got := attention(); got != "unseen_done" {
+		t.Fatalf("before hibernating: %q", got)
+	}
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	if row, err := f.row(t); err != nil || row.AgentStatus != "done" || row.StateChangeSeq != 7 {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	// Herdr 晚一拍：pane 还标着 claude，Agent 已经没了，内存里的这一轮跟着被忘掉。
+	f.endpoint.mu.Lock()
+	f.endpoint.snapshot.Agents = nil
+	f.endpoint.mu.Unlock()
+	attention()
+	f.endpoint.mu.Lock()
+	pane := &f.endpoint.snapshot.Panes[0]
+	pane.Agent, pane.AgentStatus, pane.AgentSession, pane.TerminalTitleStripped = "", "", nil, "zsh"
+	f.endpoint.mu.Unlock()
+	if got := attention(); got != "unseen_done" {
+		t.Fatalf("hibernated: %q", got)
+	}
+	requestJSON(t, f.client, "POST", f.server+"/api/agents/seen", f.csrf, map[string]any{"host_id": f.host.ID, "pane_id": "w1:p2", "state_change_seq": 7}, 200)
+	if got := attention(); got != "seen" {
+		t.Fatalf("after looking at it: %q", got)
+	}
+}
+
 func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 	a, db, srv, client, admin := authFixture(t)
 	a.hosts.Close()
