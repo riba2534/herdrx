@@ -186,6 +186,7 @@ export type AgentOverviewItem = {
   state_change_seq: number
   cwd?: string
   hibernation?: HibernationState
+  keep_awake?: boolean
 }
 // A pane without an Agent; phones list these under the 终端 filter.
 export type AgentOverviewTerminal = {

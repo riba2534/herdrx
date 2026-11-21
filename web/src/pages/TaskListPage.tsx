@@ -1,5 +1,5 @@
 import { useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import { AlarmClock, Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { syncAppBadge } from '../components/AgentOverviewLink'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
@@ -185,6 +185,10 @@ export function TaskListPage() {
       { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || '', placeholder: overviewTitle({ ...item, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
     ]
     if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
+    if (task.kind === 'agent' && task.item.agent === 'claude') {
+      const on = Boolean(task.item.keep_awake)
+      items.push({ id: 'keep-awake', label: '保持唤醒', icon: <AlarmClock size={15}/>, hint: on ? '已开启' : undefined, tooltip: '开启后空闲再久也不休眠这个会话', onSelect: () => run(() => api.setKeepAwake(item.host_id, item.pane_id, !on)) })
+    }
     items.push(
       { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, 'shell') },
       { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },

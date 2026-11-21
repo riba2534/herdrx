@@ -41,6 +41,7 @@ type agentOverviewItem struct {
 	StateChangeSeq int64  `json:"state_change_seq"`
 	CWD            string `json:"cwd,omitempty"`
 	Hibernation    string `json:"hibernation,omitempty"` // Hibernation state; empty while Claude runs.
+	KeepAwake      bool   `json:"keep_awake,omitempty"`
 
 	activeAt                   time.Time
 	workspaceNumber, tabNumber int
@@ -178,9 +179,11 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 	}
 	items := hostAgentItems(host, snapshot, panes, seen)
 	activeAt := a.agentActivity.observe(host.ID, snapshot.Agents, now)
+	keepAwake, _ := a.store.KeepAwakePanes(ctx, host.ID) // 读不到只是菜单里少写「已开启」，总览照常返回。
 	for index := range items {
 		items[index].activeAt = activeAt[items[index].PaneID]
 		items[index].Hibernation = states[items[index].PaneID]
+		items[index].KeepAwake = keepAwake[items[index].PaneID]
 	}
 	return result, items, hostTerminalItems(host, snapshot)
 }

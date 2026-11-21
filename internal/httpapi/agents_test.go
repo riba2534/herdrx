@@ -116,6 +116,7 @@ type overviewResponse struct {
 		HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
 		StateChangeSeq                                                                          int64
 		WorkspaceIndex                                                                          int
+		KeepAwake                                                                               bool
 	}
 	Terminals []struct {
 		HostID, PaneID, WorkspaceLabel, Label, Title string
@@ -150,6 +151,7 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 			Attention      string `json:"attention"`
 			CWD            string `json:"cwd"`
 			StateChangeSeq int64  `json:"state_change_seq"`
+			KeepAwake      bool   `json:"keep_awake"`
 		} `json:"agents"`
 		Terminals []struct {
 			HostID         string `json:"host_id"`
@@ -177,7 +179,8 @@ func (f *agentsFixture) overview(t *testing.T, client *http.Client) overviewResp
 			HostID, HostName, PaneID, WorkspaceLabel, TabLabel, Agent, Label, Title, Attention, CWD string
 			StateChangeSeq                                                                          int64
 			WorkspaceIndex                                                                          int
-		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Label, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq, agent.WorkspaceIndex})
+			KeepAwake                                                                               bool
+		}{agent.HostID, agent.HostName, agent.PaneID, agent.WorkspaceLabel, agent.TabLabel, agent.Agent, agent.Label, agent.Title, agent.Attention, agent.CWD, agent.StateChangeSeq, agent.WorkspaceIndex, agent.KeepAwake})
 	}
 	for _, terminal := range raw.Terminals {
 		out.Terminals = append(out.Terminals, struct{ HostID, PaneID, WorkspaceLabel, Label, Title string }{terminal.HostID, terminal.PaneID, terminal.WorkspaceLabel, terminal.Label, terminal.Title})
@@ -314,6 +317,26 @@ func TestAgentOverviewListsPaneLabelsAndPanesWithoutAgents(t *testing.T) {
 	}
 	if terminal := got.Terminals[0]; terminal.HostID != "host-a" || terminal.PaneID != "w2:p2" || terminal.WorkspaceLabel != "前端" || terminal.Label != "构建" || terminal.Title != "make" {
 		t.Fatalf("terminal fields not taken from the snapshot: %+v", terminal)
+	}
+}
+
+func TestAgentOverviewMarksSessionsKeptAwake(t *testing.T) {
+	f := newAgentsFixture(t)
+	f.addHost(t, f.owner, "host-a", "Alpha")
+	f.pool.endpoints["host-a"] = agentsTestEndpoint{snapshot: agentSnapshot(
+		herdr.Agent{Agent: "claude", AgentStatus: "idle", PaneID: "w1:p1", WorkspaceID: "w1", TabID: "w1:t1"},
+		herdr.Agent{Agent: "claude", AgentStatus: "idle", PaneID: "w1:p2", WorkspaceID: "w1", TabID: "w1:t1"},
+	)}
+	if err := f.db.SetKeepAwake(context.Background(), f.owner, "host-a", "w1:p2", true); err != nil {
+		t.Fatal(err)
+	}
+
+	kept := map[string]bool{}
+	for _, agent := range f.overview(t, f.client).Agents {
+		kept[agent.PaneID] = agent.KeepAwake
+	}
+	if len(kept) != 2 || kept["w1:p1"] || !kept["w1:p2"] {
+		t.Fatalf("only w1:p2 is kept awake, got %v", kept)
 	}
 }
 

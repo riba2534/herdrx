@@ -8,7 +8,7 @@ import { cacheWorkbenchSession, rememberHostLocation, resetWorkbenchSessionCache
 import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem } from '../types'
 import { TaskListPage } from './TaskListPage'
 
-vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn() } }))
+vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn(), setKeepAwake: vi.fn() } }))
 vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
 vi.mock('../lib/hostCall', () => ({ callHost: vi.fn() }))
 
@@ -53,6 +53,7 @@ afterEach(() => {
   vi.mocked(navigate).mockReset()
   vi.mocked(api.wake).mockReset()
   vi.mocked(api.dismissHibernation).mockReset()
+  vi.mocked(api.setKeepAwake).mockReset()
 })
 
 async function renderPage() {
@@ -205,7 +206,7 @@ describe('TaskListPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '修登录 的操作' }))
     const menu = screen.getByRole('menu', { name: '会话操作' })
     expect(menu).toHaveClass('context-menu-sheet')
-    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '在 Shell 中打开', '关闭会话', '取消'])
+    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话', '取消'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '重命名' }))
     const prompt = screen.getByRole('dialog', { name: '重命名' })
     fireEvent.change(within(prompt).getByLabelText('名称'), { target: { value: '修登录页' } })
@@ -228,6 +229,21 @@ describe('TaskListPage', () => {
     const input = within(screen.getByRole('dialog', { name: '重命名' })).getByLabelText('名称')
     expect(input).toHaveValue('')
     expect(input).toHaveAttribute('placeholder', '整理文档')
+  })
+
+  it('keeps a Claude session awake from its menu, but not a plain terminal', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' ? { ...agent, keep_awake: true } : agent) })
+    vi.mocked(api.setKeepAwake).mockResolvedValue({ pane_id: 'w1:p3', on: false })
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
+    const loads = vi.mocked(api.agents).mock.calls.length
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /保持唤醒\s*已开启/ }))
+    await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith('h1', 'w1:p3', false))
+    await waitFor(() => expect(vi.mocked(api.agents).mock.calls.length).toBeGreaterThan(loads))
+
+    fireEvent.click(screen.getByRole('button', { name: '终端' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'zsh 的操作' }))
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /保持唤醒/ })).not.toBeInTheDocument()
   })
 
   it('explains a failed action without leaving the list', async () => {
