@@ -248,6 +248,27 @@ describe('Web UI mode', () => {
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
   })
 
+  it('keeps the in-place terminal of each session open across session switches, host switches and a refresh', async () => {
+    const first = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true')
+    fireEvent.click(sessionRow(/^空闲\s*Claude 会话\s*空闲$/))
+    expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
+
+    // 切换主机和刷新都会重建页面；别的主机上同名 pane 不受影响。
+    first.unmount()
+    const other = render(<WorkbenchPage hostID="other"/>)
+    expect(await screen.findByRole('region', { name: '对话视图' })).toBeInTheDocument()
+    expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
+    other.unmount()
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
+  })
+
   it('renames a session from its title and closes it only after confirmation', async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话，点击重命名' }))

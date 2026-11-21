@@ -97,8 +97,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [newSessionSeq, setNewSessionSeq] = useState(0)
   // 从任务列表进来的新建页看不到当前 pane（它可能是别的设备恢复出来的），默认目录不取它。
   const [newSessionFromList, setNewSessionFromList] = useState(false)
-  // 电脑上在标题栏就地打开终端的 pane；换了会话自然回到对话。
-  const [uiTerminalPane, setUiTerminalPane] = useState('')
+  // 电脑上在标题栏就地打开终端的 pane，按主机记在本标签页，切换主机或刷新后还开着。
+  const [uiTerminalPanes, setUiTerminalPanes] = useState<Set<string>>(() => loadUiTerminalPanes(hostID))
   // 新建会话后要选中的位置：接口结果可能先于包含它的快照到达，最多等 10 秒。
   const pendingLocation = useRef<(SessionLocation & { until: number }) | null>(null)
   const [restore, setRestore] = useState<{ phase: 'loading' | 'ready'; location: WorkbenchLocation | null }>(() => {
@@ -1107,6 +1107,15 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const wakeIfHibernated = (targetPaneID: string) => {
     if (wakesOnOpen(paneHibernation(hibernation, targetPaneID))) void wakePane(hostID, targetPaneID)
   }
+  const toggleUiTerminal = (targetPaneID: string) => {
+    if (!uiTerminalPanes.has(targetPaneID)) wakeIfHibernated(targetPaneID)
+    setUiTerminalPanes((current) => {
+      const next = new Set(current)
+      if (!next.delete(targetPaneID)) next.add(targetPaneID)
+      sessionStorage.setItem(uiTerminalPanesKey(hostID), JSON.stringify([...next]))
+      return next
+    })
+  }
   const openPaneInShell = (targetPaneID: string) => {
     const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
     if (!pane) return
@@ -1244,12 +1253,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       compact={mobile}
       back={mobile ? back : undefined}
       onRename={() => renameSession(pane)}
-      terminal={mobile ? undefined : { open: uiTerminalPane === pane.pane_id, onToggle: () => { if (uiTerminalPane !== pane.pane_id) wakeIfHibernated(pane.pane_id); setUiTerminalPane((current) => current === pane.pane_id ? '' : pane.pane_id) } }}
+      terminal={mobile ? undefined : { open: uiTerminalPanes.has(pane.pane_id), onToggle: () => toggleUiTerminal(pane.pane_id) }}
       actions={extra.actions}
       items={items}
     />
   }
-  const uiTerminal = uiMode && !mobile && selectedPane && uiTerminalPane === selectedPane.pane_id && <TerminalPane
+  const uiTerminal = uiMode && !mobile && selectedPane && uiTerminalPanes.has(selectedPane.pane_id) && <TerminalPane
     inputFocusRequest={inputFocusRequest}
     client={client}
     hostID={hostID}
@@ -1558,6 +1567,19 @@ function loadRightClickTargets(hostID: string): Record<string, 'herdr' | 'pane'>
     return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, 'herdr' | 'pane'] => entry[1] === 'herdr' || entry[1] === 'pane'))
   } catch {
     return {}
+  }
+}
+
+function uiTerminalPanesKey(hostID: string) {
+  return `herdrx.ui-terminal-panes.${hostID}`
+}
+
+function loadUiTerminalPanes(hostID: string) {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(uiTerminalPanesKey(hostID)) || '[]') as unknown
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [])
+  } catch {
+    return new Set<string>()
   }
 }
 
