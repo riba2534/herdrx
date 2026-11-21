@@ -149,8 +149,8 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		result.Status, result.Error = "error", agentOverviewConnectError(ctx, err)
 		return result, nil, nil
 	}
+	defer endpoint.Close()
 	snapshot, err := endpoint.Snapshot(ctx)
-	_ = endpoint.Close()
 	if err != nil {
 		result.Status = "error"
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -160,8 +160,11 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		}
 		return result, nil, nil
 	}
-	snapshot, states := a.overlayHibernations(ctx, host.ID, snapshot)
-	snapshot, activeAt, _ := a.observeAgents(host.ID, snapshot, now)
+	view, overlaid := a.overlayHibernations(ctx, host.ID, snapshot)
+	if a.reconcileResumed(ctx, userID, endpoint, snapshot, overlaid) {
+		view, overlaid = a.overlayHibernations(ctx, host.ID, snapshot)
+	}
+	snapshot, activeAt, _ := a.observeAgents(host.ID, view, now)
 	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
 		panes[pane.ID] = pane
@@ -182,7 +185,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 	keepAwake, _ := a.store.KeepAwakePanes(ctx, host.ID) // 读不到只是菜单里少写「已开启」，总览照常返回。
 	for index := range items {
 		items[index].activeAt = activeAt[items[index].PaneID]
-		items[index].Hibernation = states[items[index].PaneID]
+		items[index].Hibernation = overlaid[items[index].PaneID].State
 		items[index].KeepAwake = keepAwake[items[index].PaneID]
 	}
 	return result, items, hostTerminalItems(host, snapshot)

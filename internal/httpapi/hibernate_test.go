@@ -1100,6 +1100,52 @@ func TestHibernateHostAuditsASkipOnlyWhenTheReasonChanges(t *testing.T) {
 	}
 }
 
+func TestAResumeInTheTerminalIsAuditedAsAWake(t *testing.T) {
+	for _, test := range []struct {
+		name, state, code string
+		audited           bool
+	}{
+		{"hibernated", store.HibernationHibernated, "", true},
+		{"waking", store.HibernationWaking, "", true},
+		{"wake failed", store.HibernationWakeFailed, "wake_timeout", true},
+		{"exit never confirmed", store.HibernationFailed, "exit_timeout", false}, // That Claude never left.
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newHibernateFixture(t, "")
+			ctx := context.Background()
+			if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: f.host.ID, PaneID: "w1:p2", TerminalID: "term_2", SessionID: hibernateTestSession,
+				Launcher: "xcc", PermissionMode: "acceptEdits", StateChangeSeq: 6, State: test.state, ErrorCode: test.code}); err != nil {
+				t.Fatal(err)
+			}
+			row, err := f.row(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, _ := f.endpoint.Snapshot(ctx)
+			if f.api.reconcileHibernation(ctx, f.owner, f.endpoint, snapshot, nil, row) {
+				t.Fatal("kept the row of a pane running Claude")
+			}
+			wakes, err := f.db.ListAudit(ctx, store.AuditFilter{Page: store.Page{Limit: 20}, Action: "agent.wake"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.audited {
+				if len(wakes) != 0 {
+					t.Fatalf("wakes %+v", wakes)
+				}
+				return
+			}
+			var details map[string]any
+			if len(wakes) == 1 {
+				_ = json.Unmarshal(wakes[0].Details, &details)
+			}
+			if want := map[string]any{"pane_id": "w1:p2", "session_id": hibernateTestSession, "launcher": "xcc", "permission_mode": "acceptEdits", "new_tab": false, "result": "resumed_in_terminal"}; !reflect.DeepEqual(details, want) {
+				t.Fatalf("wakes %+v", wakes)
+			}
+		})
+	}
+}
+
 func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
 	f := newHibernateFixture(t, "")
 	settingsURL := f.url("session-host", "/hibernation")
@@ -1163,6 +1209,7 @@ func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"escape_unknown"}`},
 		// A row left hibernating by a restart has no exit audit of its own to borrow a time from.
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"hibernated","reconciled_from":"hibernating"}`},
+		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"resumed_in_terminal"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"another-session","result":"hibernated"}`},
 		{"agent.hibernate", other, `{"session_id":"` + hibernateTestSession + `","result":"hibernated"}`},
 	} {
@@ -1177,7 +1224,7 @@ func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
 		}
 		kinds = append(kinds, event.(map[string]any)["kind"])
 	}
-	if !reflect.DeepEqual(kinds, []any{"hibernated", "resumed", "hibernated", "hibernated"}) {
+	if !reflect.DeepEqual(kinds, []any{"hibernated", "resumed", "hibernated", "hibernated", "resumed"}) {
 		t.Fatalf("events %v", events)
 	}
 	entries, err := f.db.SessionAudit(ctx, f.host.ID, hibernateTestSession, "agent.hibernate")
@@ -1296,14 +1343,14 @@ func TestHibernationOverlayShowsTheSessionThatLeft(t *testing.T) {
 	row := func(pane, terminal, state string) store.AgentHibernation {
 		return store.AgentHibernation{PaneID: pane, TerminalID: terminal, SessionID: hibernateTestSession, CWD: "/srv/proj", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 7, State: state}
 	}
-	view, states := hibernationOverlay(shell, map[string]store.AgentHibernation{
+	view, overlaid := hibernationOverlay(shell, map[string]store.AgentHibernation{
 		"w1:p2": row("w1:p2", "term_2", store.HibernationHibernated),
 		"w1:p3": row("w1:p3", "term_3", store.HibernationFailed),
 		"w1:p4": row("w1:p4", "term_4", store.HibernationHibernating), // Claude is still on its way out.
 		"w1:p5": row("w1:p5", "term_5", store.HibernationHibernated),  // The terminal was replaced.
 	})
-	if !reflect.DeepEqual(states, map[string]string{"w1:p2": store.HibernationHibernated, "w1:p4": store.HibernationHibernating}) {
-		t.Fatalf("states %v", states)
+	if !reflect.DeepEqual(overlaid, map[string]store.AgentHibernation{"w1:p2": row("w1:p2", "term_2", store.HibernationHibernated), "w1:p4": row("w1:p4", "term_4", store.HibernationHibernating)}) {
+		t.Fatalf("overlaid %v", overlaid)
 	}
 	evidence := &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession}
 	want := shell.Panes[0]
@@ -1430,5 +1477,50 @@ func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 	}
 	if len(closed) != 1 || closed[0].(map[string]any)["pane_id"] != "p_closed" || closed[0].(map[string]any)["title"] != "Old task" || closed[0].(map[string]any)["workspace_id"] != "w1" {
 		t.Fatalf("closed %v", closed)
+	}
+}
+
+// putResumedHibernation leaves a hibernated row on w1:p2 while the fixture's
+// Herdr already reports Claude running there again.
+func putResumedHibernation(t *testing.T, db *store.Store, hostID string) {
+	t.Helper()
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: hostID, PaneID: "w1:p2", TerminalID: "term_2", SessionID: hibernateTestSession,
+		Launcher: "xcc", PermissionMode: "acceptEdits", AgentStatus: "idle", StateChangeSeq: 6, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkbenchSnapshotReconcilesASessionResumedInTheTerminal(t *testing.T) {
+	a, db, srv, client, admin := authFixture(t)
+	a.stopBackground()
+	a.hosts.Close()
+	a.hosts = &sessionTestPool{endpoint: newHibernateTestEndpoint(claudeScreen(t, "idle-accept-edits"))}
+	owner := admin["user"].(map[string]any)["id"].(string)
+	if err := db.CreateHost(t.Context(), store.Host{ID: "hst_fixture", OwnerID: owner, Name: "Screen", Transport: "ssh", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	putResumedHibernation(t, db, "hst_fixture")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"hibernate-browser-instance"}`)
+	defer ws.Close(websocket.StatusNormalClosure, "")
+	message := (&screenBrowser{t: t, ctx: ctx, ws: ws}).next("snapshot")
+	if panes := message["hibernation"].(map[string]any)["panes"]; !reflect.DeepEqual(panes, map[string]any{}) {
+		t.Fatalf("hibernation %v", message["hibernation"])
+	}
+	if row, err := db.AgentHibernation(t.Context(), "hst_fixture", "w1:p2"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+func TestTheOverviewReconcilesASessionResumedInTheTerminal(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	putResumedHibernation(t, f.db, f.host.ID)
+	agents := requestJSON(t, f.client, "GET", f.server+"/api/agents", f.csrf, nil, 200)["agents"].([]any)
+	if len(agents) != 1 || agents[0].(map[string]any)["hibernation"] != nil {
+		t.Fatalf("agents %v", agents)
+	}
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
 	}
 }

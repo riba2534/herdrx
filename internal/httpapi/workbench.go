@@ -344,9 +344,12 @@ func (s *workbenchSession) sendSnapshot() error {
 	s.updateGeometrySnapshot(snapshot)
 	s.events.observe(snapshot)
 	s.refreshViewports()
-	view, states := s.api.overlayHibernations(ctx, s.hostID, snapshot)
+	view, overlaid := s.api.overlayHibernations(ctx, s.hostID, snapshot)
+	if s.api.reconcileResumed(ctx, s.owner, s.endpoint, snapshot, overlaid) {
+		view, overlaid = s.api.overlayHibernations(ctx, s.hostID, snapshot)
+	}
 	view, _, finished := s.api.observeAgents(s.hostID, view, time.Now())
-	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.owner, s.hostID, states), "seen": s.seenRounds(ctx), "finished_in_idle": finished, "at": time.Now().UTC()})
+	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.owner, s.hostID, overlaid), "seen": s.seenRounds(ctx), "finished_in_idle": finished, "at": time.Now().UTC()})
 }
 
 // seenRounds maps each pane of this host to the state_change_seq the user last

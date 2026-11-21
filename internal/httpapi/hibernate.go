@@ -882,6 +882,11 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 			encoded, _ := json.Marshal(map[string]any{"pane_id": current.PaneID, "session_id": current.SessionID, "result": "superseded"})
 			a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
 		}
+		// 在终端里手动恢复的也算一次恢复，和网页唤醒一起进成功率。failed 的 Claude 没离开过，hibernating 的还没退完。
+		if running && current.State != store.HibernationHibernating && current.State != store.HibernationFailed {
+			encoded, _ := json.Marshal(wakeAuditDetails(current, false, wakeReply{result: "resumed_in_terminal"}))
+			a.store.Audit(ctx, ownerID, "agent.wake", "host", current.HostID, "", string(encoded))
+		}
 		return false
 	case hibernationPut, hibernationUnbind:
 		if err := a.store.PutAgentHibernation(ctx, next); err != nil {
@@ -897,11 +902,11 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 }
 
 // hibernationOverlay 把休眠的会话放回快照：Claude 退出后 Herdr 只看到 shell，界面仍按原来的 Claude 会话显示，
-// 会话记录也按记下的会话编号读。返回副本，以及每个休眠 pane 的状态。
-func hibernationOverlay(snapshot herdr.Snapshot, rows map[string]store.AgentHibernation) (herdr.Snapshot, map[string]string) {
-	states := make(map[string]string)
+// 会话记录也按记下的会话编号读。返回副本，以及叠上去的休眠记录。
+func hibernationOverlay(snapshot herdr.Snapshot, rows map[string]store.AgentHibernation) (herdr.Snapshot, map[string]store.AgentHibernation) {
+	overlaid := make(map[string]store.AgentHibernation)
 	if len(rows) == 0 {
-		return snapshot, states
+		return snapshot, overlaid
 	}
 	snapshot.Panes = slices.Clone(snapshot.Panes)
 	snapshot.Agents = slices.Clone(snapshot.Agents)
@@ -911,7 +916,7 @@ func hibernationOverlay(snapshot herdr.Snapshot, rows map[string]store.AgentHibe
 		if !ok || row.State == store.HibernationFailed || row.TerminalID != pane.TerminalID {
 			continue
 		}
-		states[pane.ID] = row.State
+		overlaid[pane.ID] = row
 		// Claude 还没完全离开，或 Herdr 的状态晚一拍：沿用 Herdr 的报告。
 		if _, agent := hibernationTarget(snapshot, pane.ID); agent != nil || pane.Agent != "" {
 			continue
@@ -921,17 +926,36 @@ func hibernationOverlay(snapshot herdr.Snapshot, rows map[string]store.AgentHibe
 		snapshot.Agents = append(snapshot.Agents, herdr.Agent{Name: row.Name, Agent: "claude", AgentStatus: row.AgentStatus, PaneID: pane.ID, WorkspaceID: pane.WorkspaceID,
 			TabID: pane.TabID, CWD: row.CWD, StateChangeSeq: row.StateChangeSeq, AgentSession: evidence})
 	}
-	return snapshot, states
+	return snapshot, overlaid
 }
 
 // overlayHibernations 读出主机的休眠记录叠到快照上；读不了数据库时原样返回 Herdr 的快照。
-func (a *API) overlayHibernations(ctx context.Context, hostID string, snapshot herdr.Snapshot) (herdr.Snapshot, map[string]string) {
+func (a *API) overlayHibernations(ctx context.Context, hostID string, snapshot herdr.Snapshot) (herdr.Snapshot, map[string]store.AgentHibernation) {
 	rows, err := a.store.AgentHibernations(ctx, hostID)
 	if err != nil {
 		a.logger.Warn("load hibernations", "error", err, "host_id", hostID)
-		return snapshot, map[string]string{}
+		return snapshot, map[string]store.AgentHibernation{}
 	}
 	return hibernationOverlay(snapshot, rows)
+}
+
+// reconcileResumed 在 Herdr 一报出 Agent 时就对账，不等休眠循环那一轮：在终端里手动恢复后，界面一两秒内变回醒着。
+// 返回是否删掉了记录。叠上去的行终端都对得上，不需要上一次的位置；waking、hibernating 由持锁的那一方收尾。
+func (a *API) reconcileResumed(ctx context.Context, ownerID string, endpoint herdr.Endpoint, snapshot herdr.Snapshot, overlaid map[string]store.AgentHibernation) bool {
+	removed := false
+	for paneID, row := range overlaid {
+		if row.State != store.HibernationHibernated && row.State != store.HibernationWakeFailed {
+			continue
+		}
+		pane, agent := hibernationTarget(snapshot, paneID)
+		if pane == nil || (pane.Agent != "claude" && (agent == nil || agent.Agent != "claude")) {
+			continue
+		}
+		if !a.reconcileHibernation(ctx, ownerID, endpoint, snapshot, nil, row) {
+			removed = true
+		}
+	}
+	return removed
 }
 
 // closedHibernation 是 /exit 后 pane 跟着关掉的会话，界面据此提示在新标签页恢复。
@@ -962,7 +986,11 @@ func (a *API) closedHibernations(ctx context.Context, hostID string) []closedHib
 }
 
 // hibernationStatus 是工作台快照里附带的休眠信息：主机是否开启、各 pane 的休眠状态、保持唤醒的 pane、pane 已关闭的会话。
-func (a *API) hibernationStatus(ctx context.Context, ownerID, hostID string, states map[string]string) map[string]any {
+func (a *API) hibernationStatus(ctx context.Context, ownerID, hostID string, overlaid map[string]store.AgentHibernation) map[string]any {
+	states := make(map[string]string)
+	for paneID, row := range overlaid {
+		states[paneID] = row.State
+	}
 	settings, err := a.store.HibernationSettings(ctx, ownerID, hostID)
 	keepAwake := []string{}
 	if panes, keepErr := a.store.KeepAwakePanes(ctx, hostID); keepErr == nil {
@@ -1079,7 +1107,7 @@ func (a *API) sessionHibernations(writer http.ResponseWriter, request *http.Requ
 			events = append(events, map[string]any{"kind": "hibernated", "at": at})
 		case entry.Action == "agent.hibernate" && details.Result == store.HibernationFailed:
 			unconfirmedCode, unconfirmedAt = details.ErrorCode, entry.CreatedAt
-		case entry.Action == "agent.wake" && details.Result == "awake":
+		case entry.Action == "agent.wake" && (details.Result == "awake" || details.Result == "resumed_in_terminal"):
 			events = append(events, map[string]any{"kind": "resumed", "at": entry.CreatedAt})
 		}
 	}
