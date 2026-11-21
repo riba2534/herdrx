@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -27,7 +28,8 @@ import (
 )
 
 // serveLoginShellSSH answers exec requests like sshd: the command runs through
-// /bin/sh -c in a new session, with stdout and stderr on the channel.
+// /bin/sh -c in a new session, with stdout and stderr on the channel. Unix
+// sockets are forwarded too, the way the Herdr API is reached.
 func serveLoginShellSSH(conn net.Conn, config *ssh.ServerConfig) {
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
@@ -37,6 +39,10 @@ func serveLoginShellSSH(conn net.Conn, config *ssh.ServerConfig) {
 	defer server.Close()
 	go ssh.DiscardRequests(requests)
 	for newChannel := range channels {
+		if newChannel.ChannelType() == "direct-streamlocal@openssh.com" {
+			go forwardUnixSocket(newChannel)
+			continue
+		}
 		if newChannel.ChannelType() != "session" {
 			_ = newChannel.Reject(ssh.UnknownChannelType, "session only")
 			continue
@@ -71,6 +77,32 @@ func serveLoginShellSSH(conn net.Conn, config *ssh.ServerConfig) {
 			}
 		}(newChannel)
 	}
+}
+
+func forwardUnixSocket(newChannel ssh.NewChannel) {
+	var payload struct {
+		Path     string
+		Reserved string
+		Port     uint32
+	}
+	if ssh.Unmarshal(newChannel.ExtraData(), &payload) != nil {
+		_ = newChannel.Reject(ssh.ConnectionFailed, "bad request")
+		return
+	}
+	local, err := net.Dial("unix", payload.Path)
+	if err != nil {
+		_ = newChannel.Reject(ssh.ConnectionFailed, "socket is unavailable")
+		return
+	}
+	defer local.Close()
+	channel, requests, err := newChannel.Accept()
+	if err != nil {
+		return
+	}
+	defer channel.Close()
+	go ssh.DiscardRequests(requests)
+	go func() { _, _ = io.Copy(local, channel); _ = local.Close() }()
+	_, _ = io.Copy(channel, local)
 }
 
 // dialLauncherEndpoint connects an SSHEndpoint of the given transport to a
