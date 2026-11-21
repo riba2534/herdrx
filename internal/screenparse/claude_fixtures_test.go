@@ -131,6 +131,71 @@ func TestClaudeQuestionHeader(t *testing.T) {
 	}
 }
 
+// 带预览的提问框（选项带 preview）：question-preview 是 Ubuntu 上读到的画面，文字换成了中性内容、
+// 显示宽度不变；其余是 Claude Code 2.1.311 本机录制（非全屏）。选项右边是当前选项的预览框，框下的
+// `Notes: press n to add notes` 可能和选项排在同一行；选项不显示说明，标签在左列里折行；横线下的
+// “Chat about this”不编号，光标移到它上面时最后一项的 ❯ 还留着。这种布局没有自由填写项。
+func TestClaudePreviewQuestion(t *testing.T) {
+	const layoutTabs = "←  ☐ 布局  ☐ 配色  ☐ 字号  ✔ Submit  →"
+	layout := func(cursor int) []Option {
+		options := []Option{{1, "单栏 (Recommended)", false, ""}, {2, "双栏", false, ""}, {3, "三栏", false, ""}, {4, "Chat about this", false, ""}}
+		options[cursor].Selected = true
+		return options
+	}
+	cases := []struct {
+		name, title, header string
+		lines               []string
+		options             []Option
+	}{
+		{"question-preview", "资料已经收到并整理好了（共12页，9个模块，约28张图）。首页原型想要哪种界面风格？", "界面风格", []string{"←  ☐ 界面风格  ☐ 页面长度  ☐ 字号  ✔ Submit  →"}, []Option{
+			{1, "卡片网格布局 (Recommended)", true, ""}, {2, "极简留白风", false, ""}, {3, "图文杂志风", false, ""}, {4, "Chat about this", false, ""},
+		}},
+		{"question-preview-first", "首页用哪种布局？", "布局", []string{layoutTabs}, layout(0)},
+		{"question-preview-chat", "首页用哪种布局？", "布局", []string{layoutTabs}, layout(3)},
+		{"question-preview-last", "配色用哪种？", "配色", []string{"←  ☒ 布局  ☐ 配色  ☐ 字号  ✔ Submit  →"}, []Option{
+			{1, "浅色", false, ""}, {2, "深色", false, ""}, {3, "跟随系统", false, ""}, {4, "高对比", true, ""}, {5, "Chat about this", false, ""},
+		}},
+		{"question-preview-single", "图标风格选哪种？", "图标", []string{"☐ 图标"}, []Option{
+			{1, "手绘风格图标，笔触粗细不一 (Recommended)", true, ""}, {2, "线性图标", false, ""}, {3, "面性图标", false, ""}, {4, "双色图标", false, ""}, {5, "Chat about this", false, ""},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := fixture(t, tc.name)
+			dialog := ParseDialog(text)
+			if dialog == nil {
+				t.Fatal("dialog not recognized")
+			}
+			if dialog.Kind != KindQuestion || dialog.Title != tc.title || !reflect.DeepEqual(dialog.Lines, tc.lines) || !dialog.Numbered || !dialog.Preview || dialog.FreeText || dialog.Multiple || dialog.Header != tc.header {
+				t.Fatalf("dialog=%+v", dialog)
+			}
+			if !reflect.DeepEqual(dialog.Options, tc.options) {
+				t.Fatalf("options=%+v", dialog.Options)
+			}
+			// 末项没有说明行也不是自由填写项。
+			if dialog.FreeIndex != 0 || dialog.ChatIndex != len(tc.options) {
+				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
+			}
+			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
+				t.Fatal("the send guard disagrees with the parser")
+			}
+			plain := ParseDialog(Plain(text))
+			if plain == nil || plain.Fingerprint != dialog.Fingerprint || plain.Selected() != dialog.Selected() || plain.ChatIndex != dialog.ChatIndex || !plain.Preview || plain.Header != "" {
+				t.Fatalf("plain text parsed differently: %+v", plain)
+			}
+		})
+	}
+	// 光标移动换掉了预览框的内容，指纹不变。
+	if first, chat := ParseDialog(fixture(t, "question-preview-first")), ParseDialog(fixture(t, "question-preview-chat")); first == nil || chat == nil || first.Fingerprint != chat.Fingerprint {
+		t.Fatal("moving the cursor changed the fingerprint")
+	}
+	// 按 n 写备注时方向键不移动光标、数字会打进备注：不出卡片，发送照样拦。
+	notes := fixture(t, "question-preview-notes")
+	if dialog := ParseDialog(notes); dialog != nil || !LooksLikeDialog(notes) {
+		t.Fatalf("notes being edited: %+v", dialog)
+	}
+}
+
 // 空闲与工作中的全屏画面（输入框、自定义状态栏、模式行、spinner 行）没有对话框，发送也不拦。
 func TestClaudeIdleAndWorkingScreensAreNotDialogs(t *testing.T) {
 	for _, name := range []string{"idle", "working-1", "working-2", "working-3", "working-4", "working-5", "working-6"} {

@@ -54,6 +54,8 @@ type Dialog struct {
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
 	// 标签的那一项），键入的文字进入对话框自己的输入框。
 	FreeText bool `json:"-"`
+	// Preview：带预览的提问框，数字键只移动光标，回车才选中。
+	Preview bool `json:"-"`
 	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
 	FreeIndex int `json:"free_index,omitempty"`
 	ChatIndex int `json:"chat_index,omitempty"`
@@ -178,7 +180,8 @@ const (
 //     （横线、边框、▔▔▔▔），如 Claude 的权限确认、Rewind、多题提问的确认页。
 //
 // Claude 计划批准框的页脚是 `ctrl+g to edit in … · …/plans/<名>.md`；全屏渲染画在画面最底下的
-// 会话名横线不算对话框的一部分。
+// 会话名横线不算对话框的一部分。Claude 带预览的提问框最底下是不编号的“Chat about this”，
+// 选项右边的预览框与备注提示不算选项（见 parsePreview）。
 //
 // 选项或页脚下方出现横线或提示符（输入框、Shell、Codex 的输入行）时不算：输入框里的草稿、
 // Codex 历史里回显的 `› 1. …`、Shell 输出都不会被当成对话框。认不出时调用方用 LooksLikeDialog
@@ -193,10 +196,15 @@ func ParseDialog(ansi string) *Dialog {
 		if len(region) == 0 {
 			return nil
 		}
-		if !hasNumberedCursor(region) {
+		dialog, preview := parsePreview(lines.raw[:len(region)])
+		switch {
+		case preview:
+			dialog = dialog.classify(false)
+		case !hasNumberedCursor(region):
 			return parseUnnumbered(region).classify(false)
+		default:
+			dialog = parseNumbered(region, false).classify(planFooter.MatchString(lines.plain[footer]))
 		}
-		dialog := parseNumbered(region, false).classify(planFooter.MatchString(lines.plain[footer]))
 		if dialog != nil && dialog.Kind == KindPlan {
 			dialog.pinPlan(region)
 		}
@@ -581,6 +589,151 @@ func parseUnnumbered(lines []string) *Dialog {
 	return build(lines, rows, false, false)
 }
 
+var (
+	// 带预览的提问框最底下不编号的“Chat about this”，光标在它上面时带 ❯。
+	previewChat = regexp.MustCompile(`^\s*(❯\s*)?Chat about this$`)
+	// 带预览的编号选项：标签的第一个词放不下时编号后面是空的，标签整个折到下一行。
+	previewOption = regexp.MustCompile(`^(\s*)(❯\s*)?(\d{1,2})\.(?:\s+(\S.*))?$`)
+	previewTop    = regexp.MustCompile(`^┌─+┐$`)
+	previewBottom = regexp.MustCompile(`^└─+┘$`)
+)
+
+// 预览框下的备注提示。按 n 写备注时它换成输入框，方向键不再移动光标、数字会打进备注。
+const previewNotes = "Notes: press n to add notes"
+
+// parsePreview 认带预览的提问框（Claude Code 2.1.311 实测）：选项右边是光标所在选项的预览框
+// `┌─┐ │ │ └─┘`，框下（选项比框高时和选项同一行）是备注提示；选项不显示说明，标签在左列里
+// 折行，续行比编号缩进更深；横线下的“Chat about this”不编号，光标移到它上面时最后一项的 ❯
+// 还留着。preview：画面底部是“Chat about this”、上方有预览框，其他解析不适用；布局对不上或
+// 正在写备注时 dialog 为 nil。raw 是选项区的原始行。
+func parsePreview(raw []string) (dialog *Dialog, preview bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	// 预览框所在的行可能以 │ 开头，不能去掉竖线。
+	lines := make([]string, len(raw))
+	for i, line := range raw {
+		lines[i] = strings.TrimRight(Plain(line), " \t")
+	}
+	chat := len(lines) - 1
+	chatMatch := previewChat.FindStringSubmatch(lines[chat])
+	if chatMatch == nil {
+		return nil, false
+	}
+	rule := chat - 1
+	for rule >= 0 && strings.TrimSpace(lines[rule]) == "" {
+		rule--
+	}
+	if rule < 0 || !isRule(lines[rule]) {
+		return nil, false
+	}
+	top := rule - 1
+	for top >= max(0, rule-maxScanLines) && !isEdge(lines[top]) {
+		top--
+	}
+	box, column := -1, 0
+	for i := top + 1; i < rule && box < 0; i++ {
+		if at := strings.LastIndex(lines[i], "┌"); at >= 0 && previewTop.MatchString(lines[i][at:]) && strings.HasSuffix(lines[i][:at], "  ") {
+			box, column = i, cells(lines[i][:at])
+			lines[i] = strings.TrimRight(lines[i][:at], " ")
+		}
+	}
+	if box < 0 {
+		return nil, false
+	}
+	bottom, notes := -1, 0
+	for i := box + 1; i < rule; i++ {
+		left, right, ok := cutCells(lines[i], column)
+		switch {
+		case !ok:
+			return nil, true
+		case bottom < 0 && previewBottom.MatchString(right):
+			bottom = i
+		case bottom < 0 && (utf8.RuneCountInString(right) < 2 || !strings.HasPrefix(right, "│") || !strings.HasSuffix(right, "│")):
+			return nil, true
+		case bottom >= 0 && right == previewNotes:
+			notes++
+		case bottom >= 0 && right != "":
+			return nil, true
+		}
+		lines[i] = strings.TrimRight(left, " ")
+	}
+	if bottom < 0 || notes != 1 {
+		return nil, true
+	}
+
+	last := rule - 1
+	for last > top && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	first := last
+	for first-1 > top && strings.TrimSpace(lines[first-1]) != "" {
+		first--
+	}
+	var rows []optionRow
+	numberColumn := 0
+	for i := first; i <= last; i++ {
+		if match := previewOption.FindStringSubmatch(lines[i]); match != nil {
+			index, _ := strconv.Atoi(match[3])
+			if index != len(rows)+1 {
+				return nil, true
+			}
+			rows = append(rows, optionRow{line: i, index: index, label: match[4], selected: match[2] != ""})
+			numberColumn = utf8.RuneCountInString(match[1] + match[2])
+			continue
+		}
+		if len(rows) == 0 || len(lines[i])-len(strings.TrimLeft(lines[i], " ")) <= numberColumn {
+			return nil, true
+		}
+		rows[len(rows)-1].label = joinLabel(rows[len(rows)-1].label, strings.TrimSpace(lines[i]))
+	}
+	if len(rows) < 2 || slices.ContainsFunc(rows, func(row optionRow) bool { return row.label == "" }) {
+		return nil, true
+	}
+	chatSelected, selected := chatMatch[1] != "", selectedCount(rows)
+	switch {
+	case chatSelected && (selected > 1 || selected == 1 && !rows[len(rows)-1].selected):
+		return nil, true
+	case chatSelected:
+		rows[len(rows)-1].selected = false
+	case selected != 1:
+		return nil, true
+	}
+	rows = append(rows, optionRow{line: chat, index: len(rows) + 1, label: "Chat about this", selected: chatSelected})
+	dialog = build(lines, rows, true, false)
+	dialog.Preview = true
+	return dialog, true
+}
+
+// cutCells 在第 n 列处把一行切成两段；全角字跨在这一列上时 ok 为 false。
+func cutCells(line string, n int) (left, right string, ok bool) {
+	col := 0
+	for i, r := range line {
+		if col >= n {
+			return line[:i], line[i:], col == n
+		}
+		col++
+		if wide(r) {
+			col++
+		}
+	}
+	return line, "", col <= n
+}
+
+// joinLabel 接上选项标签在左列里的折行：Ink 在空格处换行，只有比一行还长的词才硬折，
+// 中日韩文字之间的硬折不补空格。
+func joinLabel(head, tail string) string {
+	if head == "" {
+		return tail
+	}
+	last, _ := utf8.DecodeLastRuneInString(head)
+	first, _ := utf8.DecodeRuneInString(tail)
+	if wide(last) && wide(first) {
+		return head + tail
+	}
+	return head + " " + tail
+}
+
 // build 补上选项上方的说明：一直往上到对话框顶边（横线或边框）为止；找不到顶边时
 // 只取紧挨着选项的那一段，免得把上方 Agent 的回复当成说明。
 func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog {
@@ -675,8 +828,12 @@ func (d *Dialog) classify(plan bool) *Dialog {
 		d.FreeText = cursor >= 0 && slices.Contains(strings.Split(d.Options[cursor].Description, "\n"), "shift+tab to approve with this feedback")
 	case d.Numbered && last >= 2 && d.Options[last].Label == "Chat about this":
 		d.Kind = KindQuestion
-		d.FreeText = !d.Multiple && (freeLabel || (cursor == last-1 && d.Options[cursor].Description == ""))
 		d.ChatIndex = d.Options[last].Index
+		// 带预览的布局不显示说明，也没有自由填写项：末项没有说明行不说明它是输入框。
+		if d.Preview {
+			break
+		}
+		d.FreeText = !d.Multiple && (freeLabel || (cursor == last-1 && d.Options[cursor].Description == ""))
 		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) || (!d.Multiple && free.Description == "") {
 			d.FreeIndex = free.Index
 		}

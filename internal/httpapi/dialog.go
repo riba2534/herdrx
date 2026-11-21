@@ -103,8 +103,8 @@ func dialogKeys(dialog *screenparse.Dialog, index int) []string {
 		return nil
 	}
 	// 超过 9 个选项时数字键有歧义，一律走方向键。光标停在自由输入项上时数字会被打进输入框，
-	// 同样走方向键。
-	if dialog.Numbered && len(dialog.Options) <= 9 && !dialog.FreeText {
+	// 带预览的提问框里数字只移动光标，同样走方向键。
+	if dialog.Numbered && !dialog.Preview && len(dialog.Options) <= 9 && !dialog.FreeText {
 		return []string{strconv.Itoa(index)}
 	}
 	if current < 0 {

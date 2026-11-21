@@ -70,6 +70,14 @@ func TestDialogAnswerPressesTheRightKeysForClaudeDialogs(t *testing.T) {
 		{"plan-dialog", 3, `["3"]`},
 		{"trust", 2, `["Down","Enter"]`},
 		{"trust", 1, `["Enter"]`},
+		// 带预览的提问框里数字键只移动光标，一律从光标处用方向键移过去再回车；不编号的“Chat about
+		// this”在最后一项下面，光标在它上面时往上一格回到最后一项。
+		{"question-preview", 2, `["Down","Enter"]`},
+		{"question-preview", 4, `["Down","Down","Down","Enter"]`},
+		{"question-preview-chat", 1, `["Up","Up","Up","Enter"]`},
+		{"question-preview-chat", 4, `["Enter"]`},
+		{"question-preview-last", 4, `["Enter"]`},
+		{"question-preview-single", 5, `["Down","Down","Down","Down","Enter"]`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.screen+"/"+strconv.Itoa(tc.option), func(t *testing.T) {
@@ -94,7 +102,7 @@ func TestPromptGuardOnClaudeDialogs(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"question-multi", "question-multi-step2", "question-multi-submit", "plan-dialog", "trust"} {
+	for _, name := range []string{"question-multi", "question-multi-step2", "question-multi-submit", "plan-dialog", "trust", "question-preview", "question-preview-last", "question-preview-chat"} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			f := newPromptFixture(t, claudeScreen(t, name))
 			result := f.prompt(t, map[string]any{"text": "1", "submit": true, "client_msg_id": "m1", "force": true}, 409)
