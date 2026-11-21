@@ -105,12 +105,14 @@ describe('TaskListPage', () => {
     expect(api.wake).not.toHaveBeenCalled()
   })
 
-  it('lists pending and working sessions flat in server order on the pending view', async () => {
+  it('splits the pending view into needs-you and working sections in server order', async () => {
     await renderPage()
     fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: /待处理/ }))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('待处理')
-    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
-    expect(screen.getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['跑发布', '修登录', 'reviewer'])
+    expect(groupTitles()).toEqual(['需要你处理2', '工作中1'])
+    expect(within(group(/^需要你处理/)).getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['跑发布', '修登录'])
+    expect(within(group(/^工作中/)).getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['reviewer'])
+    expect(screen.queryByRole('button', { name: /^需要你处理/ })).not.toBeInTheDocument()
     // 不分组时行里写全主机、工作区和目录。
     expect(screen.getByText('构建机 · 发布 · herdrx')).toBeInTheDocument()
     expect(row('reviewer').querySelector('small')?.textContent).toBe('开发机 · herdrx')

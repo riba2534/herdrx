@@ -29,3 +29,8 @@ export function withSeenRounds(snapshot: Snapshot, markers: readonly SeenRounds[
 export function overviewStatus(agent: Pick<AgentOverviewItem, 'agent_status' | 'attention'>): AgentStatus {
   return agent.agent_status === 'done' && agent.attention === 'seen' ? 'idle' : agent.agent_status
 }
+
+// needsAttention is the set the server's attention_count counts, so lists and badges agree.
+export function needsAttention(agent: Pick<AgentOverviewItem, 'attention'>) {
+  return agent.attention === 'needs_you' || agent.attention === 'unseen_done'
+}

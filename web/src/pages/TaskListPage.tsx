@@ -5,7 +5,7 @@ import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { useConfirm } from '../components/useConfirm'
 import { Button, EmptyState, StatusDot } from '../components/ui'
-import { overviewStatus } from '../lib/agentStatus'
+import { needsAttention, overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { hibernationBadge, useClosedSession } from '../lib/hibernation'
@@ -49,7 +49,6 @@ function lastPathSegment(path?: string) {
 }
 
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
-const pendingOrWorking = (agent: AgentOverviewItem) => agent.attention === 'needs_you' || agent.attention === 'unseen_done' || agent.attention === 'working'
 // 主机列表和任务列表都是顶层页：互相切换时换掉当前页，系统返回不会在两页之间来回跳。
 const toHosts = () => navigate('/', { replace: true })
 
@@ -113,6 +112,15 @@ function TaskGroup({ id, title, detail, tasks, showHost, collapsed = false, onTo
       <ChevronRight className="task-group-chevron" size={14} aria-hidden="true"/><Folder size={14} aria-hidden="true"/><span className="task-group-name">{title}</span>{detail && <small>{detail}</small>}<span className="task-count">{tasks.length}</span>
     </button></h2>
     {!collapsed && list}
+  </section>
+}
+
+/** 不按工作区分的一段：段头不折叠，行里写全位置。 */
+function TaskSection({ id, title, tasks, showHost, onOpen, onMenu }: { id: string; title: string; tasks: Task[]; showHost: boolean; onOpen: (task: Task) => void; onMenu: (task: Task, point: { x: number; y: number }) => void }) {
+  if (tasks.length === 0) return null
+  return <section className="task-group" aria-labelledby={id}>
+    <h2 id={id}>{title}<span className="task-count">{tasks.length}</span></h2>
+    <TaskGroup id={`${id}-list`} tasks={tasks} showHost={showHost} onOpen={onOpen} onMenu={onMenu}/>
   </section>
 }
 
@@ -228,10 +236,14 @@ export function TaskListPage() {
       ? <TaskGroup id="tasks-terminals" tasks={terminals} {...rowProps}/>
       : <EmptyState icon={<SquareTerminal size={32}/>} title="没有普通终端" detail="没有运行 Agent 的终端会列在这里。"/>
   } else if (filter.view === 'pending') {
-    // 不分组，沿用服务端顺序：需要你、完成未看在前，工作中在后，各自最后活跃在前。
-    const pending = asTasks(agents.filter(pendingOrWorking))
-    content = pending.length
-      ? <TaskGroup id="tasks-pending" tasks={pending} {...rowProps}/>
+    // 段内沿用服务端顺序：等待确认在完成未看前面，同类最后活跃在前。
+    const attention = asTasks(agents.filter(needsAttention))
+    const working = asTasks(agents.filter((agent) => agent.attention === 'working'))
+    content = attention.length || working.length
+      ? <>
+        <TaskSection id="tasks-attention" title="需要你处理" tasks={attention} {...rowProps}/>
+        <TaskSection id="tasks-working" title="工作中" tasks={working} {...rowProps}/>
+      </>
       : <EmptyState icon={<Inbox size={32}/>} title="没有待处理或工作中的会话" detail="需要你确认、已完成未看和正在工作的会话会出现在这里。"/>
   } else {
     content = <>

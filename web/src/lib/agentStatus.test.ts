@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { overviewStatus, withSeenRounds } from './agentStatus'
-import type { AgentStatus, Snapshot } from '../types'
+import { needsAttention, overviewStatus, withSeenRounds } from './agentStatus'
+import type { AgentAttention, AgentStatus, Snapshot } from '../types'
 
 const pane = (pane_id: string, tab_id: string, agent_status: AgentStatus) => ({ pane_id, workspace_id: tab_id.split(':')[0], tab_id, terminal_id: `term-${pane_id}`, agent_status, focused: false, revision: 1 })
 const agent = (pane_id: string, tab_id: string, agent_status: AgentStatus, state_change_seq?: number) => ({ agent: 'claude', agent_status, pane_id, workspace_id: tab_id.split(':')[0], tab_id, focused: false, state_change_seq })
@@ -57,5 +57,12 @@ describe('overviewStatus', () => {
     expect(overviewStatus({ agent_status: 'done', attention: 'seen' })).toBe('idle')
     expect(overviewStatus({ agent_status: 'done', attention: 'unseen_done' })).toBe('done')
     expect(overviewStatus({ agent_status: 'blocked', attention: 'needs_you' })).toBe('blocked')
+  })
+})
+
+describe('needsAttention', () => {
+  it('counts the same states as the server attention_count', () => {
+    const states: AgentAttention[] = ['needs_you', 'unseen_done', 'working', 'seen', 'unknown']
+    expect(states.filter((attention) => needsAttention({ attention }))).toEqual(['needs_you', 'unseen_done'])
   })
 })
