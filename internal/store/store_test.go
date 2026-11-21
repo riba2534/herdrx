@@ -4,7 +4,58 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
+
+func TestDeleteEnrolledTailcatHostRemovesItsCredential(t *testing.T) {
+	dataStore, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataStore.Close()
+	ctx := context.Background()
+	if err := dataStore.CreateUser(ctx, User{ID: "usr_a", Email: "a@example.test", PasswordHash: "hash", DisplayName: "A", Role: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	enroll := func(task, credential, agent string) {
+		t.Helper()
+		if err := dataStore.CreateEnrollmentStart(ctx, EnrollmentTask{ID: task, OwnerID: "usr_a", AgentID: agent, CredentialID: credential, Phase: "pending", ClaimToken: "claim-" + task},
+			Credential{ID: credential, OwnerID: "usr_a", Kind: "tailcat", Ciphertext: []byte("sealed")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enroll("task_host", "cred_host", "agent_host")
+	if err := dataStore.SavePrepared(ctx, "usr_a", "task_host", "claim-task_host", "binding", "challenge", []byte("addr"), time.Now().Add(time.Hour), []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := dataStore.MarkCommitting(ctx, "usr_a", "task_host", "claim-task_host"); err != nil {
+		t.Fatal(err)
+	}
+	host := Host{ID: "hst_tailcat", OwnerID: "usr_a", Name: "Tailcat", Transport: "tailcat", Port: 22, AuthMethod: "tailcat", CredentialID: "cred_host", RootSSHFingerprint: "fp"}
+	if err := dataStore.FinalizeActive(ctx, "usr_a", "task_host", "claim-task_host", host, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	enroll("task_other", "cred_other", "agent_other")
+
+	if err := dataStore.DeleteHost(ctx, "usr_a", host.ID); err != nil {
+		t.Fatalf("delete enrolled host: %v", err)
+	}
+	if _, err := dataStore.HostByID(ctx, "usr_a", host.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("host survived: %v", err)
+	}
+	if _, err := dataStore.CredentialByID(ctx, "usr_a", "cred_host"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("credential left without a host: %v", err)
+	}
+	if _, err := dataStore.EnrollmentByID(ctx, "usr_a", "task_host"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("enrollment of the deleted host survived: %v", err)
+	}
+	if task, err := dataStore.EnrollmentByID(ctx, "usr_a", "task_other"); err != nil || task.Phase != "pending" {
+		t.Fatalf("unrelated enrollment changed: %+v %v", task, err)
+	}
+	if _, err := dataStore.CredentialByID(ctx, "usr_a", "cred_other"); err != nil {
+		t.Fatalf("unrelated credential removed: %v", err)
+	}
+}
 
 func TestHostQueriesAreTenantScoped(t *testing.T) {
 	dataStore, err := Open(t.TempDir())
