@@ -208,6 +208,15 @@ describe('TaskListPage', () => {
     await waitFor(() => expect(callHost).toHaveBeenCalledWith('h1', 'pane.close', { pane_id: 'w1:p1' }))
   })
 
+  it('leaves the rename box empty for a session without a name, with the automatic title as the hint', async () => {
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '重命名' }))
+    const input = within(screen.getByRole('dialog', { name: '重命名' })).getByLabelText('名称')
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('placeholder', '整理文档')
+  })
+
   it('explains a failed action without leaving the list', async () => {
     vi.mocked(callHost).mockRejectedValue(new Error('主机暂时不可用，请打开这台主机查看连接状态'))
     await renderPage()

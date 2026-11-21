@@ -882,7 +882,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
   // Web UI 模式的会话菜单：侧栏行、标题栏的 ⋮ 和手机的底部面板共用。
   const paneKind = (pane: Pane) => snapshot?.agents.some((agent) => agent.pane_id === pane.pane_id) ? '会话' : '终端'
-  const renameSession = (pane: Pane) => openPrompt({ title: `重命名${paneKind(pane)}`, label: '名称', value: pane.label || paneTitle(pane), submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
+  const renameSession = (pane: Pane) => openPrompt({ title: `重命名${paneKind(pane)}`, label: '名称', value: pane.label || '', placeholder: paneTitle({ ...pane, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
   const sessionStatusLabel = (pane: Pick<Pane, 'pane_id' | 'agent_status'>) => sessionStatusText(paneHibernation(hibernation, pane.pane_id), pane.agent_status)
 
   const sessionItems = (pane: Pane): ContextMenuItem[] => {

@@ -182,7 +182,7 @@ export function TaskListPage() {
     const { item } = task
     const items: ContextMenuItem[] = [
       { id: 'open', label: '打开', icon: task.kind === 'agent' ? <MessageSquare size={15}/> : <SquareTerminal size={15}/>, onSelect: () => open(task) },
-      { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || overviewTitle(item), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
+      { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || '', placeholder: overviewTitle({ ...item, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
     ]
     if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
     items.push(

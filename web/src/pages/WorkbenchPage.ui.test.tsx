@@ -252,6 +252,8 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话，点击重命名' }))
     const prompt = screen.getByRole('dialog', { name: '重命名会话' })
+    expect(within(prompt).getByLabelText('名称')).toHaveValue('Claude 会话')
+    expect(within(prompt).getByLabelText('名称')).toHaveAttribute('placeholder', 'claude')
     fireEvent.change(within(prompt).getByLabelText('名称'), { target: { value: '修登录' } })
     fireEvent.click(within(prompt).getByRole('button', { name: '保存' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'p1', label: '修登录' }))
