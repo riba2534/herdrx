@@ -297,7 +297,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
         <Button className="tool-button" aria-label={terminalLabel} data-tooltip={terminalHint} onClick={onSwitchToTerminal}><SquareTerminal size={14}/></Button>
       </span>
     </header>}
-    {(!consoleVariant || !bound) && <p className="chat-notice" role="note">
+    {(!consoleVariant || (!bound && !pending)) && <p className="chat-notice" role="note">
       <MessageSquare size={13} aria-hidden="true"/>
       <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : pending ? '会话由 Herdr 上报，写下第一条记录后自动打开。' : bound ?'所选会话只用于读取，输入不会写入它。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
     </p>}

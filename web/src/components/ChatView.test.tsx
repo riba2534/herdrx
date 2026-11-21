@@ -904,6 +904,13 @@ describe('console variant', () => {
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
   })
 
+  it('shows only the waiting state while the reported session has no records yet', async () => {
+    transcriptServer(sequence({ supported: true, agent: 'claude', reason: 'session_pending', candidates: [], messages: [] }))
+    render(<ChatView {...props({ variant: 'console' })}/>)
+    expect(await screen.findByText('这个会话还没有记录')).toBeVisible()
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('defaults to the pane variant for existing callers, without the console status bar or cards', async () => {
     transcriptServer(sequence(candidatesPage))
     const client = createClient()
