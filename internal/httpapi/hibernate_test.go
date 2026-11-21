@@ -1158,6 +1158,57 @@ func TestAResumeInTheTerminalIsAuditedAsAWake(t *testing.T) {
 	}
 }
 
+func TestAnotherSessionInThePaneIsNotCountedAsAResume(t *testing.T) {
+	const other = "9b1f2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"
+	for _, test := range []struct {
+		name     string
+		reported string // Herdr 上报的会话编号，空表示没报
+		argv     []string
+		replaced bool
+	}{
+		{"herdr reports it", other, []string{"claude"}, true},
+		{"the command line carries it", "", []string{"claude", "--session-id", other}, true},
+		{"neither knows", "", []string{"claude", "--resume", "--model"}, false},
+		{"the command line resumes the recorded one", other, []string{"claude", "--resume", hibernateTestSession}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newHibernateFixture(t, "")
+			ctx := context.Background()
+			f.endpoint.argv, f.endpoint.snapshot.Panes[0].AgentSession = test.argv, nil
+			if test.reported != "" {
+				f.endpoint.snapshot.Panes[0].AgentSession = &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: test.reported}
+			}
+			putResumedHibernation(t, f.db, f.host.ID)
+			row, err := f.row(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, _ := f.endpoint.Snapshot(ctx)
+			if f.api.reconcileHibernation(ctx, f.owner, f.endpoint, snapshot, nil, row) {
+				t.Fatal("kept the row of a pane running Claude")
+			}
+			wakes, err := f.db.ListAudit(ctx, store.AuditFilter{Page: store.Page{Limit: 20}, Action: "agent.wake"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hibernations := f.audits(t)
+			if !test.replaced {
+				if len(wakes) != 1 || len(hibernations) != 0 {
+					t.Fatalf("wakes %+v, hibernations %+v", wakes, hibernations)
+				}
+				return
+			}
+			var details map[string]any
+			if len(hibernations) == 1 {
+				_ = json.Unmarshal(hibernations[0].Details, &details)
+			}
+			if want := map[string]any{"pane_id": "w1:p2", "session_id": hibernateTestSession, "new_session_id": other, "result": "replaced"}; len(wakes) != 0 || !reflect.DeepEqual(details, want) {
+				t.Fatalf("wakes %+v, hibernations %+v", wakes, hibernations)
+			}
+		})
+	}
+}
+
 func TestHibernationSettingsAndKeepAwakeAreOwnerScoped(t *testing.T) {
 	f := newHibernateFixture(t, "")
 	settingsURL := f.url("session-host", "/hibernation")
@@ -1216,6 +1267,7 @@ func TestSessionHibernationsComeFromTheAudit(t *testing.T) {
 		{"transcript.opened", f.host.ID, `{"session_id":"` + hibernateTestSession + `"}`},
 		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"wake_failed"}`},
 		{"agent.wake", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"awake"}`},
+		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","new_session_id":"another-session","result":"replaced"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"exit_timeout"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"pane_closed"}`},
 		{"agent.hibernate", f.host.ID, `{"session_id":"` + hibernateTestSession + `","result":"failed","error_code":"escape_unknown"}`},

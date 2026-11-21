@@ -455,6 +455,26 @@ func hibernationSessionID(pane herdr.Pane, agent herdr.Agent) string {
 	return value
 }
 
+// replacingSession 是 pane 里新起的别的会话的编号，只用已经读到的 Herdr 上报和 argv。
+// 和 runsSession 一样，有一处是 recorded 就算原来的会话；都认不出时为空。
+func replacingSession(pane herdr.Pane, agent *herdr.Agent, process paneProcess, recorded string) string {
+	var evidence herdr.Agent
+	if agent != nil {
+		evidence = *agent
+	}
+	created, resumed, _, _ := claudeLaunchFlags(process.argv)
+	replacing := ""
+	for _, id := range []string{hibernationSessionID(pane, evidence), created, resumed} {
+		if id == recorded {
+			return ""
+		}
+		if parsed, err := uuid.Parse(id); replacing == "" && err == nil && parsed.String() == id {
+			replacing = id
+		}
+	}
+	return replacing
+}
+
 // hibernationLaunch 是恢复会话要用的启动方式。known 为 false 时启动器未知，恢复时用 claude。
 // 两个免授权开关取自 argv（alias 正文里的也算）。
 type hibernationLaunch struct {
@@ -862,14 +882,13 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 	if err != nil || !current.UpdatedAt.Equal(row.UpdatedAt) {
 		return true
 	}
-	running := false
+	var process paneProcess
 	if pane != nil && (agent != nil || pane.Agent != "") {
-		process, err := readPaneProcess(ctx, endpoint, row.PaneID)
-		if err != nil {
+		if process, err = readPaneProcess(ctx, endpoint, row.PaneID); err != nil {
 			return true
 		}
-		running = process.claudeRunning()
 	}
+	running := process.claudeRunning()
 	gap := hibernationRestoreGap(previous, snapshot, current)
 	next, action := hibernationNext(current, pane, agent, running, gap == "", time.Now())
 	switch action {
@@ -883,9 +902,15 @@ func (a *API) reconcileHibernation(ctx context.Context, ownerID string, endpoint
 			a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
 		}
 		// 在终端里手动恢复的也算一次恢复，和网页唤醒一起进成功率。failed 的 Claude 没离开过，hibernating 的还没退完。
+		// 同一 pane 新起了别的会话和 superseded 一样只记一笔，不进成功率；认不出新会话的编号时照恢复算。
 		if running && current.State != store.HibernationHibernating && current.State != store.HibernationFailed {
-			encoded, _ := json.Marshal(wakeAuditDetails(current, false, wakeReply{result: "resumed_in_terminal"}))
-			a.store.Audit(ctx, ownerID, "agent.wake", "host", current.HostID, "", string(encoded))
+			if replacing := replacingSession(*pane, agent, process, current.SessionID); replacing != "" {
+				encoded, _ := json.Marshal(map[string]any{"pane_id": current.PaneID, "session_id": current.SessionID, "new_session_id": replacing, "result": "replaced"})
+				a.store.Audit(ctx, ownerID, "agent.hibernate", "host", current.HostID, "", string(encoded))
+			} else {
+				encoded, _ := json.Marshal(wakeAuditDetails(current, false, wakeReply{result: "resumed_in_terminal"}))
+				a.store.Audit(ctx, ownerID, "agent.wake", "host", current.HostID, "", string(encoded))
+			}
 		}
 		return false
 	case hibernationPut, hibernationUnbind:
