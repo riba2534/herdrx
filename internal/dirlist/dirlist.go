@@ -328,5 +328,6 @@ sys.stdout.write(json.dumps(listing()))
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.
 // Base64 has no quote or shell syntax, so one pair of single quotes is enough.
-var SSHCommand = "python3 -c 'import base64;exec(base64.b64decode(\"" +
+// -B: no bytecode cache, which Apple's python3 writes under the user's ~/Library.
+var SSHCommand = "python3 -B -c 'import base64;exec(base64.b64decode(\"" +
 	base64.StdEncoding.EncodeToString([]byte(pythonReader)) + "\").decode())'"

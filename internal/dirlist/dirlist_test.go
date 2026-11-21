@@ -116,9 +116,8 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")
 	}
+	// The reader must leave the home as it was: Apple's python3 would otherwise cache bytecode under ~/Library.
 	home := tree(t)
-	// Apple's python3 caches bytecode under $HOME/Library, adding a directory to this fresh home.
-	t.Setenv("PYTHONDONTWRITEBYTECODE", "1")
 	requests := []string{
 		``, `{}`, `null`, `{"path":"~"}`, `{"path":"~/link"}`, `{"path":"","hidden":true}`,
 		`{"path":"` + home + `/proj a"}`, `{"path":"` + home + `/missing"}`, `{"path":"` + home + `/notes.txt"}`,
@@ -133,7 +132,7 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 }
 
 func TestSSHCommandIsOneQuotedWord(t *testing.T) {
-	inner := strings.TrimSuffix(strings.TrimPrefix(SSHCommand, "python3 -c '"), "'")
+	inner := strings.TrimSuffix(strings.TrimPrefix(SSHCommand, "python3 -B -c '"), "'")
 	if strings.ContainsAny(inner, "'$`\\") {
 		t.Fatal("the base64 command carries shell syntax")
 	}
