@@ -415,6 +415,39 @@ func TestVerifiedOpenIsAuditedWithoutASessionQuery(t *testing.T) {
 	}
 }
 
+// 对话视图每 2 秒按游标续读一次，开着的会话不能每次续读都记一条 opened。
+func TestTranscriptFollowUpReadsAreNotAuditedAsOpens(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", ""),
+		page: herdr.TranscriptPage{
+			Supported: true, Agent: agentlog.AgentClaude, SessionID: "sess-1", Binding: herdr.ChatBindingVerified, Session: "candidate-token",
+			Messages: []agentlog.Record{{ID: "u-1", Role: agentlog.RoleUser, Blocks: []agentlog.Block{{Type: agentlog.BlockText, Text: "正文"}}}},
+		},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+	countOpened := func() int {
+		opened, err := fixture.db.ListAudit(context.Background(), store.AuditFilter{Action: "transcript.opened"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(opened)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	endpoint.page.Binding = herdr.ChatBindingSelected
+	for range 3 {
+		requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token&cursor=next-1"), "", nil, 200)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token&before=earlier-1"), "", nil, 200)
+	if got := countOpened(); got != 1 {
+		t.Fatalf("opened audits after follow-up reads = %d", got)
+	}
+	// 用户选中或刷新一个会话是一次新的打开。
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token"), "", nil, 200)
+	if got := countOpened(); got != 2 {
+		t.Fatalf("opened audits after a new open = %d", got)
+	}
+}
+
 // 响应必须 no-store：会话正文不得被任何中间层缓存。
 func TestTranscriptResponseIsNotCacheable(t *testing.T) {
 	endpoint := &transcriptTestEndpoint{

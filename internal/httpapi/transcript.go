@@ -191,7 +191,7 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 		}
 	}
 
-	a.recordTranscriptAccess(request, host, page, paneID, read.Session != "", detail)
+	a.recordTranscriptAccess(request, host, page, paneID, read, detail)
 	writer.Header().Set("Cache-Control", "no-store")
 	writeJSON(writer, http.StatusOK, transcriptResponse{
 		Supported:      page.Supported,
@@ -216,14 +216,16 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 //
 // 审计只记身份（pane / agent / session id）与失败原因，**绝不写任何正文**，
 // 所以审计表不会变成第二份会话内容副本。
-func (a *API) recordTranscriptAccess(request *http.Request, host store.Host, page herdr.TranscriptPage, paneID string, requested bool, detail string) {
+func (a *API) recordTranscriptAccess(request *http.Request, host store.Host, page herdr.TranscriptPage, paneID string, read herdr.TranscriptRequest, detail string) {
+	// 带游标的是已打开会话的续读（轮询、加载更早），不算又打开一次。
+	opening := read.Cursor == "" && read.Before == ""
 	switch {
 	case page.Reason == herdr.ChatReasonReadDenied:
 		a.audit(request, "transcript.denied", "host", host.ID, map[string]any{"pane_id": paneID, "agent": page.Agent})
 	case page.Reason == herdr.ChatReasonUnsupportedTransport:
 		// 诊断文本是「远端缺 python3」这类可执行信息，只进审计与日志，不进冻结的响应字段。
 		a.audit(request, "transcript.unavailable", "host", host.ID, map[string]any{"pane_id": paneID, "transport": host.Transport, "detail": detail})
-	case page.Binding == herdr.ChatBindingVerified || (page.Binding == herdr.ChatBindingSelected && requested):
+	case opening && (page.Binding == herdr.ChatBindingVerified || (page.Binding == herdr.ChatBindingSelected && read.Session != "")):
 		a.audit(request, "transcript.opened", "host", host.ID, map[string]any{
 			"pane_id":    paneID,
 			"agent":      page.Agent,
