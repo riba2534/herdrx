@@ -573,11 +573,9 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 /* Margin, not padding: a scroll container paints overflowing text into its padding, which would put terminal text under a landscape notch. */
 .workbench-compact .terminal-viewport { margin-left: env(safe-area-inset-left); margin-right: env(safe-area-inset-right); }
 .workbench-compact .pane-display { right: calc(2px + env(safe-area-inset-right)); }
-/* 手机顶栏的视图开关：只保留滑块和 Chat 字样，整块仍是 44 px 的触控目标。 */
+/* 手机顶栏的视图开关只留滑块，宽度让给工作区名；整块仍是 44 px 的触控目标。 */
 .mobile-topbar > .mobile-view-toggle { flex: 0 0 auto; padding: 0 6px; border-radius: 0; }
-.mobile-topbar > .mobile-view-toggle .pane-view-toggle-label-terminal { display: none; }
-/* 顶栏还要放模式开关：窄于 390px 时视图开关只留滑块。 */
-@media (max-width: 389px) { .mobile-topbar > .mobile-view-toggle .pane-view-toggle-label { display: none; } }
+.mobile-topbar > .mobile-view-toggle .pane-view-toggle-label { display: none; }
 /* 软键盘盖住 Home 指示条时，底部安全区留白只会挤掉终端行数。 */
 .workbench-keyboard .workbench-dock, .workbench-keyboard .chat-compose { padding-bottom: 0; }
 .workbench-compact .history-navigation .tool-button { min-height: 44px; min-width: 60px; }

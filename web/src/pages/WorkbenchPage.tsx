@@ -1335,7 +1335,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         <StatusDot status={activePane?.agent_status || 'unknown'}/>
         <span><strong>{activeWorkspace?.label || '工作区'}</strong><small>{host?.name || '连接中…'} · {activeTab?.label || '终端'}{(panes?.length || 0) > 1 ? ` · ${activePane ? paneTitle(activePane) : `${(panes?.findIndex((pane) => pane.pane_id === paneID) || 0) + 1}/${panes?.length}`}` : ''}</small></span>
       </button>
-      <div className={`connection connection-${connection}`} aria-label={connectionLabel(connection)} data-tooltip={connectionLabel(connection)}><span/><span>{connectionLabel(connection)}</span></div>
+      {/* 连上是常态，这时把宽度留给工作区名。 */}
+      {connection !== 'ready' && <div className={`connection connection-${connection}`} aria-label={connectionLabel(connection)} data-tooltip={connectionLabel(connection)}><span/><span>{connectionLabel(connection)}</span></div>}
       <ModeSwitch mode={mode} onChange={switchMode}/>
       {paneID && <PaneViewToggle className="mobile-view-toggle" mode={paneModeFor(paneID)} onChange={(mode) => togglePaneMode(paneID, mode)}/>}
       {mobileTerminalButtons}

@@ -155,6 +155,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     state.snapshot = next
     for (const ws of sockets) ws.send(JSON.stringify({ t: 'snapshot', snapshot: next }))
   }
+  const conn = (value) => { for (const ws of sockets) ws.send(JSON.stringify({ t: 'conn', state: value })) }
   await page.routeWebSocket('**/api/hosts/*/ws', (ws) => {
     sockets.push(ws)
     let streams = 0, gen = 0
@@ -189,7 +190,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     })
   })
   await page.goto(`${base}${path}`)
-  return { context, page, messages, errors, prompts, sessions, push, answers: state.answers }
+  return { context, page, messages, errors, prompts, sessions, push, conn, answers: state.answers }
 }
 
 async function withFixture(browser, options, settings, body) {
@@ -463,21 +464,54 @@ async function phone(browser, name) {
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
     })
   }
-  // 手机 Shell：顶栏的任务入口占了原来设置按钮的 44px，位置按钮不变窄，设置从切换面板打开。
-  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell` }, async ({ page }) => {
+  // 手机 Shell：顶栏的任务入口占了原来设置按钮的 44px，设置从切换面板打开；视图开关只留滑块，
+  // 连接指示只在没连上时出现，宽度留给工作区名。
+  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell` }, async ({ page, push, conn }) => {
     const topbar = page.getByRole('banner', { name: '工作台导航' })
+    const indicator = topbar.getByLabel(/^(连接中|已连接|连接受限|已断开)$/)
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
+    const snapshot = initialSnapshot()
+    push({ ...snapshot, workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, label: '测试工作区' })) })
+    await expect(topbar.locator('.mobile-location strong')).toHaveText('测试工作区')
     await expect(topbar.getByRole('radiogroup', { name: '工作台模式' })).toBeVisible()
     assert.equal(await topbar.getByRole('button', { name: '工作台设置' }).count(), 0, `${name}: the phone Shell top bar has no settings button`)
-    for (const width of [390, 360]) {
-      await page.setViewportSize({ width, height: 780 })
-      await expectFits(page, `${name} phone ${width} shell`)
-      assert.equal(Math.round((await topbar.getByRole('link', { name: '任务' }).boundingBox()).width), 44, `${name}: the task link must take the 44px of the settings button it replaces`)
-      const nameWidth = await topbar.locator('.mobile-location strong').evaluate((node) => node.getBoundingClientRect().width)
-      // 至少放得下一个字符加省略号。
-      assert.ok(nameWidth >= 16, `${name}: the truncated workspace name must stay visible at ${width}px, got ${nameWidth}px`)
-      await screenshot(page, `${name}-phone-${width}-shell`)
+    const names = {}
+    for (const connected of [true, false]) {
+      conn(connected ? 'ready' : 'degraded')
+      await expect(indicator).toHaveCount(connected ? 0 : 1)
+      for (const width of [390, 360]) {
+        await page.setViewportSize({ width, height: 780 })
+        await expectFits(page, `${name} phone ${width} shell ${connected ? 'connected' : 'disconnected'}`)
+        assert.equal(Math.round((await topbar.getByRole('link', { name: '任务' }).boundingBox()).width), 44, `${name}: the task link must take the 44px of the settings button it replaces`)
+        assert.equal(Math.round((await topbar.getByRole('switch', { name: '对话视图' }).boundingBox()).width), 44, `${name}: the view switch must show no label at ${width}px`)
+        // 名字的宽度，以及省略号之前完整露出的字数。
+        names[`${width} ${connected}`] = await topbar.locator('.mobile-location strong').evaluate((node) => {
+          const box = node.getBoundingClientRect()
+          if (node.scrollWidth <= node.clientWidth) return { width: box.width, shown: node.textContent.length }
+          const probe = Object.assign(document.createElement('span'), { textContent: '…' })
+          probe.style.font = getComputedStyle(node).font
+          document.body.append(probe)
+          const limit = box.right - probe.getBoundingClientRect().width
+          probe.remove()
+          const range = document.createRange()
+          let shown = 0
+          for (; shown < node.firstChild.length; shown++) {
+            range.setStart(node.firstChild, shown)
+            range.setEnd(node.firstChild, shown + 1)
+            if (range.getBoundingClientRect().right > limit + 0.5) break
+          }
+          return { width: box.width, shown }
+        })
+        // 不比任务入口替换设置按钮之前窄。
+        assert.ok(names[`${width} ${connected}`].width >= 16, `${name}: the truncated workspace name must stay visible at ${width}px, got ${names[`${width} ${connected}`].width}px`)
+        await screenshot(page, `${name}-phone-${width}-shell${connected ? '' : '-disconnected'}`)
+      }
     }
+    // 连接指示 21px，位置按钮里的状态点会跟着缩一点。
+    for (const width of [390, 360]) assert.ok(names[`${width} true`].width >= names[`${width} false`].width + 15,`${name}: the space of the hidden connection indicator must go to the workspace name at ${width}px`)
+    console.log(`${name}: phone Shell shows ${[390, 360].map((width) => `${names[`${width} true`].shown}/${names[`${width} false`].shown} at ${width}px`).join(', ')} of 测试工作区 (connected/disconnected)`)
+    conn('ready')
+    await expect(indicator).toHaveCount(0)
     await topbar.getByRole('button', { name: '切换工作区或终端' }).click()
     await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
     await expect(page.getByRole('dialog', { name: '工作台设置' })).toBeVisible()

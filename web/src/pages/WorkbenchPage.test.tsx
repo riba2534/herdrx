@@ -692,7 +692,7 @@ describe('workbench tab and mobile status', () => {
     expect(within(tabbar).getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows mobile connection and pane chips when multiple panes exist', async () => {
+  it('shows mobile pane chips when multiple panes exist', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     snapshot.panes = [
       { pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term1', agent_status: 'working', focused: true, revision: 1, label: '前端' },
@@ -708,7 +708,8 @@ describe('workbench tab and mobile status', () => {
     }]
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('navigation', { name: '切换终端' })).toBeInTheDocument()
-    expect(screen.getByLabelText('已连接')).toBeInTheDocument()
+    // 连上是常态，手机顶栏不显示连接指示。
+    expect(screen.queryByLabelText('已连接')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /审查/ }))
     expect(screen.getByRole('button', { name: /审查/ })).toHaveAttribute('aria-pressed', 'true')
   })

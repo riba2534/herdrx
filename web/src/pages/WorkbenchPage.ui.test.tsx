@@ -12,7 +12,7 @@ import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessa
 import { resetWakesForTest } from '../lib/wake'
 import { rememberDirectory } from '../components/workbench-ui/DirectoryField'
 
-const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void> }))
+const { call, snapshotListeners, stateListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void>, stateListeners: [] as Array<(state: string) => void> }))
 let snapshot: Snapshot
 
 vi.mock('../lib/workbench', () => ({
@@ -24,7 +24,11 @@ vi.mock('../lib/workbench', () => ({
       handler(snapshot, {})
       return () => { snapshotListeners.splice(snapshotListeners.indexOf(handler), 1) }
     }
-    onState(handler: (state: string) => void) { handler('ready'); return () => {} }
+    onState(handler: (state: string) => void) {
+      stateListeners.push(handler)
+      handler('ready')
+      return () => { stateListeners.splice(stateListeners.indexOf(handler), 1) }
+    }
     onEpoch() { return () => {} }
     connect() {}
     retryNow() {}
@@ -80,6 +84,10 @@ function publish(next: Snapshot) {
   act(() => snapshotListeners.forEach((listener) => listener(next, {})))
 }
 
+function setConnection(state: string) {
+  act(() => stateListeners.forEach((listener) => listener(state)))
+}
+
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
@@ -90,6 +98,7 @@ beforeEach(() => {
   clearComposerDrafts()
   clearPaneViewModes()
   snapshotListeners.length = 0
+  stateListeners.length = 0
   call.mockReset().mockResolvedValue({})
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
@@ -453,6 +462,23 @@ describe('Web UI mode', () => {
     expect(within(switcher).getByRole('link', { name: '任务' })).toHaveAttribute('href', '/agents')
     fireEvent.click(within(switcher).getByRole('button', { name: '设置' }))
     expect(await screen.findByRole('dialog', { name: '工作台设置' })).toBeInTheDocument()
+  })
+
+  it('shows the connection indicator in the phone Shell top bar only while not connected', async () => {
+    phone()
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    const topbar = await screen.findByRole('banner', { name: '工作台导航' })
+    // 连上时顶栏留给工作区名。
+    expect(within(topbar).queryByLabelText('已连接')).not.toBeInTheDocument()
+    for (const [state, label] of [['connecting', '连接中'], ['degraded', '连接受限'], ['offline', '已断开']]) {
+      setConnection(state)
+      expect(within(topbar).getByLabelText(label)).toBeInTheDocument()
+    }
+    setConnection('ready')
+    expect(within(topbar).queryByLabelText(/连接|断开/)).not.toBeInTheDocument()
   })
 
   it('opens the terminal of a session in place on a phone too, with the local input, keys and tools of the Shell phone layout', async () => {
