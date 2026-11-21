@@ -1,9 +1,10 @@
 import { memo, useCallback, useState } from 'react'
 import { useConsoleControls } from '../../lib/console/useConsoleControls'
 import { useConsoleLive } from '../../lib/console/useConsoleLive'
+import type { ConsoleMode } from '../../lib/console/claudeScreen'
 import type { ChatRecord } from '../../lib/structuredChatTypes'
 import type { WorkbenchClient } from '../../lib/workbench'
-import type { Pane } from '../../types'
+import type { HibernationState, Pane } from '../../types'
 import { ConsoleStatusBar } from './ConsoleStatusBar'
 import { InteractionPanel } from './InteractionPanel'
 
@@ -12,17 +13,21 @@ import { InteractionPanel } from './InteractionPanel'
  * 只重渲染这一小块，不带着整条对话流和输入框一起重渲染。只对 Claude pane 读屏。
  * 没有展开的卡片时标上 `data-dock`：空闲的模式胶囊停到下面输入区的工具行里，不单独占一行。
  */
-export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, onActiveChange, onOpenShell }: {
+export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, hibernation, hibernationMode, onActiveChange, onOpenShell }: {
   hostID: string
   pane: Pane
   client: WorkbenchClient
   records: readonly ChatRecord[]
+  hibernation?: HibernationState
+  hibernationMode?: ConsoleMode | null
   /** 交互卡片展开（顶替输入框）时为 true。 */
   onActiveChange: (active: boolean) => void
   onOpenShell: () => void
 }) {
   const live = useConsoleLive({ hostID, paneID: pane.pane_id, client, enabled: pane.agent === 'claude' })
   const controls = useConsoleControls({ client, hostID, paneID: pane.pane_id, mode: live.mode })
+  // 休眠后画面上是 shell，Claude 留下的输入框会被认成默认模式：胶囊改显示休眠前记下的。
+  const status = hibernation ? { ...live, mode: hibernationMode ?? null } : live
   const [expanded, setExpanded] = useState(false)
   const [dialog, setDialog] = useState(false)
   const report = useCallback((active: boolean) => {
@@ -30,7 +35,7 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
     onActiveChange(active)
   }, [onActiveChange])
   return <div className="chat-console-controls" data-dock={!expanded || undefined}>
-    <ConsoleStatusBar live={live} working={pane.agent_status === 'working'} locked={dialog ? '终端正弹着对话框，先处理它再切换模式或中断' : undefined} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode}/>
+    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={dialog ? '终端正弹着对话框，先处理它再切换模式或中断' : undefined} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode}/>
     <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} onOpenShell={onOpenShell}/>
   </div>
 })

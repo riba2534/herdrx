@@ -317,7 +317,7 @@ describe('workbench shell sidebar', () => {
     await waitForRestoredWorkbench()
     const agentRow = () => document.querySelector('.agent-row[aria-current="true"]') as HTMLElement
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
-    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, keep_awake: [], closed: [] }))
+    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: {}, keep_awake: [], closed: [] }))
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
     expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · 1 · 已休眠')
   })

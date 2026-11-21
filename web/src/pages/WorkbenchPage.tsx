@@ -31,7 +31,7 @@ import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
-import { keptAwake, paneHibernation, sessionStatusText, wakesOnOpen, withKeepAwake, withoutClosed } from '../lib/hibernation'
+import { hibernationMode, keptAwake, paneHibernation, sessionStatusText, wakesOnOpen, withKeepAwake, withoutClosed } from '../lib/hibernation'
 import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
@@ -1371,7 +1371,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
       {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}
         {visiblePanes?.map((pane) => {

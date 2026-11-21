@@ -6,6 +6,7 @@ import { Button, StatusDot } from './ui'
 import type { ContextMenuItem } from './ContextMenu'
 import { api } from '../lib/api'
 import { readComposerDraft, readComposerSend, writeComposerDraft } from '../lib/composerDrafts'
+import type { ConsoleMode } from '../lib/console/claudeScreen'
 import { useHibernationMarks } from '../lib/hibernation'
 import { voiceTransport } from '../lib/voiceClient'
 import type { VoiceInputState } from '../lib/chatMediaTypes'
@@ -48,6 +49,8 @@ export type ChatViewProps = {
   renderHeader?: (items: ContextMenuItem[]) => ReactNode
   /** pane 的休眠状态；变了就重新对一次对话里的休眠分隔线。 */
   hibernation?: HibernationState
+  /** 休眠前记下的模式，休眠中状态栏显示它。 */
+  hibernationMode?: ConsoleMode | null
 }
 
 /**
@@ -69,7 +72,7 @@ export type ChatViewProps = {
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation }: ChatViewProps) {
+export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation, hibernationMode }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -376,7 +379,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
     </div>}
     <div className="chat-compose">
       <div className="chat-compose-column">
-        {consoleVariant && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} onActiveChange={setCardActive} onOpenShell={openShell}/>}
+        {consoleVariant && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} onOpenShell={openShell}/>}
         <ChatMediaComposer
           variant="chat"
           hostID={hostID}

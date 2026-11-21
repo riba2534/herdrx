@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withHibernationMarks } from './hibernation'
+import { hibernationMode, noHibernation, withHibernationMarks } from './hibernation'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
 import type { HibernationEvent } from '../types'
@@ -53,5 +53,13 @@ describe('withHibernationMarks', () => {
 
   it('returns the same records when there is nothing to mark', () => {
     expect(withHibernationMarks(session, [])).toBe(session)
+  })
+})
+
+describe('hibernationMode', () => {
+  it('maps the recorded --permission-mode to the status bar mode', () => {
+    const status = { ...noHibernation, panes: { p1: 'hibernated' as const, p2: 'hibernated' as const, p3: 'hibernated' as const }, modes: { p1: 'bypassPermissions', p2: 'acceptEdits', p3: 'dontAsk' } }
+    expect(['p1', 'p2', 'p3', 'p4'].map((paneID) => hibernationMode(status, paneID))).toEqual(['bypass', 'acceptEdits', null, null])
+    expect(hibernationMode(null, 'p1')).toBeNull()
   })
 })

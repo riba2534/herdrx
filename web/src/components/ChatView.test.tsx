@@ -955,6 +955,21 @@ describe('console status bar and interaction cards', () => {
     expect(screen.getByRole('textbox', { name: '对话输入内容' })).toBeVisible()
   })
 
+  it('shows the mode recorded before hibernation instead of the default the leftover input box reads as', async () => {
+    transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '改一下')]))
+    const client = createClient()
+    const view = render(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: 'acceptEdits' })}/>)
+    await screen.findByText('改一下')
+    const lines = ['● 正在改 calc.py', '', '─'.repeat(40), '❯ ', '─'.repeat(40), '  ? for shortcuts']
+    act(() => client.watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 1, full: true, lines, total: lines.length }))
+    expect(screen.getByRole('button', { name: /当前模式：接受编辑/ })).toBeInTheDocument()
+    // 状态栏不认的模式（don't ask）不显示胶囊，也不显示「默认」。
+    view.rerender(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: null })}/>)
+    expect(screen.queryByRole('button', { name: /当前模式/ })).toBeNull()
+    view.rerender(<ChatView {...props({ client, variant: 'console' })}/>)
+    expect(screen.getByRole('button', { name: /当前模式：默认/ })).toBeInTheDocument()
+  })
+
   it('reads the screen only for a visible Claude pane', async () => {
     transcriptServer(sequence(verified([text('u1', 'user', '问')])))
     const client = createClient()

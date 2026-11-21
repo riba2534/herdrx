@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
+import type { ConsoleMode } from './console/claudeScreen'
 import { agentStatusLabel, overviewTitle } from './labels'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
@@ -8,11 +9,18 @@ import type { ClosedHibernation, HibernationEvent, HibernationState, Hibernation
 
 /** 休眠在界面上的判断和文案只在这里：会话是否休眠、状态和横幅显示什么、终端已关闭的会话怎么提示、对话里的分隔线。 */
 
-export const noHibernation: HibernationStatus = { enabled: false, panes: {}, keep_awake: [], closed: [] }
+export const noHibernation: HibernationStatus = { enabled: false, panes: {}, modes: {}, keep_awake: [], closed: [] }
 
 /** pane 的休眠状态；Claude 在运行时为空。 */
 export function paneHibernation(status: HibernationStatus | null | undefined, paneID: string): HibernationState | undefined {
   return status?.panes[paneID]
+}
+
+const recordedModes: Partial<Record<string, ConsoleMode>> = { manual: 'manual', acceptEdits: 'acceptEdits', plan: 'plan', auto: 'auto', bypassPermissions: 'bypass' }
+
+/** 休眠前记下的模式，换成状态栏的模式；状态栏不认的（don't ask）为空，不显示胶囊。 */
+export function hibernationMode(status: HibernationStatus | null | undefined, paneID: string): ConsoleMode | null {
+  return recordedModes[status?.modes[paneID] ?? ''] ?? null
 }
 
 export function keptAwake(status: HibernationStatus | null | undefined, paneID: string) {

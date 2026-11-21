@@ -1453,7 +1453,7 @@ func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", TerminalID: "term_fixture", SessionID: hibernateTestSession,
-		Title: "Fix login", AgentStatus: "idle", StateChangeSeq: 7, State: store.HibernationHibernated}); err != nil {
+		PermissionMode: "acceptEdits", Title: "Fix login", AgentStatus: "idle", StateChangeSeq: 7, State: store.HibernationHibernated}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_closed", WorkspaceID: "w1", SessionID: hibernateTestSession,
@@ -1472,7 +1472,8 @@ func TestWorkbenchSnapshotCarriesHibernation(t *testing.T) {
 	hibernation := message["hibernation"].(map[string]any)
 	closed, _ := hibernation["closed"].([]any)
 	delete(hibernation, "closed")
-	if want := map[string]any{"enabled": true, "panes": map[string]any{"p_fixture": store.HibernationHibernated}, "keep_awake": []any{"p_fixture"}}; !reflect.DeepEqual(hibernation, want) {
+	if want := map[string]any{"enabled": true, "panes": map[string]any{"p_fixture": store.HibernationHibernated}, "modes": map[string]any{"p_fixture": "acceptEdits"},
+		"keep_awake": []any{"p_fixture"}}; !reflect.DeepEqual(hibernation, want) {
 		t.Fatalf("hibernation %v", hibernation)
 	}
 	if len(closed) != 1 || closed[0].(map[string]any)["pane_id"] != "p_closed" || closed[0].(map[string]any)["title"] != "Old task" || closed[0].(map[string]any)["workspace_id"] != "w1" {

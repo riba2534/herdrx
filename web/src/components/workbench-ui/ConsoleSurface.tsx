@@ -9,6 +9,7 @@ import { Button } from '../ui'
 import type { ContextMenuItem } from '../ContextMenu'
 import { composerInFlight, composerStatusText, idleComposerSend, readComposerDraft, readComposerSend, runComposerPrompt, subscribeComposer, writeComposerDraft } from '../../lib/composerDrafts'
 import { useAppearance } from '../../lib/appearance'
+import type { ConsoleMode } from '../../lib/console/claudeScreen'
 import { hibernationBanner, useClosedSession, wakesOnOpen } from '../../lib/hibernation'
 import { clearWakeFailure, readWakeState, useWakeState, wakePane } from '../../lib/wake'
 import { terminalThemes } from '../../lib/themes'
@@ -162,6 +163,8 @@ export type ConsoleSurfaceProps = {
   pane?: Pane
   /** 选中 pane 的休眠状态；Claude 在运行时为空。 */
   hibernation?: HibernationState
+  /** 选中 pane 休眠前记下的模式。 */
+  hibernationMode?: ConsoleMode | null
   /** 这台主机上休眠时终端跟着关掉的会话，看哪个会话都提示。 */
   closed?: ClosedHibernation[]
   /** 终端已关闭的会话恢复或忽略了，先从列表里拿掉，不等下一份快照。 */
@@ -188,7 +191,7 @@ export type ConsoleSurfaceProps = {
  * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
  * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, pane, hibernation, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
   // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
   const preWake = (event: FocusEvent) => {
@@ -224,7 +227,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, closed = [],
     header = head?.({ items: [] })
     content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
   } else if (consoleShowsChat(pane)) {
-    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation}/>
+    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode}/>
   } else {
     content = <div className="console-screen" key={pane.pane_id}>
       <div className="console-screen-view"><ScreenView client={client} pane={pane} compact={compact} connected={connected} connectionEpoch={connectionEpoch} theme={theme} renderHeader={head && ((actions) => head({ items: [], actions }))}/></div>

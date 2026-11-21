@@ -985,11 +985,11 @@ func (a *API) closedHibernations(ctx context.Context, hostID string) []closedHib
 	return closed
 }
 
-// hibernationStatus 是工作台快照里附带的休眠信息：主机是否开启、各 pane 的休眠状态、保持唤醒的 pane、pane 已关闭的会话。
+// hibernationStatus 是工作台快照里附带的休眠信息：主机是否开启、各 pane 的休眠状态和休眠前的模式、保持唤醒的 pane、pane 已关闭的会话。
 func (a *API) hibernationStatus(ctx context.Context, ownerID, hostID string, overlaid map[string]store.AgentHibernation) map[string]any {
-	states := make(map[string]string)
+	states, modes := make(map[string]string), make(map[string]string)
 	for paneID, row := range overlaid {
-		states[paneID] = row.State
+		states[paneID], modes[paneID] = row.State, row.PermissionMode
 	}
 	settings, err := a.store.HibernationSettings(ctx, ownerID, hostID)
 	keepAwake := []string{}
@@ -999,7 +999,7 @@ func (a *API) hibernationStatus(ctx context.Context, ownerID, hostID string, ove
 		}
 		slices.Sort(keepAwake)
 	}
-	return map[string]any{"enabled": err == nil && settings.Enabled, "panes": states, "keep_awake": keepAwake, "closed": a.closedHibernations(ctx, hostID)}
+	return map[string]any{"enabled": err == nil && settings.Enabled, "panes": states, "modes": modes, "keep_awake": keepAwake, "closed": a.closedHibernations(ctx, hostID)}
 }
 
 // dismissClosedHibernation 忽略一个 pane 已关闭的休眠会话：只删记录，会话记录文件不动。别的状态的行不能删，删了发往 shell 的输入就不拦了。
