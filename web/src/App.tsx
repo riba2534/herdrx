@@ -54,7 +54,7 @@ export default function App() {
   if (auth.user.must_change_password) return <AccountPage key={authKey} forced />
   if (path === '/account') return <AccountPage key={authKey} />
   if (path === '/keys') return <Suspense fallback={<main className="loading-screen">正在加载密钥…</main>}><KeysPage key={authKey}/></Suspense>
-  if (path === '/agents') return <Suspense fallback={<main className="loading-screen">正在加载 Agent 总览…</main>}><TaskListPage key={authKey}/></Suspense>
+  if (path === '/agents') return <Suspense fallback={<main className="loading-screen">正在加载任务…</main>}><TaskListPage key={authKey}/></Suspense>
   if (path === '/admin') {
     if (auth.user.role !== 'admin') return <main className="auth-shell"><section className="auth-card"><h1>需要管理员权限</h1><p>当前账号无法访问管理页面。</p><Button className="button-primary" onClick={() => navigate('/')}>返回主机</Button></section></main>
     return <Suspense fallback={<main className="loading-screen">正在加载管理页面…</main>}><AdminPage key={authKey} /></Suspense>

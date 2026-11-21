@@ -9,7 +9,7 @@
 
 电脑上在顶栏、手机上在顶部右侧的 **UI / Shell** 开关切换。选择按设备记住；地址后加 `?mode=shell` 或 `?mode=ui` 只对这次打开生效。Web UI 里非 Claude 终端的「在 Shell 中打开」、对话视图里的终端按钮，会切到 Web Shell 并保持选中同一个终端。
 
-第一版 Web UI 只为 **Claude Code** 提供对话视图。Codex 等其他 Agent 继续在 Web Shell 里使用，Agent 总览和通知照常覆盖它们。
+第一版 Web UI 只为 **Claude Code** 提供对话视图。Codex 等其他 Agent 继续在 Web Shell 里使用，任务列表和通知照常覆盖它们。
 
 ## 会话侧栏
 

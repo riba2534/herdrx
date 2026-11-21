@@ -259,7 +259,7 @@ it('swaps itself for the Agent overview and pushes the workbench', async () => {
   render(<HostsPage/>)
   await screen.findByRole('heading', { name: 'Old host' })
   const length = window.history.length
-  fireEvent.click(screen.getByRole('link', { name: 'Agent 总览' }))
+  fireEvent.click(screen.getByRole('link', { name: '任务' }))
   expect(window.location.pathname).toBe('/agents')
   expect(window.history.length).toBe(length)
 

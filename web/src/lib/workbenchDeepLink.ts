@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Snapshot } from '../types'
 
 /**
- * 工作台深链 `/h/<host>?pane=<pane>`：推送通知和 Agent 总览用它直接打开某个 pane。
+ * 工作台深链 `/h/<host>?pane=<pane>`：推送通知和任务列表用它直接打开某个 pane。
  * 参数只用于这一次聚焦，处理完就从地址栏去掉，刷新或复制链接不会反复跳转。
  */
 export const PANE_PARAM_LIMIT = 256

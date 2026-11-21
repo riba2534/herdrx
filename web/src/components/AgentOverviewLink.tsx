@@ -53,10 +53,10 @@ export function AgentBadgeSync() {
 // replace：从另一个顶层页（主机列表）进来时换掉当前页，系统返回不会在两页之间来回跳。
 export function AgentOverviewLink({ className = '', compact = false, replace = false }: { className?: string; compact?: boolean; replace?: boolean }) {
   const count = useAgentAttentionCount()
-  const label = count > 0 ? `Agent 总览，${count} 个需要你处理` : 'Agent 总览'
+  const label = count > 0 ? `任务，${count} 个需要你处理` : '任务'
   return <a href="/agents" className={`agent-overview-link${compact ? ' agent-overview-compact' : ''} ${className}`} aria-label={label} data-tooltip={label} onClick={followLink('/agents', { replace })}>
     <Bot size={compact ? 18 : 16} aria-hidden="true"/>
-    {!compact && <span className="nav-action-label">Agent 总览</span>}
+    {!compact && <span className="nav-action-label">任务</span>}
     {count > 0 && <span className="agent-overview-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
   </a>
 }
