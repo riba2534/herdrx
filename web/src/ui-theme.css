@@ -29,6 +29,7 @@
   --muted: var(--ui-muted);
   --accent: var(--ui-accent);
   --accent-soft: var(--ui-selected);
+  /* 状态和错误色只在这一层取值，各页面和工作台都继承这里；--blocked 是旧名，实际是错误色。 */
   --blocked: var(--ui-danger);
   --working: var(--ui-working);
   --done: var(--ui-done);
@@ -214,8 +215,7 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench {
   --background: var(--ui-background); --panel: var(--ui-panel); --panel-strong: var(--ui-raised);
   --surface-raised: var(--ui-raised); --border: var(--ui-border); --text: var(--ui-text); --muted: var(--ui-muted);
-  --accent: var(--ui-accent); --accent-soft: var(--ui-selected); --blocked: var(--ui-danger);
-  --working: var(--ui-working); --done: var(--ui-done); --idle: var(--ui-idle); --unknown: var(--ui-muted); --danger-surface: var(--ui-danger-bg);
+  --accent: var(--ui-accent); --accent-soft: var(--ui-selected); --danger-surface: var(--ui-danger-bg);
   font-family: var(--ui-font); color-scheme: inherit;
 }
 .workbench .button-primary { background: var(--ui-accent); color: var(--ui-accent-ink); }

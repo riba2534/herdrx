@@ -11,11 +11,6 @@
   --muted: #667085;
   --accent: #1478db;
   --accent-soft: #e8f2fd;
-  --blocked: #d20f39;
-  --working: #875000;
-  --done: #105cc4;
-  --idle: #1d6a17;
-  --unknown: #667085;
   --terminal: #173448;
   line-height: 1.45;
   text-rendering: optimizeLegibility;
@@ -144,11 +139,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   --muted: #a3b3bf;
   --accent: color-mix(in srgb, var(--terminal-cursor) 50%, #d3dbe4);
   --accent-soft: color-mix(in srgb, var(--terminal) 82%, #839aab);
-  --blocked: #f18c8e;
-  --working: #dbc18a;
-  --done: #9dbedd;
-  --idle: #a5c98e;
-  --unknown: var(--muted);
   --danger-surface: color-mix(in srgb, var(--panel) 76%, #773241);
   width: 100%; height: var(--workbench-height, 100dvh); display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); grid-template-rows: var(--hostbar-height) minmax(0, 1fr); overflow: hidden; background: var(--terminal); color: var(--text); color-scheme: dark;
   font: 12px/1.4 ui-monospace, Menlo, "Roboto Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
@@ -367,7 +357,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .prompt-modal { max-width: 430px; }
 .status-dot { width: 16px; display: inline-flex; justify-content: center; font: 800 13px/1 monospace; }
 .status-blocked { color: var(--blocked); }.status-working { color: var(--working); }.status-done { color: var(--done); }.status-idle { color: var(--idle); }.status-unknown { color: var(--unknown); }
-.terminal-titlebar .status-blocked { color: #ff6652; }.terminal-titlebar .status-working { color: #f4d300; }.terminal-titlebar .status-done { color: #79e8fb; }.terminal-titlebar .status-idle { color: #43d426; }.terminal-titlebar .status-unknown { color: #aac0ce; }
 
 .switcher { width: min(100%, 620px); max-height: min(800px, calc(100dvh - 32px)); overflow: auto; border-radius: 10px; }
 .switcher-group { padding: 12px; border-bottom: 1px solid var(--border); }
@@ -381,11 +370,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 
 /* Every workbench overlay shares the terminal palette; account pages retain
    their existing light UI. Tokens inherit through the workbench root. */
-.workbench .terminal-titlebar .status-blocked { color: var(--blocked); }
-.workbench .terminal-titlebar .status-working { color: var(--working); }
-.workbench .terminal-titlebar .status-done { color: var(--done); }
-.workbench .terminal-titlebar .status-idle { color: var(--idle); }
-.workbench .terminal-titlebar .status-unknown { color: var(--unknown); }
 .terminal-pane-active .terminal-title > span:not(.status-dot) { color: var(--accent); }
 .workbench .terminal-search { top: 4px; max-width: calc(100% - 16px); border: 1px solid var(--border); background: var(--surface-raised); border-radius: 4px; box-shadow: none; }
 .workbench .terminal-search input { min-width: 0; width: 180px; background: var(--panel); color: var(--text); }

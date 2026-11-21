@@ -28,7 +28,6 @@
   --panel: var(--console-card); --panel-strong: var(--console-raised); --surface-raised: var(--console-raised); --text: var(--console-text); --muted: var(--console-text-2); --border: var(--console-line); --accent: var(--console-info); --accent-soft: var(--console-info-bg);
   --ui-text: var(--console-text); --ui-muted: var(--console-text-2); --ui-raised: var(--console-raised); --ui-selected: var(--console-raised); --ui-input: var(--console-surface); --ui-control-border: var(--console-line);
   --ui-accent: var(--console-text); --ui-accent-ink: var(--console-card); --ui-accent-hover: var(--console-text-2);
-  --blocked: var(--console-danger); --working: var(--console-running); --done: var(--console-info); --idle: var(--console-success); --unknown: var(--console-text-3);
   position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
   background: var(--console-surface); color: var(--console-text); font-size: var(--console-font-body); line-height: var(--console-line-body);
 }
