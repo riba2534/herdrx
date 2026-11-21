@@ -153,9 +153,10 @@ describe('workbench page notifications', () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, 'serviceWorker')
     Reflect.deleteProperty(document, 'visibilityState')
+    vi.restoreAllMocks()
   })
 
-  async function blockAgentInBackground(subscription: object | null, status?: { subscribed: boolean } | Error) {
+  async function renderWithPageNotifications(subscription: object | null, status?: { subscribed: boolean } | Error) {
     vi.mocked(api.pushSubscriptionStatus).mockReset()
     if (status instanceof Error) vi.mocked(api.pushSubscriptionStatus).mockRejectedValue(status)
     else vi.mocked(api.pushSubscriptionStatus).mockResolvedValue(status ?? { subscribed: false })
@@ -165,12 +166,57 @@ describe('workbench page notifications', () => {
     vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission: 'granted' }))
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
+    return registration
+  }
+
+  function emitAgent(status: 'working' | 'blocked' | 'done', seq: number, seen: SeenRounds = {}) {
+    const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
+    act(() => { for (const handler of snapshotListeners) handler(value, seen) })
+  }
+
+  async function blockAgentInBackground(subscription: object | null, status?: { subscribed: boolean } | Error) {
+    const registration = await renderWithPageNotifications(subscription, status)
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
     act(() => emitSnapshot({ ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: 'blocked' as const } : agent) }))
     await act(async () => { await registration.pushManager.getSubscription.mock.results[0]?.value })
     await waitFor(() => expect(registration.pushManager.getSubscription).toHaveBeenCalled())
-    return showNotification
+    return registration.showNotification
   }
+
+  // 窗口被别的窗口挡住时页面仍算可见，但人不在看，和已读标记用同一个判断。
+  it('notifies a window that is visible but not focused', async () => {
+    const { showNotification } = await renderWithPageNotifications(null)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    emitAgent('blocked', 1)
+    await waitFor(() => expect(showNotification).toHaveBeenCalledWith('agent1 需要你', expect.anything()))
+  })
+
+  it('waits a minute before saying a round is done, like the push, and skips it once seen', async () => {
+    const registration = await renderWithPageNotifications(null)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    vi.useFakeTimers()
+    emitAgent('working', 1)
+    emitAgent('done', 2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+    // 另一台设备上看过这一轮：到时间也不再提醒。
+    emitAgent('done', 2, { 'w1:p1': 2 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+
+    // 一分钟内又开始工作，这一轮的提醒作废，下一轮重新计时。
+    emitAgent('working', 3)
+    emitAgent('done', 4)
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    emitAgent('working', 5)
+    emitAgent('done', 6)
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    vi.useRealTimers()
+    await waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1))
+    expect(registration.showNotification).toHaveBeenCalledWith('agent1 已完成', expect.anything())
+  })
 
   it('leaves background notifications to the debounced server push when the server confirms the subscription', async () => {
     const showNotification = await blockAgentInBackground({ endpoint: 'https://push.example.test/sub' }, { subscribed: true })
@@ -178,7 +224,8 @@ describe('workbench page notifications', () => {
     await act(async () => { await Promise.resolve() })
     expect(showNotification).not.toHaveBeenCalled()
     // 60 秒内的下一次变化复用结果，不再请求。
-    act(() => emitSnapshot({ ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: 'done' as const } : agent) }))
+    emitAgent('working', 1)
+    emitAgent('blocked', 2)
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(api.pushSubscriptionStatus).toHaveBeenCalledTimes(1)
     expect(showNotification).not.toHaveBeenCalled()

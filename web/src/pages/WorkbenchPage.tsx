@@ -26,7 +26,7 @@ import { StartHerdrButton, type HerdrStartFeedback } from '../components/StartHe
 import { DisplaySettings, DisplayToolbar } from '../components/DisplayControls'
 import { AppearanceToggle } from '../components/AppearanceToggle'
 import { AgentBadgeSync, AgentOverviewLink, followLink } from '../components/AgentOverviewLink'
-import { useAgentSeen } from '../lib/useAgentSeen'
+import { documentFocused, useAgentSeen } from '../lib/useAgentSeen'
 import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
@@ -198,6 +198,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   useFirstMessages(hostID, snapshot?.panes, connection === 'ready', setNotice)
   const previousStatuses = useRef(new Map<string, string>())
   const pushStatusRef = useRef<PushStatusCache['current']>(null)
+  const seenMarkers = useRef<SeenRounds[]>([])
+  seenMarkers.current = [seenRounds, pageSeen]
   const pendingTabSelection = useRef<{ workspaceID: string; existing: Set<string> } | null>(null)
   // 长按重复的定时器在 render 之外运行，闭包会锁住当时的 state；用 ref 取当下的发送函数。
   const terminalInputRef = useRef<((data: string) => void) | null>(null)
@@ -407,14 +409,33 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
   useEffect(() => {
     void api.host(hostID).then((result) => setHost(result.host)).catch((reason) => setMessage(reason instanceof Error ? reason.message : '无法读取主机'))
+    let latest: Snapshot | null = null
+    const doneTimers = new Map<string, number>()
+    // 完成照推送的规则：等一会儿，这一轮仍是完成且没在哪台设备上看过才提醒。
+    const notifyDoneLater = (paneID: string) => {
+      window.clearTimeout(doneTimers.get(paneID))
+      doneTimers.set(paneID, window.setTimeout(() => {
+        doneTimers.delete(paneID)
+        const agent = latest?.agents.find((item) => item.pane_id === paneID)
+        if (!latest || agent?.agent_status !== 'done' || documentFocused()) return
+        if (seenMarkers.current.some((marker) => marker[paneID] === (agent.state_change_seq || 0))) return
+        void showAgentNotification(agentDisplayName(agent, latest.panes), 'done', hostID, paneID, pushStatusRef)
+      }, PAGE_DONE_DELAY_MS))
+    }
     const offSnapshot = client.onSnapshot((nextSnapshot, seen, nextHibernation) => {
+      latest = nextSnapshot
       setHerdrSnapshot(nextSnapshot)
       setSeenRounds(seen)
       setHibernation(nextHibernation)
       for (const agent of nextSnapshot.agents) {
         const previous = previousStatuses.current.get(agent.pane_id)
-        if (previous && previous !== agent.agent_status && (agent.agent_status === 'blocked' || agent.agent_status === 'done') && document.visibilityState !== 'visible') {
-          void showAgentNotification(agentDisplayName(agent, nextSnapshot.panes), agent.agent_status, hostID, agent.pane_id, pushStatusRef)
+        if (agent.agent_status !== 'done') {
+          window.clearTimeout(doneTimers.get(agent.pane_id))
+          doneTimers.delete(agent.pane_id)
+        }
+        if (previous && previous !== agent.agent_status) {
+          if (agent.agent_status === 'blocked' && !documentFocused()) void showAgentNotification(agentDisplayName(agent, nextSnapshot.panes), 'blocked', hostID, agent.pane_id, pushStatusRef)
+          if (agent.agent_status === 'done') notifyDoneLater(agent.pane_id)
         }
         previousStatuses.current.set(agent.pane_id, agent.agent_status)
       }
@@ -422,7 +443,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const offState = client.onState((state, detail, nextRetry) => { setConnection(state); setMessage(detail || ''); setRetryAt(nextRetry || 0) })
     const offEpoch = client.onEpoch(setConnectionEpoch)
     client.connect()
-    return () => { offSnapshot(); offState(); offEpoch(); client.dispose() }
+    return () => {
+      offSnapshot(); offState(); offEpoch(); client.dispose()
+      for (const timer of doneTimers.values()) window.clearTimeout(timer)
+    }
   }, [client, hostID])
 
   useEffect(() => {
@@ -1456,6 +1480,9 @@ function paneStyle(layout: Layout, paneID: string) {
     height: `${((bottom - pane.rect.y) / layout.area.height) * 100}%`,
   }
 }
+
+// 和推送的完成延迟一样（push_monitor.go 的 pushDoneDelay）。
+const PAGE_DONE_DELAY_MS = 60_000
 
 async function showAgentNotification(name: string, status: string, hostID: string, paneID: string, pushStatus: PushStatusCache) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return

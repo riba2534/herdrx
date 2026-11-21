@@ -8,11 +8,14 @@ const SEEN_DEBOUNCE_MS = 1000
 
 // Visible is not enough: a desktop window left open while the user is on the
 // phone would swallow every finish, so the window must also have focus.
+export function documentFocused() {
+  return document.visibilityState === 'visible' && document.hasFocus()
+}
+
 function useDocumentFocused() {
-  const read = () => document.visibilityState === 'visible' && document.hasFocus()
-  const [focused, setFocused] = useState(read)
+  const [focused, setFocused] = useState(documentFocused)
   useEffect(() => {
-    const update = () => setFocused(read())
+    const update = () => setFocused(documentFocused())
     document.addEventListener('visibilitychange', update)
     window.addEventListener('focus', update)
     window.addEventListener('blur', update)
