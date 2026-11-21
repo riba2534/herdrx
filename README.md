@@ -126,7 +126,7 @@ Herdr 没有运行时，工作台会显示「在远程主机启动 Herdr」。�
 
 ## 日常使用
 
-工作台有 **Web UI** 和 **Web Shell** 两种模式，用顶栏（手机在顶部右侧）的 **UI / Shell** 开关切换，默认 Web UI。两者看的是同一组工作区和终端，切换不会重启终端或影响远程任务。Web UI 中，Claude 终端显示对话视图：你的消息在右侧气泡，Claude 的工作过程折叠成一行可展开，需要你回答的提问、计划审批和信任目录以卡片替代输入框，输入框上方的状态栏显示进度、权限模式（点击切换，相当于 Shift+Tab）和中断按钮；其他终端显示只读画面和一行命令输入，「在 Shell 中打开」可切到完整终端。「新建 Agent」按远程主机 `~/.zshrc` 里的 alias 启动 Claude，或按填写的命令名启动 Codex。第一版只为 Claude Code 提供对话视图，其他 Agent 请在 Web Shell 中使用。说明见 [Web UI 与 Web Shell](docs/web-ui.md)。
+工作台有 **Web UI** 和 **Web Shell** 两种模式，用顶栏的 **UI / Shell** 开关切换（手机上在 Web Shell 顶部；手机 Web UI 从会话菜单的「在 Shell 中打开」进 Web Shell），默认 Web UI。两者看的是同一组工作区和终端，切换不会重启终端或影响远程任务。Web UI 中，Claude 终端显示对话视图：你的消息在右侧气泡，Claude 的工作过程折叠成一行可展开，需要你回答的提问、计划审批和信任目录以卡片替代输入框，输入框上方的状态栏显示进度、权限模式（点击切换，相当于 Shift+Tab）和中断按钮；其他终端显示只读画面和一行命令输入，「在 Shell 中打开」可切到完整终端。「新建 Agent」按远程主机 `~/.zshrc` 里的 alias 启动 Claude，或按填写的命令名启动 Codex。第一版只为 Claude Code 提供对话视图，其他 Agent 请在 Web Shell 中使用。说明见 [Web UI 与 Web Shell](docs/web-ui.md)。
 
 以下是 Web Shell 模式的操作说明。
 

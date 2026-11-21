@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
  * - `shell`（Web Shell）：原有的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动）。
  *
  * 选择按设备保存在 localStorage。地址栏的 `?mode=ui|shell` 只覆盖本次打开（「打开」「在 Shell 中打开」、
- * 新建页、分享链接和浏览器测试都用它），不写入存储；只有显式切换模式（ModeSwitch、「Shell 工作台」）才持久化，
+ * 新建页、分享链接和浏览器测试都用它），不写入存储；只有显式切换模式（ModeSwitch、空状态的「打开 Shell 工作台」）才持久化，
  * 并把地址栏里的覆盖去掉。切换模式不调用任何 Herdr 接口。
  */
 export type WorkbenchMode = 'ui' | 'shell'

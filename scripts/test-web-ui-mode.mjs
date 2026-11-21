@@ -215,13 +215,14 @@ async function expectFits(page, label) {
     if (document.documentElement.scrollWidth > window.innerWidth + 1) overflow.push(`document ${document.documentElement.scrollWidth}>${window.innerWidth}`)
     for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .session-sidebar, .task-page, .task-list, .mobile-topbar, .hostbar')) {
       const rect = element.getBoundingClientRect()
-      if (!rect.width) continue
+      // 收起的侧栏只是隐藏在 0 宽的列里。
+      if (!rect.width || getComputedStyle(element).visibility === 'hidden') continue
       if (rect.right > window.innerWidth + 1 || rect.left < -1) overflow.push(`${element.className} sticks out (${Math.round(rect.left)}..${Math.round(rect.right)})`)
       if (element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).overflowX !== 'auto') overflow.push(`${element.className} scrolls ${element.scrollWidth}>${element.clientWidth}`)
     }
     const wrapped = []
     for (const button of document.querySelectorAll('.console-surface button, .new-session button, .session-sidebar button, .task-page button, .context-menu button, .mode-switch button')) {
-      if (!button.getClientRects().length) continue
+      if (!button.getClientRects().length || getComputedStyle(button).visibility === 'hidden') continue
       // 每段文字自己的行框只能有一行（图标、状态点与文字基线不同，不放在一起比）。
       const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -253,7 +254,8 @@ async function desktop(browser, name) {
     await expect(sessionList(page).getByRole('region', { name: '终端' }).getByRole('button', { name: /^构建\s*example$/ })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Claude，点击重命名' })).toBeVisible()
     await expect(page.locator('.tabbar')).toHaveCount(0)
-    await expect(modeRadio(page, 'ui')).toHaveCount(0)
+    await expect(modeRadio(page, 'ui')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByRole('button', { name: 'Shell 工作台' })).toHaveCount(0)
     assert.equal(await page.locator('.xterm').count(), 0, 'Web UI mode must not open terminals')
     assert.equal(messages.filter((message) => message.t === 'terminal.open').length, 0)
     await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
@@ -287,17 +289,34 @@ async function desktop(browser, name) {
     await expectFits(page, `${name} desktop screen`)
     await screenshot(page, `${name}-desktop-1280-ui-light-screen`)
 
-    // 侧栏底部进 Shell：同一个 pane，不调用 Herdr；刷新后保持。
+    // 主机栏的模式开关进 Shell：同一个 pane，不调用 Herdr；刷新后保持。开关在两种模式里位置和大小都不变。
+    const modeSwitchBox = async () => {
+      const box = await page.getByRole('radiogroup', { name: '工作台模式' }).boundingBox()
+      return box && Object.fromEntries(Object.entries(box).map(([key, value]) => [key, Math.round(value)]))
+    }
+    const uiSwitch = await modeSwitchBox()
     const before = calls(messages).length
-    await page.getByRole('button', { name: 'Shell 工作台' }).click()
+    await modeRadio(page, 'shell').click()
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
     await expect(page.locator('.terminal-pane-active .terminal-title')).toContainText('构建')
     assert.equal(calls(messages).length, before, 'switching modes must not call Herdr')
     assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'shell')
+    assert.deepEqual(await modeSwitchBox(), uiSwitch, `${name}: the mode switch must not move between modes`)
+    await screenshot(page, `${name}-desktop-1280-shell-light`)
     await page.reload()
     await expect(modeRadio(page, 'shell')).toHaveAttribute('aria-checked', 'true')
     await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
+    // 窄窗口收起侧栏：开关仍在两种模式的同一位置。
+    await page.setViewportSize({ width: 800, height: 800 })
+    await page.getByRole('button', { name: '收起侧边栏' }).click()
+    const narrowSwitch = await modeSwitchBox()
+    await screenshot(page, `${name}-desktop-800-shell-sidebar-closed`)
     await modeRadio(page, 'ui').click()
+    await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
+    assert.deepEqual(await modeSwitchBox(), narrowSwitch, `${name}: the mode switch must not move between modes in a narrow window`)
+    await expectFits(page, `${name} desktop 800 sidebar closed`)
+    await screenshot(page, `${name}-desktop-800-ui-sidebar-closed`)
+    await page.setViewportSize(viewport)
     await page.reload()
     // 假服务端不存位置：刷新后选中的是这台设备在该主机上次选的会话。
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')

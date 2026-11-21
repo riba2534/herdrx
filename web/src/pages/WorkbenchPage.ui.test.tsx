@@ -131,7 +131,10 @@ describe('Web UI mode', () => {
     expect(screen.getByRole('button', { name: 'Claude 会话，点击重命名' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
     for (const name of ['新建', '本地输入框', '切换工作区或终端']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-    expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
+    // 模式开关和 Shell 模式一样放在主机栏，侧栏底部只留快捷键和设置。
+    expect(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web UI 模式/ })).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Shell 工作台' })).not.toBeInTheDocument()
+    for (const name of ['快捷键', '设置']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
   })
 
   const twoWorkspaces = () => {
@@ -430,6 +433,8 @@ describe('Web UI mode', () => {
     await screen.findByRole('region', { name: '对话视图' })
     expect(screen.queryByRole('banner', { name: '工作台导航' })).not.toBeInTheDocument()
     for (const name of ['会话', '切换终端']) expect(screen.queryByRole('navigation', { name })).not.toBeInTheDocument()
+    // 手机 Web UI 没有模式开关：进 Shell 走菜单，看终端走标题栏的「终端」。
+    expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '会话操作' }))
     const menu = screen.getByRole('menu')
     expect(menu).toHaveClass('context-menu-sheet')
@@ -439,6 +444,7 @@ describe('Web UI mode', () => {
     const topbar = await screen.findByRole('banner', { name: '工作台导航' })
     expect(within(topbar).getByRole('button', { name: '终端工具' })).toBeInTheDocument()
     expect(within(topbar).getByRole('switch', { name: '对话视图' })).toBeInTheDocument()
+    expect(within(topbar).getByRole('radiogroup', { name: '工作台模式' })).toBeInTheDocument()
     // Shell 模式的顶栏放不下任务入口，入口在切换面板里。
     expect(within(topbar).queryByRole('link', { name: /^任务/, hidden: true })).not.toBeInTheDocument()
     fireEvent.click(within(topbar).getByRole('button', { name: '切换工作区或终端' }))
@@ -506,7 +512,7 @@ describe('Web UI mode', () => {
     expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
     call.mockClear()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Shell 工作台' }))
+    fireEvent.click(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web Shell 模式/ }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true'))
     expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '本地输入框' })).toBeInTheDocument()

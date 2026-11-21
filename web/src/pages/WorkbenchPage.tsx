@@ -1318,6 +1318,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <button type="button" className="session-more" aria-label={`${title} 的操作`} aria-haspopup="menu" onClick={(event) => openMenuAt(event, { kind: 'session', pane })}><Ellipsis size={15} aria-hidden="true"/></button>
     </div>
   }
+  const sidebarFooter = <div className="sidebar-footer"><span>herdrx</span><span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
   const openSessionGroupMenu = (event: ReactMouseEvent<HTMLElement>, workspace: Workspace, atPointer: boolean) => {
     if (atPointer) openContextMenu(event, { kind: 'session-group', workspace })
     else openMenuAt(event, { kind: 'session-group', workspace })
@@ -1349,8 +1350,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         }}>{item.name}</a>)}
       </nav>
       <Button className="tool-button" aria-label="重命名当前主机" data-tooltip="重命名当前主机" disabled={!host} onClick={() => { if (host) openPrompt({ title: '重命名主机', label: '主机名称', value: host.name, submitLabel: '保存名称', onSubmit: async (name) => { const result = await api.renameHost(hostID, name); setHost(result.host); setAvailableHosts((current) => current.map((item) => item.id === hostID ? result.host : item)) } }) }}><Pencil size={13}/></Button>
-      {!uiMode && <ModeSwitch mode={mode} onChange={switchMode}/>}
       <div className={`connection connection-${connection}`} data-tooltip={hostListError || undefined}><span/><span>{hostConnectionText(connection, host?.transport, hostListError)}</span>{!uiMode && <Button className="tool-button hostbar-switcher" aria-label="切换工作区或终端" data-tooltip={`切换工作区或终端 · ${activeWorkspace?.label || ""} / ${activeTab?.label || ""} · Ctrl+B W`} onClick={() => setSwitcherOpen(true)}><Menu size={14}/></Button>}<Button className="tool-button" aria-label="工作台设置" data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={14}/></Button><Button className="tool-button hostbar-reconnect" aria-label="重新连接" data-tooltip="重新连接" onClick={() => client.retryNow()}><RefreshCw size={13}/></Button></div>
+      {/* 放在连接状态右边：Shell 多出的切换按钮和状态文字的长短都不会挪动它。 */}
+      <ModeSwitch mode={mode} onChange={switchMode}/>
       <AgentOverviewLink compact className="hostbar-agents"/>
     </header>}
     {mobile && !uiMode && (panes?.length || 0) > 1 && <nav className="mobile-pane-chips" aria-label="切换终端">{panes!.map((pane) => <button type="button" key={pane.pane_id} className={`mobile-pane-chip${pane.pane_id === paneID ? ' mobile-pane-chip-active' : ''}`} aria-pressed={pane.pane_id === paneID} onClick={() => { setPaneID(pane.pane_id); afterSelectLocation() }}><StatusDot status={pane.agent_status || 'unknown'}/>{paneTitle(pane)}</button>)}</nav>}
@@ -1364,7 +1366,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
           {plainTerminals.map((pane) => sessionRow(pane, workspaces.find((item) => item.workspace_id === pane.workspace_id)?.label || ''))}
         </SessionGroup>}
       </nav>
-      <div className="sidebar-footer"><button type="button" className="session-shell" data-tooltip="完整终端：分屏、Herdr 快捷键" onClick={() => switchMode('shell')}><SquareTerminal size={13}/>Shell 工作台</button><span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
+      {sidebarFooter}
     </aside>}
     {!mobile && !uiMode && <aside className="workbench-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
       <SidebarSection title="工作区" action={<button className="workspace-create" aria-label="新建工作区" disabled={workspaceBusy || connection !== 'ready'} onClick={() => void createWorkspace()}><Plus size={14}/><span>{workspaceBusy ? '创建中…' : '新建'}</span></button>}>
@@ -1382,7 +1384,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <SidebarSection title="Agent 状态">
         {agents.length === 0 ? <p className="sidebar-empty">当前工作区暂无 Agent</p> : agents.map((agent) => <button className={`sidebar-row agent-row ${agent.pane_id === paneID ? 'sidebar-row-active' : ''}`} key={agent.pane_id} data-tooltip={`${agentDisplayName(agent, snapshot?.panes)} · ${tabName(tabs, agent.tab_id)} · ${sessionStatusLabel(agent)}`} aria-current={agent.pane_id === paneID ? 'true' : undefined} onClick={() => selectAgent(agent)} onContextMenu={(event) => openAgentContextMenu(event, agent)}><StatusDot status={agent.agent_status}/><span className="agent-meta"><strong>{agentDisplayName(agent, snapshot?.panes)}</strong><small>{tabName(tabs, agent.tab_id)}</small></span><span className="agent-state">{sessionStatusLabel(agent)}</span></button>)}
       </SidebarSection>
-      <div className="sidebar-footer"><span>herdrx</span><span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
+      {sidebarFooter}
     </aside>}
 
     <main className="workbench-main">

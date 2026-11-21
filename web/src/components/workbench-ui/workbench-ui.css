@@ -224,8 +224,6 @@ button.session-header-title:focus-visible, .session-header-back:focus-visible { 
 .session-more:hover { background: var(--panel); color: var(--text); }
 .session-row:hover .session-more, .session-group-head:hover .session-more, .session-more:focus-visible, .session-more[aria-expanded="true"] { opacity: 1; }
 .session-row-main:focus-visible, .session-new:focus-visible, .session-more:focus-visible, .session-group-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.session-sidebar .sidebar-footer { padding-left: 4px; }
-.session-shell { color: var(--text) !important; }
 @media (hover: none) { .session-more { opacity: 1; } }
 @media (pointer: coarse) {
   .session-row-main, .session-new, .session-group-title { min-height: 44px; }
