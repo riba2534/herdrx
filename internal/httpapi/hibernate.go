@@ -104,21 +104,25 @@ type hibernationSkip struct {
 	seq   int64
 }
 
+// hibernationReason 是一个 pane 上次被跳过的会话和原因。
+type hibernationReason struct{ sessionID, reason string }
+
 // panePlace 是 pane 所在的标签页和终端。
 type panePlace struct{ tabID, terminalID string }
 
 // hibernationState 是循环自己的记忆，只在它的 goroutine 里用：每个空闲会话从哪一刻起没动静，
-// 被跳过的会话退避到什么时候，会话记录读到了哪里，以及每台主机上一次读到的各 pane 位置。服务重启后从头计时。
+// 被跳过的会话退避到什么时候、上次因为什么跳过，会话记录读到了哪里，以及每台主机上一次读到的各 pane 位置。服务重启后从头计时。
 type hibernationState struct {
 	idle    map[string]hibernationIdle
 	backoff map[string]hibernationSkip
+	reasons map[string]hibernationReason
 	logs    map[string]*hibernationLog
 	seen    map[string]map[string]panePlace
 }
 
 func newHibernationState() *hibernationState {
-	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]hibernationSkip), logs: make(map[string]*hibernationLog),
-		seen: make(map[string]map[string]panePlace)}
+	return &hibernationState{idle: make(map[string]hibernationIdle), backoff: make(map[string]hibernationSkip), reasons: make(map[string]hibernationReason),
+		logs: make(map[string]*hibernationLog), seen: make(map[string]map[string]panePlace)}
 }
 
 // observed 记下这次快照里各 pane 的位置，返回上一次的；刚启动或中间没看到时为 nil。
@@ -174,6 +178,11 @@ func (s *hibernationState) observe(hostID string, agents []herdr.Agent, now time
 			delete(s.backoff, key)
 		}
 	}
+	for key := range s.reasons {
+		if strings.HasPrefix(key, prefix) && !live[key] {
+			delete(s.reasons, key)
+		}
+	}
 	for key := range s.logs {
 		if strings.HasPrefix(key, prefix) && !live[key] {
 			delete(s.logs, key)
@@ -192,6 +201,11 @@ func (s *hibernationState) forgetHosts(live map[string]bool) {
 	for key := range s.backoff {
 		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
 			delete(s.backoff, key)
+		}
+	}
+	for key := range s.reasons {
+		if hostID, _, _ := strings.Cut(key, "\x00"); !live[hostID] {
+			delete(s.reasons, key)
 		}
 	}
 	for key := range s.logs {
@@ -320,16 +334,38 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 			return
 		}
 		outcome, until := a.hibernationActivity(ctx, state, host, item.Settings, endpoint, snapshot, agent, now)
+		audited := outcome != ""
 		if outcome == "" {
-			outcome, until = a.hibernatePane(ctx, host, item.Settings, endpoint, agent), now.Add(hibernationBackoff)
+			outcome, audited = a.hibernatePane(ctx, host, item.Settings, endpoint, agent)
+			until = now.Add(hibernationBackoff)
 		}
 		switch outcome {
 		case store.HibernationHibernated, store.HibernationFailed, "busy", "changed", "watched", "scanning":
 		default:
 			state.backoff[hibernationKey(host.ID, agent.PaneID)] = hibernationSkip{until: until, seq: agent.StateChangeSeq}
 			a.logger.Info("hibernation skipped", "host_id", host.ID, "pane_id", agent.PaneID, "reason", outcome)
+			a.auditSkip(ctx, state, host, snapshot, agent, outcome, audited)
 		}
 	}
+}
+
+// auditSkip 把跳过的原因记进审计。同一会话原因变了才记：退避到期后又因为同样的原因跳过，不再记一条。
+// audited 是这次已经自己记过（会话记录、退出时的结果），只更新记忆。
+func (a *API) auditSkip(ctx context.Context, state *hibernationState, host store.Host, snapshot herdr.Snapshot, agent herdr.Agent, reason string, audited bool) {
+	var pane herdr.Pane
+	if found, _ := hibernationTarget(snapshot, agent.PaneID); found != nil {
+		pane = *found
+	}
+	key, note := hibernationKey(host.ID, agent.PaneID), hibernationReason{sessionID: hibernationSessionID(pane, agent), reason: reason}
+	if state.reasons[key] == note {
+		return
+	}
+	state.reasons[key] = note
+	if audited {
+		return
+	}
+	encoded, _ := json.Marshal(map[string]any{"pane_id": agent.PaneID, "session_id": note.sessionID, "result": reason})
+	a.store.Audit(ctx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
 }
 
 // hibernationScreen 核对画面：有对话框、输入框里有字或有后台任务时返回跳过的原因；
@@ -488,8 +524,8 @@ func hibernationTarget(snapshot herdr.Snapshot, paneID string) (*herdr.Pane, *he
 	return pane, agent
 }
 
-// hibernatePane 核对一个候选会话后让它退出，返回结果：hibernated、failed，或跳过的原因。
-func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store.HibernationSettings, endpoint herdr.Endpoint, candidate herdr.Agent) string {
+// hibernatePane 核对一个候选会话后让它退出，返回结果：hibernated、failed，或跳过的原因；第二个值是这个结果自己记过审计（走到了退出那一步）。
+func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store.HibernationSettings, endpoint herdr.Endpoint, candidate herdr.Agent) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, hibernationPaneBudget)
 	defer cancel()
 	paneID := candidate.PaneID
@@ -498,55 +534,55 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	unlock, err := a.prompts.answers.lock(lockCtx, host.ID+"\x00"+paneID)
 	cancelLock()
 	if err != nil {
-		return "busy"
+		return "busy", false
 	}
 	defer unlock()
 	if _, err := a.store.AgentHibernation(ctx, host.ID, paneID); err == nil {
-		return "changed"
+		return "changed", false
 	} else if !errors.Is(err, store.ErrNotFound) {
-		return "database_error"
+		return "database_error", false
 	}
 	snapshot, err := endpoint.Snapshot(ctx)
 	if err != nil {
-		return "read_failed"
+		return "read_failed", false
 	}
 	pane, agent := hibernationTarget(snapshot, paneID)
 	if pane == nil || agent == nil || agent.Agent != "claude" || agent.StateChangeSeq != candidate.StateChangeSeq || !hibernationIdleStatus(agent.AgentStatus) || pane.TerminalID == "" {
-		return "changed"
+		return "changed", false
 	}
 	screen, err := readVisibleScreen(ctx, endpoint, paneID)
 	if err != nil {
-		return "read_failed"
+		return "read_failed", false
 	}
 	reason, mode := hibernationScreen(screen)
 	if reason != "" {
-		return reason
+		return reason, false
 	}
 	process, err := readPaneProcess(ctx, endpoint, paneID)
 	if err != nil {
-		return "read_failed"
+		return "read_failed", false
 	}
 	// Claude 必须是 shell 里输入启动的，退出后 pane 才会留着。
 	if !process.claudeRunning() {
-		return "not_child"
+		return "not_child", false
 	}
 	sessionID := hibernationSessionID(*pane, *agent)
 	if sessionID == "" {
-		return "no_session"
+		return "no_session", false
 	}
 	launch := a.hibernationLauncher(ctx, host.ID, *pane, process.argv)
 	if !launch.known && !settings.AllowUnknownLauncher {
-		return "launcher_unknown"
+		return "launcher_unknown", false
 	}
 	if mode == "bypassPermissions" && !launch.allowBypass {
-		return "bypass_unrestorable"
+		return "bypass_unrestorable", false
 	}
 	// --dangerously-skip-permissions 压过 --permission-mode，恢复后会比休眠前宽。
 	if launch.bypass && mode != "bypassPermissions" {
-		return "mode_unrestorable"
+		return "mode_unrestorable", false
 	}
 	if a.viewers.watched(host.ID, paneID) {
-		return "watched"
+		return "watched", false
 	}
 	cwd := pane.CWD
 	for _, fallback := range []string{pane.ForegroundCWD, agent.CWD} {
@@ -563,15 +599,15 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 		Launcher: launch.launcher, AllowBypass: launch.allowBypass, PermissionMode: mode, PaneLabel: pane.Label, Name: agent.Name, Title: pane.TerminalTitleStripped,
 		AgentStatus: status, StateChangeSeq: agent.StateChangeSeq, ClaudePID: process.group, State: store.HibernationHibernating}
 	if err := a.store.PutAgentHibernation(ctx, row); err != nil {
-		return "database_error"
+		return "database_error", false
 	}
 	// 行写下后 Web 的输入会被拦住；再读一屏，确认核对之后没人往输入框里打过字。
 	if screen, err := readVisibleScreen(ctx, endpoint, paneID); err != nil {
 		a.dropHibernation(ctx, host.ID, paneID)
-		return "read_failed"
+		return "read_failed", false
 	} else if again, _ := hibernationScreen(screen); again != "" {
 		a.dropHibernation(ctx, host.ID, paneID)
-		return again
+		return again, false
 	}
 	state, code := exitClaude(ctx, endpoint, paneID, process.shellPID)
 	if state == store.HibernationHibernated {
@@ -597,7 +633,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	}
 	encoded, _ := json.Marshal(details)
 	a.store.Audit(recordCtx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
-	return outcome
+	return outcome, true
 }
 
 // auditReconciledHibernation 补记对账时才确认的休眠：退出当时没确认，或写结果前服务停了。

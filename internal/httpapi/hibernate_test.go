@@ -203,7 +203,8 @@ func newHibernateFixture(t *testing.T, screen string) *hibernateFixture {
 }
 
 func (f *hibernateFixture) hibernate(settings store.HibernationSettings) string {
-	return f.api.hibernatePane(context.Background(), f.host, settings, f.endpoint, f.candidate)
+	outcome, _ := f.api.hibernatePane(context.Background(), f.host, settings, f.endpoint, f.candidate)
+	return outcome
 }
 
 func (f *hibernateFixture) row(t *testing.T) (store.AgentHibernation, error) {
@@ -1045,6 +1046,57 @@ func TestHibernateHostWaitsForTheThresholdAndKeepsTheRowInSync(t *testing.T) {
 	}
 	if got := len(f.endpoint.inputs()); got != 2 {
 		t.Fatalf("inputs %v", f.endpoint.inputs())
+	}
+}
+
+func TestHibernateHostAuditsASkipOnlyWhenTheReasonChanges(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	ctx := context.Background()
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	loop := newHibernationState()
+	visit := func(at time.Time) {
+		t.Helper()
+		hosts, err := f.db.HibernationHosts(ctx)
+		if err != nil || len(hosts) != 1 {
+			t.Fatalf("hosts %+v, %v", hosts, err)
+		}
+		f.api.hibernateHost(ctx, loop, hosts[0], at)
+	}
+	// The session moved (ending the backoff) and then sat idle past the threshold again.
+	idleAgain := func(from time.Time, seq int64, argv []string) time.Time {
+		t.Helper()
+		f.endpoint.mu.Lock()
+		f.endpoint.snapshot.Agents[0].StateChangeSeq, f.endpoint.argv = seq, argv
+		f.endpoint.mu.Unlock()
+		visit(from)
+		visit(from.Add(61 * time.Minute))
+		return from.Add(61 * time.Minute)
+	}
+	unknown := []string{"claude"}
+	bypass := []string{"claude", "--dangerously-skip-permissions", "--session-id", hibernateTestSession}
+
+	at := idleAgain(time.Now(), 8, unknown)
+	visit(at.Add(30 * time.Second))
+	at = idleAgain(at.Add(time.Minute), 9, unknown)
+	at = idleAgain(at.Add(time.Minute), 10, bypass)
+	idleAgain(at.Add(time.Minute), 11, unknown)
+
+	var results []string
+	for _, entry := range slices.Backward(f.audits(t)) {
+		var details map[string]any
+		_ = json.Unmarshal(entry.Details, &details)
+		if want := map[string]any{"pane_id": "w1:p2", "session_id": hibernateTestSession, "result": details["result"]}; !reflect.DeepEqual(details, want) {
+			t.Fatalf("details %v", details)
+		}
+		results = append(results, details["result"].(string))
+	}
+	if want := []string{"launcher_unknown", "mode_unrestorable", "launcher_unknown"}; !reflect.DeepEqual(results, want) {
+		t.Fatalf("audited %v, want %v", results, want)
+	}
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("inputs %v", inputs)
 	}
 }
 
