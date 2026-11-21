@@ -37,8 +37,8 @@ const collapsedCards = new Set<string>()
 /**
  * Web UI 模式的交互卡片。对话记录里最后一个 AskUserQuestion / ExitPlanMode 还没有结果，
  * 或 pane 处于 blocked 时，每 1.5 秒读一次屏上的对话框，按 `dialog.kind` 显示提问、确认、
- * 计划或信任目录卡片；认不出的对话框交给 DialogCard。ExitPlanMode 等批准时 Herdr 报 idle，
- * 所以不能只看 Herdr 状态。作答一律走读屏校验的按键接口，结果不确定时不自动重按。
+ * 计划或信任目录卡片；认不出的对话框交给 DialogCard。Herdr 0.9.1 实测对计划审批和提问报 blocked，
+ * 其他版本没测，所以不能只看 Herdr 状态。作答一律走读屏校验的按键接口，结果不确定时不自动重按。
  */
 export function InteractionPanel(props: InteractionPanelProps) {
   return <InteractionPanelBody key={`${props.hostID}\n${props.pane.pane_id}`} {...props}/>
