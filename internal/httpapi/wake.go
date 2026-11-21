@@ -280,6 +280,15 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	if err != nil {
 		return wakeError(http.StatusBadGateway, "herdr_unavailable", "读取远程主机上的 Herdr 状态失败，什么都没有输入。请检查主机连接后重试")
 	}
+	// 这个会话已经在某个 pane 里跑着（上次恢复超时后才起来，或在终端里手动恢复过）：认领它，不再输入。
+	if running := sessionRunningIn(ctx, endpoint, snapshot, row.SessionID); running != nil {
+		a.dropHibernation(ctx, host.ID, row.PaneID)
+		reply := wakeReply{status: http.StatusOK, body: awakeBody(*running), result: "already_awake"}
+		if running.ID != row.PaneID {
+			reply.target = running.ID
+		}
+		return reply
+	}
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
 		if newTab {
@@ -306,6 +315,30 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		return wakeReply{status: http.StatusConflict, body: body, result: "needs_new_tab", code: reason}
 	}
 	return a.resumeIn(ctx, endpoint, host, row, *pane)
+}
+
+// sessionRunningIn 找 Herdr 认出了 Agent、前台正跑着这个会话的 pane：组长 argv 带着会话编号，或 Herdr 报的
+// agent_session 是它。Herdr 的状态会晚一拍，只凭它不算，前台还得跑着程序。
+func sessionRunningIn(ctx context.Context, endpoint herdr.Endpoint, snapshot herdr.Snapshot, sessionID string) *herdr.Pane {
+	for index := range snapshot.Panes {
+		pane := &snapshot.Panes[index]
+		_, agent := hibernationTarget(snapshot, pane.ID)
+		if agent == nil && pane.Agent == "" {
+			continue
+		}
+		process, err := readPaneProcess(ctx, endpoint, pane.ID)
+		if err != nil {
+			continue
+		}
+		var evidence herdr.Agent
+		if agent != nil {
+			evidence = *agent
+		}
+		if process.runsSession(sessionID) || (process.claudeRunning() && hibernationSessionID(*pane, evidence) == sessionID) {
+			return pane
+		}
+	}
+	return nil
 }
 
 // wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因。

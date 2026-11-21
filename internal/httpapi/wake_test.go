@@ -36,7 +36,8 @@ type wakeTestPane struct {
 // "crash" starts it and has it quit a few reads later, "inline" starts it and
 // leaves the typed line on screen until it draws ready a few reads later,
 // "rc" first has a command from the shell's rc hold the foreground and exit,
-// and only then starts Claude, which draws ready.
+// and only then starts Claude, which draws ready, "late" starts nothing until
+// the test does.
 // The started Claude's argv is the typed line with the launcher expanded.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
@@ -506,6 +507,101 @@ func TestWakeIsNotFooledByTheShellsRcHoldingTheForeground(t *testing.T) {
 		t.Fatalf("reply %v", got)
 	}
 	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p5|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+	if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row stayed: %v", err)
+	}
+}
+
+// runElsewhere adds w1:p7, a pane Herdr sees an agent in, with its foreground
+// running argv, or back at its prompt when argv is nil.
+func (f *wakeFixture) runElsewhere(argv []string, evidence *herdr.AgentSession) {
+	f.endpoint.mu.Lock()
+	defer f.endpoint.mu.Unlock()
+	pane := herdr.Pane{ID: "w1:p7", WorkspaceID: "w1", TabID: "w1:t7", TerminalID: "term_7", CWD: "/srv/proj", Agent: "claude", AgentSession: evidence}
+	f.endpoint.snapshot.Panes = append(slices.Clone(f.endpoint.snapshot.Panes), pane)
+	f.endpoint.panes["w1:p7"] = &wakeTestPane{screen: f.endpoint.ready, running: argv != nil, argv: argv}
+}
+
+func TestWakeClaimsAPaneAlreadyRunningTheSession(t *testing.T) {
+	evidence := &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession}
+	for name, test := range map[string]struct {
+		argv       []string
+		evidence   *herdr.AgentSession
+		paneClosed bool
+	}{
+		"resumed by hand":           {argv: []string{"claude", "--resume", hibernateTestSession}},
+		"reported by herdr":         {argv: []string{"claude"}, evidence: evidence},
+		"terminal closed, by argv":  {argv: []string{"claude", "--resume=" + hibernateTestSession}, paneClosed: true},
+		"terminal closed, by herdr": {argv: []string{"claude"}, evidence: evidence, paneClosed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			body := map[string]any{}
+			if test.paneClosed {
+				f.endpoint.snapshot.Panes = nil
+				delete(f.endpoint.panes, "w1:p2")
+				f.put(t, func(row *store.AgentHibernation) {
+					row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+				})
+				body["new_tab"] = true
+			}
+			f.runElsewhere(test.argv, test.evidence)
+			if got := f.wake(t, body, 200); got["state"] != "awake" || got["pane_id"] != "w1:p7" || got["tab_id"] != "w1:t7" {
+				t.Fatalf("reply %v", got)
+			}
+			if typed := f.endpoint.typed(); len(typed) != 0 {
+				t.Fatalf("typed %q", typed)
+			}
+			if created := f.endpoint.called("tab.create"); len(created) != 0 {
+				t.Fatalf("tab.create %v", created)
+			}
+			if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("row stayed: %v", err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "already_awake" || audits[0]["target_pane_id"] != "w1:p7" {
+				t.Fatalf("audits %v", audits)
+			}
+		})
+	}
+}
+
+// Herdr may still report the session for a pane whose Claude has quit.
+func TestWakeDoesNotClaimAPaneWhoseClaudeHasQuit(t *testing.T) {
+	f := newWakeFixture(t)
+	f.runElsewhere(nil, &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession})
+	if got := f.wake(t, map[string]any{}, 200); got["pane_id"] != "w1:p2" {
+		t.Fatalf("reply %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
+// A Claude that comes up only after the wake gave up is the one a retry gets.
+func TestWakeRetryClaimsAClaudeThatCameUpLate(t *testing.T) {
+	f := newWakeFixture(t)
+	f.endpoint.snapshot.Panes = nil
+	delete(f.endpoint.panes, "w1:p2")
+	f.put(t, func(row *store.AgentHibernation) {
+		row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+	})
+	f.endpoint.resumeTo = "late"
+	if got := f.wake(t, map[string]any{"new_tab": true}, 502); got["code"] != "wake_failed" {
+		t.Fatalf("reply %v", got)
+	}
+	f.endpoint.mu.Lock()
+	f.endpoint.panes["w1:p5"].running, f.endpoint.panes["w1:p5"].screen = true, f.endpoint.ready
+	f.endpoint.snapshot.Panes[0].Agent = "claude"
+	f.endpoint.mu.Unlock()
+	if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
+		t.Fatalf("retry %v", got)
+	}
+	if created := f.endpoint.called("tab.create"); len(created) != 1 {
+		t.Fatalf("tab.create %v", created)
+	}
+	if typed := f.endpoint.typed(); len(typed) != 1 {
 		t.Fatalf("typed %q", typed)
 	}
 	if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
