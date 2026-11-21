@@ -126,6 +126,28 @@ func TestPushBlockedIsImmediateWithDeepLinkAndChineseText(t *testing.T) {
 	}
 }
 
+func TestPushNamesSessionsLikeTheWorkbench(t *testing.T) {
+	host := store.Host{Name: "构建机"}
+	for _, tc := range []struct {
+		name, label, agentName, agent, title string
+		wantTitle, wantBody                  string
+	}{
+		{name: "rename wins", label: "修登录", agentName: "reviewer", agent: "claude", title: "整理推送文案", wantTitle: "修登录", wantBody: "整理推送文案\n构建机"},
+		{name: "Herdr name before the topic", agentName: "reviewer", agent: "claude", title: "整理推送文案", wantTitle: "reviewer", wantBody: "整理推送文案\n构建机"},
+		{name: "topic is not repeated", agent: "claude", title: "整理推送文案", wantTitle: "整理推送文案", wantBody: "构建机"},
+		{name: "placeholder title", agent: "claude", title: "Claude Code", wantTitle: "claude", wantBody: "构建机"},
+		{name: "other agents keep their kind", agent: "codex", title: "zsh", wantTitle: "codex", wantBody: "zsh\n构建机"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			describe := pushDescriber(host, herdr.Snapshot{Panes: []herdr.Pane{{ID: "w1:p1", Label: tc.label, TerminalTitleStripped: tc.title}}})
+			title, body := describe(herdr.Agent{Name: tc.agentName, Agent: tc.agent, PaneID: "w1:p1"})
+			if title != tc.wantTitle || body != tc.wantBody {
+				t.Fatalf("got %q / %q, want %q / %q", title, body, tc.wantTitle, tc.wantBody)
+			}
+		})
+	}
+}
+
 func TestPushDoneWaitsSixtySecondsAndSkipsSeenRounds(t *testing.T) {
 	ctx := context.Background()
 	t.Run("unread", func(t *testing.T) {

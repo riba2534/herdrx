@@ -337,13 +337,27 @@ func pushDescriber(host store.Host, snapshot herdr.Snapshot) func(herdr.Agent) (
 	for _, tab := range snapshot.Tabs {
 		tabs[tab.ID] = tab.Label
 	}
-	titles := make(map[string]string, len(snapshot.Panes))
+	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
-		titles[pane.ID] = strings.TrimSpace(pane.TerminalTitleStripped)
+		panes[pane.ID] = pane
 	}
 	hostName := pushTruncate(host.Name, 60)
 	return func(agent herdr.Agent) (string, string) {
-		name := pushTruncate(firstNonEmpty(agent.Name, agent.Agent, "Agent"), 60)
+		pane := panes[agent.PaneID]
+		title := strings.TrimSpace(pane.TerminalTitleStripped)
+		if title == "Claude Code" { // Claude Code 有话题之前的占位标题。
+			title = ""
+		}
+		topic := ""
+		if agent.Agent == "claude" {
+			topic = title
+		}
+		// 和网页的 sessionTitle（web/src/lib/labels.ts）同一顺序。
+		name := firstNonEmpty(pane.Label, agent.Name, topic, agent.Agent, "Agent")
+		if title == name {
+			title = ""
+		}
+		name = pushTruncate(name, 60)
 		location := hostName
 		if label := pushTruncate(workspaces[agent.WorkspaceID], 60); label != "" {
 			location += " · " + label
@@ -351,7 +365,7 @@ func pushDescriber(host store.Host, snapshot herdr.Snapshot) func(herdr.Agent) (
 				location += " › " + tab
 			}
 		}
-		if title := pushTruncate(titles[agent.PaneID], 120); title != "" {
+		if title := pushTruncate(title, 120); title != "" {
 			return name, title + "\n" + location
 		}
 		return name, location
