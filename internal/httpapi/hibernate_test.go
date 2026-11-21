@@ -479,6 +479,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			shortenHibernationWaits(t, 2*time.Second)
 			f := newHibernateFixture(t, claudeScreen(t, name))
+			f.endpoint.snapshot.Panes[0].Label = "Login fix"
 			if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
 				t.Fatalf("outcome %q", got)
 			}
@@ -487,7 +488,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			row, err := f.row(t)
 			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
-				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
+				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.PaneLabel != "Login fix" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			audits := f.audits(t)

@@ -348,17 +348,19 @@ func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 // The new tab carries the name the session has on the web page.
 func TestWakeInANewTabNamesTheTabAfterTheSession(t *testing.T) {
 	for name, test := range map[string]struct {
-		agentName, title string
-		label            any
+		paneLabel, agentName, title string
+		label                       any
 	}{
-		"topic":           {"", "Fix login", "Fix login"},
-		"agent name":      {"review", "Fix login", "review"},
-		"no topic yet":    {"", "Claude Code", nil},
-		"nothing to name": {"", "", nil},
-		"too long":        {"", strings.Repeat("长", sessionLabelMaxRune+1), nil},
+		"name given in herdrx": {"修登录", "review", "Fix login", "修登录"},
+		"topic":                {"", "", "Fix login", "Fix login"},
+		"agent name":           {"", "review", "Fix login", "review"},
+		"no topic yet":         {"", "", "Claude Code", nil},
+		"nothing to name":      {"", "", "", nil},
+		"too long":             {"", "", strings.Repeat("长", sessionLabelMaxRune+1), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWakeFixture(t)
+			f.endpoint.snapshot.Panes[0].Label = test.paneLabel
 			f.put(t, func(row *store.AgentHibernation) { row.Name, row.Title = test.agentName, test.title })
 			f.wake(t, map[string]any{"new_tab": true}, 200)
 			if created := f.endpoint.called("tab.create"); len(created) != 1 || created[0]["label"] != test.label {
@@ -368,10 +370,11 @@ func TestWakeInANewTabNamesTheTabAfterTheSession(t *testing.T) {
 	}
 }
 
-// A name given in herdrx lives on the pane, so the new pane takes it over while the old one is still there to read it from.
+// A name given in herdrx is read from the old pane while it is there, and from the hibernation record once it has closed.
 func TestWakeInANewTabKeepsTheNameGivenInHerdrx(t *testing.T) {
 	f := newWakeFixture(t)
 	f.endpoint.snapshot.Panes[0].Label = "修登录"
+	f.put(t, func(row *store.AgentHibernation) { row.PaneLabel = "旧名字" })
 	f.wake(t, map[string]any{"new_tab": true}, 200)
 	if renamed := f.endpoint.called("pane.rename"); len(renamed) != 1 || renamed[0]["pane_id"] != "w1:p5" || renamed[0]["label"] != "修登录" {
 		t.Fatalf("pane.rename %v", renamed)
@@ -381,11 +384,14 @@ func TestWakeInANewTabKeepsTheNameGivenInHerdrx(t *testing.T) {
 	closed.endpoint.snapshot.Panes = nil
 	delete(closed.endpoint.panes, "w1:p2")
 	closed.put(t, func(row *store.AgentHibernation) {
-		row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+		row.State, row.ErrorCode, row.PaneLabel = store.HibernationFailed, hibernationPaneClosed, "修登录"
 	})
 	closed.wake(t, map[string]any{"new_tab": true}, 200)
-	if renamed := closed.endpoint.called("pane.rename"); len(renamed) != 0 {
+	if renamed := closed.endpoint.called("pane.rename"); len(renamed) != 1 || renamed[0]["pane_id"] != "w1:p5" || renamed[0]["label"] != "修登录" {
 		t.Fatalf("pane.rename %v", renamed)
+	}
+	if created := closed.endpoint.called("tab.create"); len(created) != 1 || created[0]["label"] != "修登录" {
+		t.Fatalf("tab.create %v", created)
 	}
 }
 

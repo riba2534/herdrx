@@ -294,7 +294,7 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
 		if newTab {
-			return a.wakeInNewTab(ctx, endpoint, host, row, "") // pane 关了，在 herdrx 里起的名字跟着没了。
+			return a.wakeInNewTab(ctx, endpoint, host, row, row.PaneLabel) // pane 关了，名字取休眠时记下的。
 		}
 		return wakeError(http.StatusNotFound, "pane_not_found", paneClosedMessage)
 	}
@@ -374,7 +374,7 @@ func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr
 // wakeInNewTab 在会话的工作区新开一个标签页恢复，新 pane 沿用原 pane 的名字。任何失败都不关闭已经建好的 pane。
 func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation, paneLabel string) wakeReply {
 	params := map[string]any{"workspace_id": row.WorkspaceID, "cwd": row.CWD, "focus": false}
-	if label := wakeTabLabel(row); label != "" {
+	if label := wakeTabLabel(paneLabel, row); label != "" {
 		params["label"] = label
 	}
 	raw, err := endpoint.Call(ctx, "tab.create", params)
@@ -409,10 +409,13 @@ func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host st
 	return a.resumeIn(ctx, endpoint, host, row, target)
 }
 
-// wakeTabLabel 是新标签页的标签，取网页上显示的会话名：Agent 名，没有时用 Claude 的终端标题（还没有主题时
-// 标题是 Claude Code）。超出新建会话标签的限制时不起名。
-func wakeTabLabel(row store.AgentHibernation) string {
-	label := row.Name
+// wakeTabLabel 是新标签页的标签，取网页上显示的会话名：pane 的名字、Agent 名，都没有时用 Claude 的终端标题
+// （还没有主题时标题是 Claude Code）。超出新建会话标签的限制时不起名。
+func wakeTabLabel(paneLabel string, row store.AgentHibernation) string {
+	label := paneLabel
+	if label == "" {
+		label = row.Name
+	}
 	if title := strings.TrimSpace(row.Title); label == "" && title != "Claude Code" {
 		label = title
 	}

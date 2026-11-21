@@ -126,11 +126,56 @@ func TestHibernationSettingsSavedBeforeCollabHoursKeepTheDefault(t *testing.T) {
 	}
 }
 
+// Rows from before pane_label keep working, and so does a binary from then: it names its columns and leaves pane_label to the default.
+func TestAgentHibernationsSavedBeforePaneLabel(t *testing.T) {
+	dir := t.TempDir()
+	dataStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := dataStore.CreateUser(ctx, User{ID: "usr_a", Email: "a@example.test", PasswordHash: "hash", DisplayName: "A", Role: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dataStore.CreateHost(ctx, Host{ID: "hst_a", OwnerID: "usr_a", Name: "A", Transport: "ssh", Hostname: "a.example.test", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	dataStore.Close()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "herdrx.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`ALTER TABLE agent_hibernations DROP COLUMN pane_label`,
+		`INSERT INTO agent_hibernations(host_id,pane_id,session_id,state,created_at,updated_at) VALUES('hst_a','w1:p1','sess-1','hibernated','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z')`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	dataStore, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataStore.Close()
+	if row, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p1"); err != nil || row.SessionID != "sess-1" || row.PaneLabel != "" {
+		t.Fatalf("row = %+v, %v", row, err)
+	}
+	if _, err := dataStore.db.ExecContext(ctx, `INSERT INTO agent_hibernations(host_id,pane_id,terminal_id,workspace_id,tab_id,session_id,cwd,launcher,allow_bypass,permission_mode,shell_prompt,name,title,agent_status,state_change_seq,claude_pid,state,error_code,created_at,updated_at)
+VALUES('hst_a','w1:p2','','','','sess-2','','',0,'','','','','',0,0,'hibernated','','2026-11-21T00:00:00Z','2026-11-21T00:00:00Z')`); err != nil {
+		t.Fatalf("an older binary's insert: %v", err)
+	}
+	if row, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p2"); err != nil || row.SessionID != "sess-2" || row.PaneLabel != "" {
+		t.Fatalf("older binary's row = %+v, %v", row, err)
+	}
+}
+
 func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	dataStore := hibernationStore(t)
 	ctx := context.Background()
 	row := AgentHibernation{HostID: "hst_a", PaneID: "w1:p2", TerminalID: "term_1", WorkspaceID: "w1", TabID: "w1:t2", SessionID: "sess-1", CWD: "/srv/proj",
-		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", ShellPrompt: "c0ffee", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, ClaudePID: 4242, State: HibernationHibernating}
+		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", ShellPrompt: "c0ffee", PaneLabel: "Login fix", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, ClaudePID: 4242, State: HibernationHibernating}
 	if err := dataStore.PutAgentHibernation(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +185,7 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	rows, err := dataStore.AgentHibernations(ctx, "hst_a")
 	got := rows["w1:p2"]
 	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" || got.ShellPrompt != "c0ffee" ||
-		got.Title != "Fix login" || got.StateChangeSeq != 12 || got.ClaudePID != 4242 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
+		got.PaneLabel != "Login fix" || got.Title != "Fix login" || got.StateChangeSeq != 12 || got.ClaudePID != 4242 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}
 	if one, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p2"); err != nil || one.SessionID != "sess-1" || one.CWD != "/srv/proj" {

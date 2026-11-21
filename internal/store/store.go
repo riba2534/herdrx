@@ -366,6 +366,9 @@ CREATE TABLE IF NOT EXISTS user_workbench_writers (
 	if err := ensureColumn(db, "agent_hibernations", "claude_pid", `ALTER TABLE agent_hibernations ADD COLUMN claude_pid INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	if err := ensureColumn(db, "agent_hibernations", "pane_label", `ALTER TABLE agent_hibernations ADD COLUMN pane_label TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS invites_created ON invites(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(user_id, id);
