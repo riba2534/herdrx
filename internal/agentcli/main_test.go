@@ -10,8 +10,8 @@ import (
 func TestMain(m *testing.M) {
 	_ = os.Setenv(herdrAutostartEnv, "0")
 	code := m.Run()
-	if raceCLIDir != "" {
-		_ = os.RemoveAll(raceCLIDir)
+	if cliDir != "" {
+		_ = os.RemoveAll(cliDir)
 	}
 	os.Exit(code)
 }

@@ -52,25 +52,25 @@ func isolatedEnv(configDir, runtimeDir, stateDir string) []string {
 }
 
 var (
-	raceCLIOnce sync.Once
-	raceCLIDir  string // TestMain 退出前删除
-	raceCLIBin  string
-	raceCLIErr  error
+	cliOnce sync.Once
+	cliDir  string // TestMain 退出前删除
+	cliBin  string
+	cliErr  error
 )
 
-// buildCLI 从当前源码构建 race 插桩的可执行二进制，整个包只编一次再复制到用例的临时目录，绝不依赖本机固定安装或 Skip。
+// buildCLI 从当前源码构建可执行二进制，整个包只编一次再复制到用例的临时目录，绝不依赖本机固定安装或 Skip。
 func buildCLI(t *testing.T, targetBin string) {
 	t.Helper()
-	raceCLIOnce.Do(func() { raceCLIBin, raceCLIErr = buildRaceCLI() })
-	if raceCLIErr != nil {
-		t.Fatal(raceCLIErr)
+	cliOnce.Do(func() { cliBin, cliErr = compileCLI() })
+	if cliErr != nil {
+		t.Fatal(cliErr)
 	}
-	if err := copyExecutable(raceCLIBin, targetBin); err != nil {
+	if err := copyExecutable(cliBin, targetBin); err != nil {
 		t.Fatalf("copy cached herdrx binary: %v", err)
 	}
 }
 
-func buildRaceCLI() (string, error) {
+func compileCLI() (string, error) {
 	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
 	if _, err := os.Stat(goBin); err != nil {
 		var lookErr error
@@ -79,13 +79,17 @@ func buildRaceCLI() (string, error) {
 			return "", fmt.Errorf("cannot locate go binary: %v", lookErr)
 		}
 	}
-	dir, err := os.MkdirTemp("", "herdrx-race-cli-")
+	dir, err := os.MkdirTemp("", "herdrx-cli-")
 	if err != nil {
 		return "", err
 	}
-	raceCLIDir = dir
+	cliDir = dir
 	bin := filepath.Join(dir, "herdrx")
-	buildCmd := exec.Command(goBin, "build", "-race", "-o", bin, "../../cmd/herdrx")
+	args := []string{"build"}
+	if raceEnabled { // race 版 serve 在非 race 跑时会把正式端点的握手拖过期限，只随测试一起开
+		args = append(args, "-race")
+	}
+	buildCmd := exec.Command(goBin, append(args, "-o", bin, "../../cmd/herdrx")...)
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	var buildErr bytes.Buffer
 	buildCmd.Stderr = &buildErr
