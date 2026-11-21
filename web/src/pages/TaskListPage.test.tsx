@@ -164,6 +164,13 @@ describe('TaskListPage', () => {
     expect(screen.queryByText('跑发布')).not.toBeInTheDocument()
   })
 
+  it('names a plain terminal after its folder and says which host it is on', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, terminals: [...overview.terminals, { host_id: 'h2', host_name: '构建机', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', workspace_label: '发布', cwd: '/srv/app' }] })
+    window.history.replaceState(null, '', '/agents?kind=terminals')
+    await renderPage()
+    expect(row('app').querySelector('small')?.textContent).toBe('构建机 · 发布')
+  })
+
   it('opens a session in the mode its entry names without changing the device preference', async () => {
     localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
     resetWorkbenchModeForTest()

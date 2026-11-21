@@ -17,7 +17,7 @@ import { PaneDisplayMenu, type PaneDisplayTone, type PaneDisplayUndersized } fro
 import { attachTerminalTouch } from '../lib/terminalTouch'
 import { DEFAULT_DISPLAY, type TerminalDisplay } from '../lib/displayPreferences'
 import { isLocalInputTarget } from '../lib/keymap'
-import { paneDisplayName } from '../lib/labels'
+import { sessionTitle } from '../lib/labels'
 import type { PaneViewMode } from '../lib/paneViewMode'
 import type { TerminalControlState, TerminalResizeStatus, WorkbenchClient } from '../lib/workbench'
 import type { Pane } from '../types'
@@ -59,8 +59,9 @@ function clipboardBlocked() {
 
 const HISTORY_READ_LINES = 1000
 
-export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChange, externalControlsTrigger, inputFocusRequest = 0, client, hostID = '', pane, connectionEpoch, active, connected = true, viewMode = 'terminal', onViewModeChange, onPasteImages, sourceCols, sourceRows, layoutVersion, onFocus, onContextMenu, onControlReady, onSurfaceReady, theme, enhancedContrast, display = defaultDisplay, onFontSizeChange, onDisplayChange, headerControls, directInput = true, onDirectInput, optionAsMeta = false, screenReaderMode = false, keyboardInset = 0, transformInput }: { compact?: boolean; externalControlsTrigger?: RefObject<HTMLButtonElement | null>; inputFocusRequest?: number; controlsOpen?: boolean; onControlsOpenChange?: (open: boolean) => void; client: WorkbenchClient; hostID?: string; pane: Pane; connectionEpoch: number; active: boolean; connected?: boolean; viewMode?: PaneViewMode; onViewModeChange?: (mode: PaneViewMode) => void; onPasteImages?: (files: File[]) => void; sourceCols?: number; sourceRows?: number; layoutVersion?: number; onFocus: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; onSurfaceReady?: (handle: PaneSurfaceHandle | null) => void; theme: ITheme; enhancedContrast: boolean; display?: TerminalDisplay; onFontSizeChange?: (size: number) => void; onDisplayChange?: (patch: Partial<TerminalDisplay>) => void; headerControls?: ReactNode; directInput?: boolean; onDirectInput?: () => void; optionAsMeta?: boolean; screenReaderMode?: boolean; keyboardInset?: number; transformInput?: (data: string) => string }) {
+export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChange, externalControlsTrigger, inputFocusRequest = 0, client, hostID = '', pane, title, connectionEpoch, active, connected = true, viewMode = 'terminal', onViewModeChange, onPasteImages, sourceCols, sourceRows, layoutVersion, onFocus, onContextMenu, onControlReady, onSurfaceReady, theme, enhancedContrast, display = defaultDisplay, onFontSizeChange, onDisplayChange, headerControls, directInput = true, onDirectInput, optionAsMeta = false, screenReaderMode = false, keyboardInset = 0, transformInput }: { compact?: boolean; externalControlsTrigger?: RefObject<HTMLButtonElement | null>; inputFocusRequest?: number; controlsOpen?: boolean; onControlsOpenChange?: (open: boolean) => void; client: WorkbenchClient; hostID?: string; pane: Pane; title?: string; connectionEpoch: number; active: boolean; connected?: boolean; viewMode?: PaneViewMode; onViewModeChange?: (mode: PaneViewMode) => void; onPasteImages?: (files: File[]) => void; sourceCols?: number; sourceRows?: number; layoutVersion?: number; onFocus: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; onSurfaceReady?: (handle: PaneSurfaceHandle | null) => void; theme: ITheme; enhancedContrast: boolean; display?: TerminalDisplay; onFontSizeChange?: (size: number) => void; onDisplayChange?: (patch: Partial<TerminalDisplay>) => void; headerControls?: ReactNode; directInput?: boolean; onDirectInput?: () => void; optionAsMeta?: boolean; screenReaderMode?: boolean; keyboardInset?: number; transformInput?: (data: string) => string }) {
   const { confirm, dialog: confirmationDialog } = useConfirm(client)
+  const name = title || sessionTitle(pane)
   const [localControlsOpen, setLocalControlsOpen] = useState(false)
   const toolbarOpen = controlsOpen ?? localControlsOpen
   const setToolbarOpen = onControlsOpenChange ?? setLocalControlsOpen
@@ -677,7 +678,7 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
     terminal.unicode.activeVersion = '11'
     terminal.open(hostRef.current)
     const helper = hostRef.current.querySelector('textarea')
-    if (helper) helper.setAttribute('aria-label', `${paneDisplayName(pane)} 终端输入`)
+    if (helper) helper.setAttribute('aria-label', `${name} 终端输入`)
     void whenFontsReady().then(() => { if (mountedRef.current && termRef.current === terminal) fitRef.current() })
     terminal.attachCustomKeyEventHandler((event) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && ['+', '=', '-', '0'].includes(event.key)) {
@@ -752,8 +753,8 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
 
   useEffect(() => {
     const helper = hostRef.current?.querySelector('textarea')
-    if (helper) helper.setAttribute('aria-label', `${paneDisplayName(pane)} 终端输入`)
-  }, [pane.label, pane.agent, pane.terminal_title_stripped, pane.pane_id])
+    if (helper) helper.setAttribute('aria-label', `${name} 终端输入`)
+  }, [name])
 
   useEffect(() => {
     if (!onSurfaceReady) return
@@ -1206,16 +1207,16 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
         手机单 pane 布局把视图开关放在顶栏、尺寸状态放在画面角标，不再占一整行。 */}
     {!compact && <div className="pane-header">
       {controlling && <Button className="tool-button sizing-owner-badge" aria-label="释放尺寸控制" data-tooltip="由此窗口控制任务尺寸 · 点击释放，远端保持当前尺寸" onClick={releaseSizing}>此窗口控制尺寸</Button>}
-      <span className="pane-header-name" data-tooltip={paneDisplayName(pane)}><StatusDot status={pane.agent_status || 'unknown'}/><span>{paneDisplayName(pane)}</span></span>
+      <span className="pane-header-name" data-tooltip={name}><StatusDot status={pane.agent_status || 'unknown'}/><span>{name}</span></span>
       {onViewModeChange && <PaneViewToggle mode={viewMode} onChange={(mode) => { setToolbarOpen(false); onViewModeChange(mode) }}/>}
       <span className="pane-header-tools">
         {onContextMenu && pane.right_click_passthrough && <Button className="tool-button pane-menu-button pane-menu-standalone" aria-label="终端操作" data-tooltip="终端操作 · Shift+右键" onClick={(event) => { event.stopPropagation(); onContextMenu(event) }}><MoreHorizontal size={16}/></Button>}
-        <button type="button" ref={controlsTriggerRef} className="tool-button pane-controls-toggle" data-terminal-controls-trigger aria-label="终端工具" aria-expanded={toolbarOpen} data-tooltip={`${pane.label || pane.agent || '终端'} · 终端工具`} onClick={() => setToolbarOpen(!toolbarOpen)}><MoreHorizontal size={16}/></button>
+        <button type="button" ref={controlsTriggerRef} className="tool-button pane-controls-toggle" data-terminal-controls-trigger aria-label="终端工具" aria-expanded={toolbarOpen} data-tooltip={`${name} · 终端工具`} onClick={() => setToolbarOpen(!toolbarOpen)}><MoreHorizontal size={16}/></button>
       </span>
     </div>}
     <div className="pane-body">
       <header ref={toolbarRef} className="terminal-titlebar" hidden={!toolbarOpen} aria-label="终端工具栏">
-        <div className="terminal-title"><StatusDot status={pane.agent_status || 'unknown'} /><span data-tooltip={paneDisplayName(pane)}>{paneDisplayName(pane)}</span><small data-tooltip={pane.cwd}>{pane.cwd}</small></div>
+        <div className="terminal-title"><StatusDot status={pane.agent_status || 'unknown'} /><span data-tooltip={name}>{name}</span><small data-tooltip={pane.cwd}>{pane.cwd}</small></div>
         {headerControls}
         <div className="terminal-sizing" role="group" aria-label="任务尺寸" data-control-state={controlState.state}>
           <span className="terminal-sizing-state" aria-live="polite">{observedGrid ? `当前 ${observedGrid.cols}×${observedGrid.rows} · ` : ''}{controlling ? '由此窗口控制' : controlState.state === 'other' ? '本站其他窗口控制' : controlState.state === 'pending' ? '正在申请尺寸控制…' : controlState.state === 'blocked' ? '尺寸控制暂不可用' : '保持远端尺寸'}</span>
@@ -1261,8 +1262,8 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
       }}/><span className="terminal-search-count" aria-live="polite">{searchResults.count > 0 ? `第 ${searchResults.index + 1}/${searchResults.count} 个` : '无匹配'}</span><button type="submit">下一个</button><button type="button" onClick={(event) => { const form = (event.currentTarget as HTMLButtonElement).form; const query = String(new FormData(form!).get('query') || ''); runSearch(query, 'previous') }}>上一个</button><button type="button" aria-label="关闭搜索" onClick={closeSearch}><X size={14}/></button></Form>}
       {historyActive && <div className="history-navigation" role="toolbar" aria-label="终端历史导航"><Button className="tool-button" onClick={() => returnToLiveRef.current()}>返回实时</Button><Button className="tool-button" onClick={() => scrollHistoryRef.current(-Math.max(3, termRef.current?.rows || 24))}>上一屏</Button><Button className="tool-button" onClick={() => scrollHistoryRef.current(Math.max(3, termRef.current?.rows || 24))}>下一屏</Button></div>}
       <div className={`terminal-viewport${textSelectMode ? ' terminal-selecting' : ''}`} ref={viewportRef} tabIndex={overlayMode ? -1 : 0} role="region" aria-label="终端画面，可滚动查看" aria-hidden={overlayMode || undefined}><div className="terminal-host" ref={hostRef}/></div>
-      {chatMode && <ChatView key={`${hostID}:${pane.pane_id}`} hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onViewModeChange?.('terminal')} onPasteImages={onPasteImages} onFocus={onFocus}/>}
-      {screenMode && <ScreenView key={`${hostID}:${pane.pane_id}`} client={client} pane={pane} compact={compact} active={active} connected={connected} connectionEpoch={connectionEpoch} theme={theme} onSwitchToTerminal={onViewModeChange ? () => onViewModeChange('terminal') : undefined} onFocus={onFocus}/>}
+      {chatMode && <ChatView key={`${hostID}:${pane.pane_id}`} hostID={hostID} pane={pane} title={name} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onViewModeChange?.('terminal')} onPasteImages={onPasteImages} onFocus={onFocus}/>}
+      {screenMode && <ScreenView key={`${hostID}:${pane.pane_id}`} client={client} pane={pane} title={name} compact={compact} active={active} connected={connected} connectionEpoch={connectionEpoch} theme={theme} onSwitchToTerminal={onViewModeChange ? () => onViewModeChange('terminal') : undefined} onFocus={onFocus}/>}
     </div>
     {copyFallback !== null && <Modal title="复制屏幕文本" onClose={() => setCopyFallback(null)}><p>当前页面无法写入剪贴板，请全选下方文本后手动复制。</p><textarea className="input" readOnly value={copyFallback} rows={8} aria-label="屏幕文本" data-initial-focus onFocus={(event) => event.currentTarget.select()}/><div className="modal-actions"><Button className="button-primary" onClick={() => setCopyFallback(null)}>关闭</Button></div></Modal>}
     {confirmationDialog}

@@ -18,7 +18,7 @@ import { insideScrollableAbove, isUpwardWheelIntent, shouldRepinOnWheel } from '
 import { ChatTurn } from './chat/ChatTurn'
 import { ChatChips } from './chat/ChatChips'
 import { ConsoleControls } from './console/ConsoleControls'
-import { agentStatusLabel, paneDisplayName } from '../lib/labels'
+import { agentStatusLabel, sessionTitle } from '../lib/labels'
 import type { WorkbenchClient } from '../lib/workbench'
 import type { HibernationState, Pane } from '../types'
 import './ChatView.css'
@@ -26,6 +26,7 @@ import './ChatView.css'
 export type ChatViewProps = {
   hostID: string
   pane: Pane
+  title?: string
   client: WorkbenchClient
   compact: boolean
   connected: boolean
@@ -68,7 +69,7 @@ export type ChatViewProps = {
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation }: ChatViewProps) {
+export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -251,7 +252,7 @@ export function ChatView({ hostID, pane, client, compact, connected, variant = '
     return () => { mutations.disconnect(); observer.disconnect() }
   }, [syncLatest])
 
-  const name = paneDisplayName(pane)
+  const name = title || sessionTitle(pane)
   const bound = state.session !== undefined
   const verified = state.binding === 'verified'
   const pending = !bound && state.reason === 'session_pending'

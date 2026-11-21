@@ -6,8 +6,8 @@ import {
   connectionLabel,
   contextMenuLabel,
   hostConnectionText,
+  lastPathSegment,
   overviewTitle,
-  paneDisplayName,
   sessionTitle,
   tabCountLabel,
   terminalCountLabel,
@@ -47,21 +47,22 @@ describe('workbench labels', () => {
     expect(hostConnectionText('degraded')).toBe('连接受限')
     expect(hostConnectionText('ready', 'local', '无法读取主机列表，请重新连接')).toBe('主机列表加载失败')
     expect(contextMenuLabel('pane')).toBe('终端右键菜单')
-    expect(paneDisplayName({ pane_id: 'p1', label: '前端' })).toBe('前端')
-    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
+    expect(sessionTitle({ pane_id: 'p1', label: '前端' })).toBe('前端')
+    expect(sessionTitle({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
   })
 
   it('names a Claude pane after its session topic', () => {
-    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('部署工作台')
-    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: 'Claude Code' })).toBe('claude')
-    expect(paneDisplayName({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '  ' })).toBe('claude')
-    expect(paneDisplayName({ pane_id: 'p1', label: '前端', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('前端')
+    expect(sessionTitle({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('部署工作台')
+    expect(sessionTitle({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: 'Claude Code' })).toBe('claude')
+    expect(sessionTitle({ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '  ' })).toBe('claude')
+    expect(sessionTitle({ pane_id: 'p1', label: '前端', agent: 'claude', terminal_title_stripped: '部署工作台' })).toBe('前端')
   })
 
-  it('names an agent by its Herdr name, then by its pane', () => {
-    const panes = [{ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' }]
+  it('names an agent like its session: the name given in herdrx, then its Herdr name', () => {
+    const panes = [{ pane_id: 'p1', agent: 'claude', terminal_title_stripped: '部署工作台' }, { pane_id: 'p3', label: '修登录', agent: 'claude' }]
     expect(agentDisplayName({ pane_id: 'p1', agent: 'claude' }, panes)).toBe('部署工作台')
     expect(agentDisplayName({ pane_id: 'p1', agent: 'claude', name: 'reviewer' }, panes)).toBe('reviewer')
+    expect(agentDisplayName({ pane_id: 'p3', agent: 'claude', name: 'reviewer' }, panes)).toBe('修登录')
     expect(agentDisplayName({ pane_id: 'p2', agent: 'claude' }, panes)).toBe('claude')
     expect(agentDisplayName({ pane_id: 'p1', agent: 'claude' })).toBe('claude')
   })
@@ -76,8 +77,15 @@ describe('workbench labels', () => {
   })
 
   it('keeps the agent name ahead of the title for other panes', () => {
-    expect(paneDisplayName({ pane_id: 'p3', agent: 'codex', terminal_title_stripped: 'zsh' })).toBe('codex')
-    expect(paneDisplayName({ pane_id: 'p3', terminal_title_stripped: 'zsh' })).toBe('zsh')
-    expect(paneDisplayName({ pane_id: 'p3' })).toBe('p3')
+    expect(sessionTitle({ pane_id: 'p3', agent: 'codex', terminal_title_stripped: 'zsh' })).toBe('codex')
+    expect(sessionTitle({ pane_id: 'p3', terminal_title_stripped: 'zsh' })).toBe('zsh')
+  })
+
+  it('falls back to the folder name before the pane ID, which repeats across hosts', () => {
+    expect(sessionTitle({ pane_id: 'w1:p1', cwd: '/srv/app/' })).toBe('app')
+    expect(overviewTitle({ pane_id: 'w1:p1', cwd: '/srv/app' })).toBe('app')
+    expect(sessionTitle({ pane_id: 'w1:p1', cwd: '/' })).toBe('w1:p1')
+    expect(sessionTitle({ pane_id: 'w1:p1' })).toBe('w1:p1')
+    expect(lastPathSegment('/srv/app//')).toBe('app')
   })
 })

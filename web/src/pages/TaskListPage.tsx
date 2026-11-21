@@ -10,7 +10,7 @@ import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { sessionStatusText, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
-import { overviewTitle } from '../lib/labels'
+import { lastPathSegment, overviewTitle } from '../lib/labels'
 import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
@@ -44,10 +44,6 @@ function writeFilter(filter: Filter) {
   window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}`)
 }
 
-function lastPathSegment(path?: string) {
-  return path?.replace(/\/+$/, '').split('/').pop() || ''
-}
-
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
 // 主机列表和任务列表都是顶层页：互相切换时换掉当前页，系统返回不会在两页之间来回跳。
 const toHosts = () => navigate('/', { replace: true })
@@ -70,7 +66,8 @@ function TaskRow({ task, showHost, inGroup, onOpen, onMenu }: { task: Task; show
   const { item } = task
   const title = overviewTitle(item)
   const longPress = useLongPress((point) => onMenu(task, point))
-  const folder = lastPathSegment(item.cwd)
+  const cwdName = lastPathSegment(item.cwd)
+  const folder = cwdName === title ? '' : cwdName // 没有别的名字时，标题就是目录名。
   // 组头已写主机和工作区；工作区默认以目录命名，同名只写一次。
   const place = inGroup
     ? folder === item.workspace_label ? '' : folder

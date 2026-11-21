@@ -5,7 +5,7 @@ import type { Pane } from '../types'
 import type { WorkbenchClient } from '../lib/workbench'
 import { applyScreenFrame, parseAnsiLine, plainScreenLine, screenStyleCSS, type ScreenFrame } from '../lib/ansiScreen'
 import { TERMINAL_FONT_FAMILY } from '../lib/terminalFit'
-import { agentStatusLabel, paneDisplayName } from '../lib/labels'
+import { agentStatusLabel, sessionTitle } from '../lib/labels'
 import { Button, StatusDot } from './ui'
 import './ScreenView.css'
 
@@ -42,9 +42,10 @@ const ScreenLine = memo(function ScreenLine({ line, theme }: { line: string; the
 
 type ScreenState = { lines: string[]; start: number; generation: number; truncated: boolean }
 
-export function ScreenView({ client, pane, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, renderHeader }: {
+export function ScreenView({ client, pane, title, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, renderHeader }: {
   client: WorkbenchClient
   pane: Pane
+  title?: string
   compact?: boolean
   active?: boolean
   connected?: boolean
@@ -190,7 +191,7 @@ export function ScreenView({ client, pane, compact = false, active = true, conne
   return <section className={`screen-view${wrap ? ' screen-view-wrap' : ''}`} role="region" aria-label="画面视图" onPointerDown={onFocus}>
     {renderHeader ? renderHeader(tools) : <header className="screen-head">
       <span className="screen-head-title">
-        <StatusDot status={status}/><strong>{paneDisplayName(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
+        <StatusDot status={status}/><strong>{title || sessionTitle(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
       </span>
       <span className="screen-head-actions">
         {tools}

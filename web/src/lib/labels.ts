@@ -53,10 +53,10 @@ export function agentStatusLabel(status: string) {
   return statusLabels[status as keyof typeof statusLabels] || status
 }
 
-type PaneNameSource = { label?: string; agent?: string; terminal_title_stripped?: string; pane_id: string }
+type PaneNameSource = { label?: string; agent?: string; terminal_title_stripped?: string; cwd?: string; pane_id: string }
 
-export function paneDisplayName(pane: PaneNameSource) {
-  return pane.label || claudeSessionTitle(pane) || pane.agent || pane.terminal_title_stripped || pane.pane_id
+export function lastPathSegment(path?: string) {
+  return path?.replace(/\/+$/, '').split('/').pop() || ''
 }
 
 // Claude Code titles its terminal with the session topic, and with its product name until it has one.
@@ -65,18 +65,17 @@ function claudeSessionTitle(pane: PaneNameSource) {
   return title && title !== 'Claude Code' ? title : ''
 }
 
-// A rename in herdrx sets the pane label, so it wins over the name the Agent reports.
+// 全站唯一的会话命名（推送见 push_monitor.go）：herdrx 里的重命名写在 label 上，排最前；pane ID 跨主机会重名，只作最后兜底。
 export function sessionTitle(pane: PaneNameSource, agentName?: string) {
-  return pane.label || agentName || paneDisplayName(pane)
+  return pane.label || agentName || claudeSessionTitle(pane) || pane.agent || pane.terminal_title_stripped || lastPathSegment(pane.cwd) || pane.pane_id
 }
 
-export function overviewTitle(item: { label?: string; name?: string; agent?: string; title?: string; pane_id: string }) {
-  return sessionTitle({ label: item.label, agent: item.agent, terminal_title_stripped: item.title, pane_id: item.pane_id }, item.name)
+export function overviewTitle(item: { label?: string; name?: string; agent?: string; title?: string; cwd?: string; pane_id: string }) {
+  return sessionTitle({ label: item.label, agent: item.agent, terminal_title_stripped: item.title, cwd: item.cwd, pane_id: item.pane_id }, item.name)
 }
 
 export function agentDisplayName(agent: { name?: string; agent: string; pane_id: string }, panes: PaneNameSource[] = []) {
-  const pane = panes.find((item) => item.pane_id === agent.pane_id)
-  return agent.name || (pane ? paneDisplayName(pane) : agent.agent)
+  return sessionTitle(panes.find((pane) => pane.pane_id === agent.pane_id) || agent, agent.name)
 }
 
 export function terminalCountLabel(count: number) {
