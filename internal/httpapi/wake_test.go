@@ -343,6 +343,29 @@ func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 	}
 }
 
+// The new tab carries the name the session has on the web page.
+func TestWakeInANewTabNamesTheTabAfterTheSession(t *testing.T) {
+	for name, test := range map[string]struct {
+		agentName, title string
+		label            any
+	}{
+		"topic":           {"", "Fix login", "Fix login"},
+		"agent name":      {"review", "Fix login", "review"},
+		"no topic yet":    {"", "Claude Code", nil},
+		"nothing to name": {"", "", nil},
+		"too long":        {"", strings.Repeat("长", sessionLabelMaxRune+1), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			f.put(t, func(row *store.AgentHibernation) { row.Name, row.Title = test.agentName, test.title })
+			f.wake(t, map[string]any{"new_tab": true}, 200)
+			if created := f.endpoint.called("tab.create"); len(created) != 1 || created[0]["label"] != test.label {
+				t.Fatalf("tab.create %v", created)
+			}
+		})
+	}
+}
+
 func TestWakeOfASessionWhosePaneClosedOnlyGoesToANewTab(t *testing.T) {
 	f := newWakeFixture(t)
 	f.endpoint.snapshot.Panes = nil

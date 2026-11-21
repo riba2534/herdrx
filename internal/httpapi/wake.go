@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/herdr"
@@ -371,7 +373,11 @@ func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr
 
 // wakeInNewTab 在会话的工作区新开一个标签页恢复。任何失败都不关闭已经建好的 pane。
 func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation) wakeReply {
-	raw, err := endpoint.Call(ctx, "tab.create", map[string]any{"workspace_id": row.WorkspaceID, "cwd": row.CWD, "focus": false})
+	params := map[string]any{"workspace_id": row.WorkspaceID, "cwd": row.CWD, "focus": false}
+	if label := wakeTabLabel(row); label != "" {
+		params["label"] = label
+	}
+	raw, err := endpoint.Call(ctx, "tab.create", params)
 	if err != nil {
 		var rejected *herdr.APIError
 		if errors.As(err, &rejected) {
@@ -398,6 +404,19 @@ func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host st
 	}
 	target := herdr.Pane{ID: result.PaneID, WorkspaceID: result.WorkspaceID, TabID: result.TabID, TerminalID: created.RootPane.TerminalID}
 	return a.resumeIn(ctx, endpoint, host, row, target)
+}
+
+// wakeTabLabel 是新标签页的标签，取网页上显示的会话名：Agent 名，没有时用 Claude 的终端标题（还没有主题时
+// 标题是 Claude Code）。超出新建会话标签的限制时不起名。
+func wakeTabLabel(row store.AgentHibernation) string {
+	label := row.Name
+	if title := strings.TrimSpace(row.Title); label == "" && title != "Claude Code" {
+		label = title
+	}
+	if utf8.RuneCountInString(label) > sessionLabelMaxRune || hasControl(label) {
+		return ""
+	}
+	return label
 }
 
 // resumeIn 在 target 里输入恢复命令并等 Claude 起来。输入前行记为 waking，发往原 pane 的输入照样拦住；
