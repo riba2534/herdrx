@@ -53,6 +53,7 @@ type AgentHibernation struct {
 	AllowBypass    bool
 	PermissionMode string // Empty: resume without --permission-mode.
 	ShellPrompt    string // Hash of the prompt line the shell drew once Claude left; empty when unknown.
+	PrefillPrompt  string // Hash of the prompt rows once the resume command was typed in without Enter; empty when not prefilled.
 	PaneLabel      string // The name given to the pane, so a resume in a new tab keeps it after the pane has closed.
 	Name           string
 	Title          string
@@ -166,13 +167,13 @@ OR EXISTS (SELECT 1 FROM agent_hibernations a WHERE a.host_id=h.id) ORDER BY h.c
 	return hosts, nil
 }
 
-const hibernationColumns = `host_id,pane_id,terminal_id,workspace_id,tab_id,session_id,cwd,launcher,allow_bypass,permission_mode,shell_prompt,pane_label,name,title,agent_status,state_change_seq,claude_pid,state,error_code,created_at,updated_at`
+const hibernationColumns = `host_id,pane_id,terminal_id,workspace_id,tab_id,session_id,cwd,launcher,allow_bypass,permission_mode,shell_prompt,prefill_prompt,pane_label,name,title,agent_status,state_change_seq,claude_pid,state,error_code,created_at,updated_at`
 
 func scanAgentHibernation(row interface{ Scan(...any) error }) (AgentHibernation, error) {
 	var item AgentHibernation
 	var created, updated string
 	err := row.Scan(&item.HostID, &item.PaneID, &item.TerminalID, &item.WorkspaceID, &item.TabID, &item.SessionID, &item.CWD, &item.Launcher, &item.AllowBypass,
-		&item.PermissionMode, &item.ShellPrompt, &item.PaneLabel, &item.Name, &item.Title, &item.AgentStatus, &item.StateChangeSeq, &item.ClaudePID, &item.State, &item.ErrorCode, &created, &updated)
+		&item.PermissionMode, &item.ShellPrompt, &item.PrefillPrompt, &item.PaneLabel, &item.Name, &item.Title, &item.AgentStatus, &item.StateChangeSeq, &item.ClaudePID, &item.State, &item.ErrorCode, &created, &updated)
 	item.CreatedAt, item.UpdatedAt = parseTime(created), parseTime(updated)
 	return item, err
 }
@@ -207,12 +208,12 @@ func (s *Store) AgentHibernation(ctx context.Context, hostID, paneID string) (Ag
 // PutAgentHibernation inserts or replaces the pane's row; created_at survives a replace.
 func (s *Store) PutAgentHibernation(ctx context.Context, item AgentHibernation) error {
 	stamp := now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_hibernations(`+hibernationColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_hibernations(`+hibernationColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(host_id,pane_id) DO UPDATE SET terminal_id=excluded.terminal_id,workspace_id=excluded.workspace_id,tab_id=excluded.tab_id,session_id=excluded.session_id,cwd=excluded.cwd,
-launcher=excluded.launcher,allow_bypass=excluded.allow_bypass,permission_mode=excluded.permission_mode,shell_prompt=excluded.shell_prompt,pane_label=excluded.pane_label,name=excluded.name,title=excluded.title,
+launcher=excluded.launcher,allow_bypass=excluded.allow_bypass,permission_mode=excluded.permission_mode,shell_prompt=excluded.shell_prompt,prefill_prompt=excluded.prefill_prompt,pane_label=excluded.pane_label,name=excluded.name,title=excluded.title,
 agent_status=excluded.agent_status,state_change_seq=excluded.state_change_seq,claude_pid=excluded.claude_pid,state=excluded.state,error_code=excluded.error_code,updated_at=excluded.updated_at`,
 		item.HostID, item.PaneID, item.TerminalID, item.WorkspaceID, item.TabID, item.SessionID, item.CWD, item.Launcher, item.AllowBypass,
-		item.PermissionMode, item.ShellPrompt, item.PaneLabel, item.Name, item.Title, item.AgentStatus, item.StateChangeSeq, item.ClaudePID, item.State, item.ErrorCode, stamp, stamp)
+		item.PermissionMode, item.ShellPrompt, item.PrefillPrompt, item.PaneLabel, item.Name, item.Title, item.AgentStatus, item.StateChangeSeq, item.ClaudePID, item.State, item.ErrorCode, stamp, stamp)
 	return err
 }
 
