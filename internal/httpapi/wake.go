@@ -23,6 +23,7 @@ import (
 //
 // 原处恢复先确认原来的 shell 能原样接住这一行：前台是 shell、目录没变、最后一行和休眠时记下的提示符行相同
 // （Herdr 读屏不带光标，提示符行没变才说明输入行是空的）。任一不符就什么都不输入，由用户选「在新标签页恢复」。
+// 休眠时预填在提示符后的那一行原样还在时，只补一个回车。
 // 输入结果不确定或 Claude 没起来时行记为 wake_failed，之后只有用户显式重试才再输入。
 
 const hibernationWakeTimeout = 90 * time.Second // 整个唤醒的预算，含等锁；要短于 hibernationWakeStale
@@ -64,6 +65,7 @@ type wakeReply struct {
 	code     string
 	target   string // 输入恢复命令的 pane，和原来的不同时才有
 	modeSeen string // Claude 起来后模式行上的模式，和记下的不同时才有
+	prefill  bool   // 恢复命令休眠时已预填在提示符后，只补了回车
 }
 
 func wakeError(status int, code, message string) wakeReply {
@@ -149,6 +151,9 @@ func wakeAuditDetails(row store.AgentHibernation, newTab bool, reply wakeReply) 
 	}
 	if reply.modeSeen != "" {
 		details["permission_mode_seen"] = reply.modeSeen
+	}
+	if reply.prefill {
+		details["prefilled"] = true
 	}
 	return details
 }
@@ -308,7 +313,7 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	if newTab {
 		return a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
 	}
-	reason, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
+	reason, prefilled, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
 	if err != nil {
 		return wakeError(http.StatusBadGateway, "check_failed", "没能核对原来的终端，什么都没有输入，请重试")
 	}
@@ -316,7 +321,9 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		body := map[string]any{"code": "wake_needs_new_tab", "error": wakeNeedsNewTabMessages[reason], "details": map[string]string{"reason": reason}}
 		return wakeReply{status: http.StatusConflict, body: body, result: "needs_new_tab", code: reason}
 	}
-	return a.resumeIn(ctx, endpoint, host, row, *pane)
+	reply := a.resumeIn(ctx, endpoint, host, row, *pane, prefilled)
+	reply.prefill = prefilled
+	return reply
 }
 
 // sessionRunningIn 找 Herdr 认出了 Agent、前台正跑着这个会话的 pane：组长 argv 带着会话编号，或 Herdr 报的
@@ -343,32 +350,35 @@ func sessionRunningIn(ctx context.Context, endpoint herdr.Endpoint, snapshot her
 	return nil
 }
 
-// wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因。
-func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) (string, error) {
+// wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因；prefilled 是休眠时预填的那行原样还在。
+func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) (reason string, prefilled bool, err error) {
 	if pane.TerminalID != row.TerminalID {
-		return "terminal_changed", nil
+		return "terminal_changed", false, nil
 	}
 	process, err := readPaneProcess(ctx, endpoint, row.PaneID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if process.claudeRunning() {
-		return "shell_busy", nil
+		return "shell_busy", false, nil
 	}
 	if row.CWD == "" || (pane.CWD != row.CWD && pane.ForegroundCWD != row.CWD) {
-		return "cwd_changed", nil
+		return "cwd_changed", false, nil
 	}
 	if row.ShellPrompt == "" {
-		return "prompt_unknown", nil
+		return "prompt_unknown", false, nil
 	}
 	screen, err := readVisibleScreen(ctx, endpoint, row.PaneID)
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if _, line := resumeCommand(row); row.PrefillPrompt != "" && shellPromptHash(screenparse.RowsEndingWith(screen, line)) == row.PrefillPrompt {
+		return "", true, nil
 	}
 	if shellPromptHash(screenparse.LastLine(screen)) != row.ShellPrompt {
-		return "prompt_changed", nil
+		return "prompt_changed", false, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 // wakeInNewTab 在会话的工作区新开一个标签页恢复，新 pane 沿用原 pane 的名字。任何失败都不关闭已经建好的 pane。
@@ -406,7 +416,7 @@ func (a *API) wakeInNewTab(ctx context.Context, endpoint herdr.Endpoint, host st
 		return wakeReply{status: reply.status, body: reply.body, result: outcome, code: outcome, target: result.PaneID}
 	}
 	target := herdr.Pane{ID: result.PaneID, WorkspaceID: result.WorkspaceID, TabID: result.TabID, TerminalID: created.RootPane.TerminalID}
-	return a.resumeIn(ctx, endpoint, host, row, target)
+	return a.resumeIn(ctx, endpoint, host, row, target, false)
 }
 
 // wakeTabLabel 是新标签页的标签，取网页上显示的会话名：pane 的名字、Agent 名，都没有时用 Claude 的终端标题
@@ -425,9 +435,9 @@ func wakeTabLabel(paneLabel string, row store.AgentHibernation) string {
 	return label
 }
 
-// resumeIn 在 target 里输入恢复命令并等 Claude 起来。输入前行记为 waking，发往原 pane 的输入照样拦住；
+// resumeIn 在 target 里输入恢复命令并等 Claude 起来，prefilled 时命令已在提示符后、只按回车。输入前行记为 waking，发往原 pane 的输入照样拦住；
 // 结果不确定或 Claude 没起来时记为 wake_failed。
-func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation, target herdr.Pane) wakeReply {
+func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.Host, row store.AgentHibernation, target herdr.Pane, prefilled bool) wakeReply {
 	moved := ""
 	if target.ID != row.PaneID {
 		moved = target.ID
@@ -462,7 +472,11 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 		}
 		return wakeReply{status: http.StatusBadGateway, body: body, result: "wake_failed", code: code, target: moved}
 	}
-	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": target.ID, "text": line, "keys": []string{"Enter"}}); err != nil {
+	text := line
+	if prefilled {
+		text = ""
+	}
+	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": target.ID, "text": text, "keys": []string{"Enter"}}); err != nil {
 		var rejected *herdr.APIError
 		if !errors.As(err, &rejected) {
 			return failed("input_unknown", "恢复命令是否送达不确定，不会自动重试。请切到终端视图查看")

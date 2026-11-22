@@ -632,6 +632,9 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	state, code := exitClaude(ctx, endpoint, paneID, process.shellPID)
 	if state == store.HibernationHibernated {
 		row.ShellPrompt = settledShellPrompt(ctx, endpoint, paneID, sessionID)
+		if row.ShellPrompt != "" {
+			row.PrefillPrompt = a.prefillResume(ctx, endpoint, row)
+		}
 	}
 	// 退出的结果必须记下来，不随预算或访问授权取消。
 	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), sessionAuditTimeout)
@@ -650,6 +653,9 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome, "claude_pid": process.group}
 	if code != "" {
 		details["error_code"] = code
+	}
+	if row.PrefillPrompt != "" {
+		details["prefilled"] = true
 	}
 	encoded, _ := json.Marshal(details)
 	a.store.Audit(recordCtx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
@@ -725,6 +731,40 @@ func paneGone(ctx context.Context, endpoint herdr.Endpoint, paneID string) bool 
 // settledShellPrompt 等 shell 画出提示符，返回那一行的哈希；等不到为空。Herdr 读屏不带光标，
 // 唤醒时靠最后一行和它相同确认 shell 输入行是空的。Claude 退出时留下的 `claude --resume <会话>` 不算。
 func settledShellPrompt(ctx context.Context, endpoint herdr.Endpoint, paneID, sessionID string) string {
+	return settledHash(ctx, endpoint, paneID, func(screen string) string {
+		if line := screenparse.LastLine(screen); !strings.Contains(line, sessionID) {
+			return line
+		}
+		return ""
+	})
+}
+
+// prefillResume 在没人看着的 shell 提示符后输入恢复命令、不按回车：用户在终端里按一次回车就恢复，网页唤醒只补回车。
+// 返回输入后那几行的哈希；没有输入或画面对不上时为空，不重试。
+func (a *API) prefillResume(ctx context.Context, endpoint herdr.Endpoint, row store.AgentHibernation) string {
+	snapshot, err := endpoint.Snapshot(ctx)
+	if err != nil {
+		return ""
+	}
+	pane, _ := hibernationTarget(snapshot, row.PaneID)
+	if pane == nil || pane.TerminalID != row.TerminalID || pane.TabID == snapshot.FocusedTabID || a.viewers.watched(row.HostID, row.PaneID) {
+		return ""
+	}
+	if process, err := readPaneProcess(ctx, endpoint, row.PaneID); err != nil || process.claudeRunning() {
+		return ""
+	}
+	if screen, err := readVisibleScreen(ctx, endpoint, row.PaneID); err != nil || shellPromptHash(screenparse.LastLine(screen)) != row.ShellPrompt {
+		return ""
+	}
+	_, line := resumeCommand(row)
+	if _, err := endpoint.Call(ctx, "pane.send_input", map[string]any{"pane_id": row.PaneID, "text": line, "keys": []string{}}); err != nil {
+		return ""
+	}
+	return settledHash(ctx, endpoint, row.PaneID, func(screen string) string { return screenparse.RowsEndingWith(screen, line) })
+}
+
+// settledHash 等 pick 从画面取出的文字连续 hibernationPromptSettle 不变，返回它的哈希；取不到或等不到为空。
+func settledHash(ctx context.Context, endpoint herdr.Endpoint, paneID string, pick func(screen string) string) string {
 	var last string
 	var since time.Time
 	deadline := time.Now().Add(hibernationExitWait)
@@ -738,17 +778,17 @@ func settledShellPrompt(ctx context.Context, endpoint herdr.Endpoint, paneID, se
 		if err != nil {
 			continue
 		}
-		line := screenparse.LastLine(screen)
-		if line == "" || strings.Contains(line, sessionID) {
+		text := pick(screen)
+		if text == "" {
 			last = ""
 			continue
 		}
-		if line != last {
-			last, since = line, time.Now()
+		if text != last {
+			last, since = text, time.Now()
 			continue
 		}
 		if time.Since(since) >= hibernationPromptSettle {
-			return shellPromptHash(line)
+			return shellPromptHash(text)
 		}
 	}
 	return ""

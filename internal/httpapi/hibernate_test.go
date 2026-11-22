@@ -41,6 +41,9 @@ func promptHash(line string) string {
 // confirmation restores the idle screen.
 // hintReads keeps Claude's resume hint as the last line for that many reads
 // after the exit, before the shell draws its prompt.
+// Text typed at the shell prompt shows after it, followed by suggest (what zsh
+// autosuggestions would draw); rejectFill has Herdr refuse that input.
+// afterExit runs once Claude has returned to the shell.
 type hibernateTestEndpoint struct {
 	mu          sync.Mutex
 	snapshot    herdr.Snapshot
@@ -54,6 +57,9 @@ type hibernateTestEndpoint struct {
 	rejectExit  bool
 	typed       string
 	hintReads   int
+	suggest     string
+	rejectFill  bool
+	afterExit   func(*hibernateTestEndpoint)
 	log         []byte // Claude 会话记录；nil 表示没有
 	calls       []promptCall
 	snapshotErr error // Snapshot fails with it when set
@@ -112,7 +118,7 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 		}
 		return json.Marshal(map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": "w1:p2", "shell_pid": 41, "foreground_process_group_id": group, "foreground_processes": []any{leader}}})
 	case "pane.send_input":
-		if e.rejectExit && values["text"] == "/exit" {
+		if (e.rejectExit && values["text"] == "/exit") || (e.rejectFill && !e.running) {
 			return nil, &herdr.APIError{Code: "pane_not_found", Message: "pane not found"}
 		}
 		e.typed += values["text"].(string)
@@ -124,6 +130,9 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 					if e.hintReads > 0 {
 						e.screen = "Resume this session with:\nclaude --resume " + hibernateTestSession + "\n"
 					}
+					if e.afterExit != nil {
+						e.afterExit(e)
+					}
 				case "blocked":
 					e.screen = e.blocked
 				case "closed":
@@ -131,6 +140,8 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 				}
 			}
 			e.typed = ""
+		} else if !e.running {
+			e.screen = hibernateTestPrompt + e.typed + e.suggest
 		}
 		return json.RawMessage(`{}`), nil
 	case "pane.send_keys":
@@ -496,12 +507,14 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
 				t.Fatalf("outcome %q", got)
 			}
-			if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"]` {
+			// The resume command waits at the prompt without Enter, so one Enter in the TUI brings the session back.
+			line := "xcc --allow-dangerously-skip-permissions --permission-mode " + mode + " --resume " + hibernateTestSession
+			if got := strings.Join(f.endpoint.inputs(), ","); got != `/exit|[],|["Enter"],`+line+`|[]` {
 				t.Fatalf("inputs %s", got)
 			}
 			row, err := f.row(t)
 			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
-				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.PaneLabel != "Login fix" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
+				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.PrefillPrompt != promptHash(hibernateTestPrompt+line) || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.PaneLabel != "Login fix" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			audits := f.audits(t)
@@ -510,10 +523,47 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			var details map[string]any
 			_ = json.Unmarshal(audits[0].Details, &details)
-			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" || details["claude_pid"] != float64(52) {
+			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" || details["claude_pid"] != float64(52) || details["prefilled"] != true {
 				t.Fatalf("details %v", details)
 			}
 			f.assertNoArgv(t)
+		})
+	}
+}
+
+// The resume command goes in only where nobody is looking, and only once: a refusal, or a line the shell drew
+// otherwise, leaves it unconfirmed and the wake falls back to the empty prompt or a new tab.
+func TestHibernatePaneLeavesAPrefillItCannotConfirmUnrecorded(t *testing.T) {
+	for name, test := range map[string]struct {
+		prepare func(*testing.T, *hibernateFixture)
+		inputs  int
+	}{
+		"focused after the exit": {prepare: func(_ *testing.T, f *hibernateFixture) {
+			f.endpoint.afterExit = func(e *hibernateTestEndpoint) { e.snapshot.FocusedTabID = "w1:t2" }
+		}, inputs: 2},
+		"watched after the exit": {prepare: func(t *testing.T, f *hibernateFixture) {
+			f.endpoint.afterExit = func(*hibernateTestEndpoint) { t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2")) }
+		}, inputs: 2},
+		"refused":                   {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.rejectFill = true }, inputs: 3},
+		"suggestion drawn after it": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.suggest = " --verbose" }, inputs: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shortenHibernationWaits(t, 300*time.Millisecond)
+			f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+			test.prepare(t, f)
+			if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+				t.Fatalf("outcome %q", got)
+			}
+			if got := len(f.endpoint.inputs()); got != test.inputs {
+				t.Fatalf("inputs %v", f.endpoint.inputs())
+			}
+			row, err := f.row(t)
+			if err != nil || row.State != store.HibernationHibernated || row.ShellPrompt != promptHash("user@host ~/proj $") || row.PrefillPrompt != "" {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || strings.Contains(string(audits[0].Details), "prefilled") {
+				t.Fatalf("audits %+v", audits)
+			}
 		})
 	}
 }
@@ -835,7 +885,7 @@ func TestAHerdrRestartTheLoopSawFollowsThePane(t *testing.T) {
 	if audits := f.audits(t); len(audits) != 1 {
 		t.Fatalf("audits %+v", audits)
 	}
-	if got := len(f.endpoint.inputs()); got != 2 {
+	if got := len(f.endpoint.inputs()); got != 3 {
 		t.Fatalf("typed %v", f.endpoint.inputs())
 	}
 }
@@ -860,7 +910,7 @@ func TestANewWorkspaceInTheSameDirectoryAfterARestartIsNotBound(t *testing.T) {
 		if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("row %+v, %v", row, err)
 		}
-		if got := len(f.endpoint.inputs()); got != 2 {
+		if got := len(f.endpoint.inputs()); got != 3 {
 			t.Fatalf("typed %v", f.endpoint.inputs())
 		}
 	})
@@ -877,7 +927,7 @@ func TestANewWorkspaceInTheSameDirectoryAfterARestartIsNotBound(t *testing.T) {
 		if audits := f.audits(t); len(audits) != 2 || !strings.Contains(string(audits[0].Details), `"reason":"not_restored"`) {
 			t.Fatalf("audits %+v", audits)
 		}
-		if got := len(f.endpoint.inputs()); got != 2 {
+		if got := len(f.endpoint.inputs()); got != 3 {
 			t.Fatalf("typed %v", f.endpoint.inputs())
 		}
 	})
@@ -928,7 +978,7 @@ func TestATerminalChangeAcrossAnObservationGapClosesTheSession(t *testing.T) {
 			if got := len(f.audits(t)); got != 2 {
 				t.Fatalf("audits after the next round: %d", got)
 			}
-			if got := len(f.endpoint.inputs()); got != 2 {
+			if got := len(f.endpoint.inputs()); got != 3 {
 				t.Fatalf("typed %v", f.endpoint.inputs())
 			}
 		})
@@ -1056,7 +1106,7 @@ func TestHibernateHostWaitsForTheThresholdAndKeepsTheRowInSync(t *testing.T) {
 	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("row %+v, %v", row, err)
 	}
-	if got := len(f.endpoint.inputs()); got != 2 {
+	if got := len(f.endpoint.inputs()); got != 3 {
 		t.Fatalf("inputs %v", f.endpoint.inputs())
 	}
 }

@@ -27,6 +27,7 @@ type wakeTestPane struct {
 	quitIn    int      // process reads before a crashing Claude returns to the prompt
 	drawAfter int      // process reads before an inline Claude draws ready
 	rcLeft    int      // process reads before Claude starts after the shell's rc
+	pending   string   // typed at the prompt without Enter, as a prefill leaves it
 }
 
 // wakeTestEndpoint plays the hibernated pane w1:p2, its zsh (pid 41) back at
@@ -37,7 +38,8 @@ type wakeTestPane struct {
 // leaves the typed line on screen until it draws ready a few reads later,
 // "rc" first has a command from the shell's rc hold the foreground and exit,
 // and only then starts Claude, which draws ready, "late" starts nothing until
-// the test does.
+// the test does. Enter runs what is pending at the prompt followed by the text
+// sent with it; an empty line only draws the prompt again.
 // The started Claude's argv is the typed line with the launcher expanded.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
@@ -117,6 +119,12 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 			return nil, errors.New("connection lost")
 		}
 		text, _ := values["text"].(string)
+		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running {
+			text, pane.pending = pane.pending+text, ""
+			if text == "" {
+				pane.screen += "\n" + hibernateTestPrompt
+			}
+		}
 		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running && strings.Contains(text, " --resume ") {
 			pane.argv = append([]string{"claude"}, strings.Fields(text)[1:]...)
 			switch e.resumeTo {
@@ -303,6 +311,10 @@ func TestWakeTypesNothingIntoAShellThatMayNotTakeTheLine(t *testing.T) {
 			f.endpoint.snapshot.Panes[0].CWD, f.endpoint.snapshot.Panes[0].ForegroundCWD = "/srv", "/srv"
 		}},
 		"another terminal": {"terminal_changed", func(f *wakeFixture, _ *testing.T) { f.endpoint.snapshot.Panes[0].TerminalID = "term_9" }},
+		"prefilled line edited": {"prompt_changed", func(f *wakeFixture, t *testing.T) {
+			f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(hibernateTestPrompt + wakeTestLine) })
+			f.endpoint.panes["w1:p2"].screen += strings.Replace(wakeTestLine, "acceptEdits", "auto", 1)
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWakeFixture(t)
@@ -318,6 +330,69 @@ func TestWakeTypesNothingIntoAShellThatMayNotTakeTheLine(t *testing.T) {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 		})
+	}
+}
+
+// The line prefilled at hibernation still waits at the prompt, on one row or wrapped: only Enter goes in.
+func TestWakeOnThePrefilledLinePressesOnlyEnter(t *testing.T) {
+	for name, rows := range map[string]string{
+		"one row": hibernateTestPrompt + wakeTestLine,
+		"wrapped": hibernateTestPrompt + wakeTestLine[:40] + "\n" + wakeTestLine[40:],
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(rows) })
+			f.endpoint.panes["w1:p2"].screen, f.endpoint.panes["w1:p2"].pending = "● Done.\n"+rows, wakeTestLine
+			if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p2" {
+				t.Fatalf("reply %v", got)
+			}
+			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2||["Enter"]`}) {
+				t.Fatalf("typed %q", typed)
+			}
+			if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("row stayed: %v", err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefilled"] != true {
+				t.Fatalf("audits %v", audits)
+			}
+		})
+	}
+}
+
+// The prefilled line was cleared (Ctrl-C leaves it above a fresh prompt): the empty prompt takes the whole line.
+func TestWakeTypesTheWholeLineWhenThePrefillWasCleared(t *testing.T) {
+	f := newWakeFixture(t)
+	f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(hibernateTestPrompt + wakeTestLine) })
+	f.endpoint.panes["w1:p2"].screen += wakeTestLine + "\n" + hibernateTestPrompt
+	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" {
+		t.Fatalf("reply %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+	if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefilled"] != nil {
+		t.Fatalf("audits %v", audits)
+	}
+}
+
+// The screen still shows the prefilled line but the shell no longer holds it (a restored screen over a new
+// shell): Enter runs nothing, the wake fails, and only the explicit retry types the whole line.
+func TestWakeOnAPrefillTheShellLostWaitsForARetry(t *testing.T) {
+	f := newWakeFixture(t)
+	rows := hibernateTestPrompt + wakeTestLine
+	f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(rows) })
+	f.endpoint.panes["w1:p2"].screen = "● Done.\n" + rows
+	if got := f.wake(t, map[string]any{}, 502); got["code"] != "wake_failed" {
+		t.Fatalf("reply %v", got)
+	}
+	if row, err := f.row(t); err != nil || row.State != store.HibernationWakeFailed || row.ErrorCode != "resume_failed" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	if got := f.wake(t, map[string]any{"retry": true}, 200); got["state"] != "awake" {
+		t.Fatalf("reply %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2||["Enter"]`, "w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
 	}
 }
 
