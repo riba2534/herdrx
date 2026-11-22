@@ -76,9 +76,11 @@ vi.mock('../lib/api', () => ({
 // 用可观察的替身替代真实 xterm 面板：暴露收到的 viewMode / connected，
 // 并提供和真实工具栏一致的“终端 / 对话”切换入口。
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: { pane_id: string }; viewMode: string; connected: boolean; active: boolean; directInput?: boolean; sourceCols?: number; sourceRows?: number; onViewModeChange: (mode: string) => void; onFocus: () => void; onDirectInput?: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
+  TerminalPane: (props: { pane: { pane_id: string }; viewMode: string; connected: boolean; active: boolean; directInput?: boolean; sourceCols?: number; sourceRows?: number; hibernation?: string; hibernationMode?: string | null; onViewModeChange: (mode: string) => void; onFocus: () => void; onDirectInput?: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
     data-testid={`terminal-pane-${props.pane.pane_id}`}
     data-view-mode={props.viewMode}
+    data-hibernation={props.hibernation}
+    data-hibernation-mode={props.hibernationMode ?? undefined}
     data-connected={props.connected ? 'true' : 'false'}
     data-active={props.active ? 'true' : 'false'}
     data-direct-input={props.directInput ? 'true' : 'false'}
@@ -572,6 +574,35 @@ describe('workbench composer', () => {
     expect(api.paneDialog).toHaveBeenCalledWith('host', 'w1:p1', expect.anything())
     act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, agent_status: 'working' })) }, {})))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument())
+  })
+
+  const singlePaneLayout = { workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false, area: { x: 0, y: 0, width: 80, height: 40 }, panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 80, height: 40 } }] }
+
+  it('leaves the dialog card of a Claude pane in chat view to the chat view', async () => {
+    const dialog = { fingerprint: '0123456789abcdef', title: 'Do you want to proceed?', lines: [], options: [{ index: 1, label: 'Yes', selected: true }, { index: 2, label: 'No', selected: false }] }
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog })
+    snapshot.panes = snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'claude', agent_status: 'blocked' } : pane)
+    snapshot.layouts = [singlePaneLayout]
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
+    await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切回终端视图' }))
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+    // 对话视图只给 Claude 出卡片，其他 Agent 在对话视图里仍用浮层卡片。
+    act(() => emitSnapshot({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'codex' } : pane) }))
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+  })
+
+  it('hands each pane its hibernation state and the mode recorded before it', async () => {
+    snapshot.layouts = [singlePaneLayout]
+    render(<WorkbenchPage hostID="host"/>)
+    const pane = await screen.findByTestId('terminal-pane-w1:p1')
+    expect(pane).not.toHaveAttribute('data-hibernation')
+    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: { 'w1:p1': 'bypassPermissions' }, keep_awake: [], closed: [] }))
+    expect(pane).toHaveAttribute('data-hibernation', 'hibernated')
+    expect(pane).toHaveAttribute('data-hibernation-mode', 'bypass')
   })
 
   it('shows the local composer by default on a compact workbench', async () => {

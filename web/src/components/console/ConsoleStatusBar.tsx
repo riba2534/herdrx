@@ -91,8 +91,8 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
     return () => window.clearTimeout(timer)
   }, [tail])
 
-  const interrupt = useAction(onInterrupt, '中断没有发出去，请到 Shell 模式按 Esc')
-  const cycle = useAction(onCycleMode, '切换模式没有完成，请到 Shell 模式按 Shift+Tab')
+  const interrupt = useAction(onInterrupt, '中断没有发出去，请到终端里按 Esc')
+  const cycle = useAction(onCycleMode, '切换模式没有完成，请到终端里按 Shift+Tab')
   const error = interrupt.error || cycle.error
   // Esc 中断这一轮：只在运行中、没有弹窗和菜单时接管，其余时候 Esc 照常关闭弹层。
   const interruptRef = useRef(interrupt.trigger)

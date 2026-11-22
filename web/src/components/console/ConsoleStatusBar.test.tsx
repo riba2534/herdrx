@@ -91,7 +91,7 @@ describe('ConsoleStatusBar', () => {
     expect(pill).toHaveAttribute('data-mode', 'plan')
     await act(async () => { fireEvent.click(pill) })
     expect(onCycleMode).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('alert')).toHaveTextContent('切换模式没有完成，请到 Shell 模式按 Shift+Tab')
+    expect(screen.getByRole('alert')).toHaveTextContent('切换模式没有完成，请到终端里按 Shift+Tab')
     for (const [mode, label] of Object.entries(CONSOLE_MODE_LABELS)) {
       view.rerender(<ConsoleStatusBar live={live({ mode: mode as ConsoleLive['mode'] })} working={false} onInterrupt={noop} onCycleMode={noop}/>)
       expect(screen.getByRole('button', { name: new RegExp(`当前模式：${label}`) })).toBeInTheDocument()

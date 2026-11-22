@@ -24,9 +24,9 @@ export function useConsoleControls({ client, hostID, paneID, mode }: { client: W
       const screen = await api.paneDialog(hostID, paneID)
       dialog = screen.dialog || screen.looks_like_dialog
     } catch {
-      throw new Error(`读不到终端画面，没有按 ${label}。请稍后再试，或到 Shell 模式操作`)
+      throw new Error(`读不到终端画面，没有按 ${label}。请稍后再试，或到终端里操作`)
     }
-    if (dialog) throw new Error(`终端正弹着对话框，没有按 ${label}。请先在卡片或 Shell 模式里处理对话框`)
+    if (dialog) throw new Error(`终端正弹着对话框，没有按 ${label}。请先在卡片或终端里处理对话框`)
     try {
       await client.call('pane.send_keys', { pane_id: paneID, keys: [key] })
     } catch (error) {

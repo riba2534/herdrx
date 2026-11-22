@@ -14,8 +14,10 @@
 // after Claude turns idle; Shell keeps the tab bar's new menu; a phone starts on
 // the task list, opens a session with a back button and a menu sheet, and
 // starts new sessions from the list; a question card taller than its limit
-// scrolls inside the card on a phone; desktop 1280 and phone 390 widths have no
-// horizontal overflow and single-line buttons.
+// scrolls inside the card on a phone; the phone Shell chat view shows the same
+// question card in place of its input, without the floating dialog card;
+// desktop 1280 and phone 390 widths have no horizontal overflow and single-line
+// buttons.
 //
 //   HERDRX_UI_MODE_ARTIFACTS=/tmp/ui-mode node scripts/test-web-ui-mode.mjs   # with screenshots
 import assert from 'node:assert/strict'
@@ -518,6 +520,27 @@ async function phone(browser, name) {
     await page.getByRole('button', { name: '关闭设置' }).click()
     await topbar.getByRole('link', { name: '任务' }).click()
     await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+  })
+  // 手机 Shell 的对话视图：Claude 的提问用和 Web UI 同一张卡片顶替输入框，不再叠终端视图的浮层卡片。
+  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell`, question: true }, async ({ page, push, answers }) => {
+    const snapshot = initialSnapshot()
+    push({ ...snapshot, panes: snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, agent_status: 'blocked' } : item) })
+    await expect(page.locator('.workbench-dialog-card')).toBeVisible()
+    await page.getByRole('banner', { name: '工作台导航' }).getByRole('switch', { name: '对话视图' }).click()
+    const card = page.getByRole('group', { name: /^Claude 在问/ })
+    await expect(card).toBeVisible()
+    await expect(page.locator('.workbench-dialog-card')).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: '对话输入内容' })).toHaveCount(0)
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 780 })
+      await expectFits(page, `${name} phone ${width} shell chat question`)
+      const box = await card.boundingBox()
+      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `${name}: the question card must fit the ${width}px Shell chat view, got ${Math.round(box.x)}..${Math.round(box.x + box.width)}`)
+      assert.ok(await page.locator('.chat-view').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `${name}: the Shell chat view must not scroll sideways at ${width}px`)
+      await screenshot(page, `${name}-phone-${width}-shell-chat-question`)
+    }
+    await card.getByRole('listitem').first().getByRole('button').click()
+    await expect.poll(() => answers).toEqual([1])
   })
   // 提问的选项超出卡片限高：在卡片里滚到最后一个选项，点得到。
   await withFixture(browser, options, { path: '/agents', question: true }, async ({ page, answers }) => {

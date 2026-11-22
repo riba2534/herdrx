@@ -34,6 +34,7 @@ export type ChatViewProps = {
   /**
    * `pane`（默认）：Shell 模式里覆盖在 pane 上的对话视图，宽度跟随 pane。
    * `console`：Web UI 模式的对话控制台，正文列居中、限宽。
+   * 两种变体里的 Claude pane 都有运行状态栏和交互卡片。
    */
   variant?: 'pane' | 'console'
   /** pane 变体里是「切回终端视图」；console 变体里是「在 Shell 中打开这个 pane」。 */
@@ -64,7 +65,7 @@ export type ChatViewProps = {
  * 对话流按轮次排：用户提问 → 工作组（思考、工具调用、中间文字）→ 最终回复；Agent 正在工作时
  * 最后一段动作保持展开并计时。新到达的助手正文按词淡入，历史记录不播。
  *
- * console 变体在输入区上方加运行状态栏（读屏得到的 spinner、模式、实时画面），Claude 提问、
+ * Claude pane 在输入区上方加运行状态栏（读屏得到的 spinner、模式、实时画面），Claude 提问、
  * 计划批准等交互用卡片顶替输入框；卡片收成条时输入框回来，草稿一直保留。
  *
  * 输入区是 `ChatMediaComposer`（契约 §8.4）：拖拽 / 粘贴 / 选择图片只落占位并走
@@ -93,7 +94,6 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
   // 调用方常传内联函数：经 ref 转一道，控制台那一块不因父组件重渲染而重渲染。
   const switchRef = useRef(onSwitchToTerminal)
   switchRef.current = onSwitchToTerminal
-  const openShell = useCallback(() => switchRef.current(), [])
 
   const setFollowing = useCallback((following: boolean) => {
     followingRef.current = following
@@ -270,6 +270,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
   const terminalLabel = consoleVariant ? '在 Shell 中打开' : '显示终端'
   const terminalHint = consoleVariant ? '切到 Shell 模式查看这个终端（任务不中断）' : '切换回终端视图（终端不中断）'
   const fallbackLabel = consoleVariant ? '在 Shell 中打开' : '切回终端'
+  const openTerminal = useMemo(() => ({ label: fallbackLabel, onOpen: () => switchRef.current() }), [fallbackLabel])
 
   const headerItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
@@ -379,7 +380,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
     </div>}
     <div className="chat-compose">
       <div className="chat-compose-column">
-        {consoleVariant && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} onOpenShell={openShell}/>}
+        {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal}/>}
         <ChatMediaComposer
           variant="chat"
           hostID={hostID}

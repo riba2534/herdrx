@@ -165,7 +165,7 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
 
   const toastNode = <Toast message={toast} onClear={() => setToast('')}/>
   if (!dialog || dialog.fingerprint === dismissed || dialog.fingerprint === answered) return toastNode
-  // Shell 模式只读屏：不传对话记录，题干、header 和选项说明都取屏幕。
+  // 终端视图的浮层卡片只读屏：不传对话记录，题干、header 和选项说明都取屏幕。
   const view = questionView(dialog)
   return <>
     <section className="dialog-card" role="group" aria-labelledby={titleID}>

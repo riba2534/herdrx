@@ -6,6 +6,7 @@ import { useDialogSession } from '../../lib/console/useDialogSession'
 import type { ChatRecord } from '../../lib/structuredChatTypes'
 import type { Pane } from '../../types'
 import { DialogCard } from '../DialogCard'
+import type { OpenTerminal } from './cardParts'
 import { ReviewCard, TrustCard } from './ChoiceCards'
 import { InteractionCardShell } from './InteractionCardShell'
 import { PlanCard } from './PlanCard'
@@ -22,8 +23,8 @@ export type InteractionPanelProps = {
   live: ConsoleLive
   /** 有展开的卡片时为 true：ChatView 收起输入框，由卡片顶替；卡片收成 44px 的条时为 false，输入框回来。 */
   onActiveChange: (active: boolean) => void
-  /** 多选题、认不出的情况引导去 Shell 模式；不传时只显示文字说明。 */
-  onOpenShell?: () => void
+  /** 多选题、认不出的情况引导去终端；不传时只显示文字说明。 */
+  openTerminal?: OpenTerminal
   /** 有卡片（展开或收起）或读屏认出对话框时为 true：这时不能往终端按 Esc、Shift+Tab。 */
   onDialogChange?: (present: boolean) => void
 }
@@ -38,7 +39,7 @@ const BLOCKED_MISSES_BEFORE_NOTICE = 2
 const collapsedCards = new Set<string>()
 
 /**
- * Web UI 模式的交互卡片。对话记录里最后一个 AskUserQuestion / ExitPlanMode 还没有结果，
+ * Claude pane 对话视图的交互卡片。对话记录里最后一个 AskUserQuestion / ExitPlanMode 还没有结果，
  * 或 pane 处于 blocked 时，每 1.5 秒读一次屏上的对话框，按 `dialog.kind` 显示提问、确认、
  * 计划或信任目录卡片；认不出的对话框交给 DialogCard。Herdr 0.9.1 实测对计划审批和提问报 blocked，
  * 其他版本没测，所以不能只看 Herdr 状态。作答一律走读屏校验的按键接口，结果不确定时不自动重按。
@@ -47,7 +48,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
   return <InteractionPanelBody key={`${props.hostID}\n${props.pane.pane_id}`} {...props}/>
 }
 
-function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onOpenShell, onDialogChange }: InteractionPanelProps) {
+function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, openTerminal, onDialogChange }: InteractionPanelProps) {
   const paneID = pane.pane_id
   const pending = useMemo(() => findPendingInteraction(records), [records])
   const blocked = pane.agent_status === 'blocked'
@@ -89,7 +90,7 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onO
   const folded = fallback ? fallbackFolded === fallback.fingerprint : collapsed
 
   let card: ReactNode = null
-  if (dialog?.kind === 'question') card = <QuestionCard dialog={dialog} questions={questions} draftScope={interaction} onOpenShell={onOpenShell} {...common}/>
+  if (dialog?.kind === 'question') card = <QuestionCard dialog={dialog} questions={questions} draftScope={interaction} openTerminal={openTerminal} {...common}/>
   else if (dialog?.kind === 'review') card = <ReviewCard dialog={dialog} {...common}/>
   else if (dialog?.kind === 'plan') {
     // 只用还没有结果的那次 ExitPlanMode：旧计划配上屏幕上新计划的按钮，会批准一份没看过的计划。
@@ -111,7 +112,7 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onO
       header={<><span className="console-chip"><MessageSquareWarning size={13} aria-hidden="true"/>多选题</span><span className="console-card-title">Claude 在等你回答</span></>}
     >
       {multiSelect.map((question, index) => <p className="console-card-question" key={index}>{question.question}</p>)}
-      <MultiSelectNotice onOpenShell={onOpenShell}/>
+      <MultiSelectNotice openTerminal={openTerminal}/>
     </InteractionCardShell>
   } else if (session.loaded && phase.kind === 'idle' && (session.looksLikeDialog || (blocked && session.misses >= BLOCKED_MISSES_BEFORE_NOTICE))) {
     // 终端里有对话框却出不了卡片（新版式、正在写备注等）：提示去终端；算作有卡片，Esc、Shift+Tab 跟着锁住。
@@ -123,7 +124,7 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, onO
     >
       <div className="console-card-note">
         <p>终端里在等你选择，这里还不能直接作答。</p>
-        {onOpenShell && <button type="button" className="console-button" onClick={onOpenShell}><SquareTerminal size={14} aria-hidden="true"/>在 Shell 中打开</button>}
+        {openTerminal && <button type="button" className="console-button" onClick={openTerminal.onOpen}><SquareTerminal size={14} aria-hidden="true"/>{openTerminal.label}</button>}
       </div>
     </InteractionCardShell>
   }

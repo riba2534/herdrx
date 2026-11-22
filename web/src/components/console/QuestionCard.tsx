@@ -2,24 +2,24 @@
 import { MessageCircle, Pencil, SquareTerminal } from 'lucide-react'
 import { questionView, type AskQuestion } from '../../lib/console/interaction'
 import { questionOptionLabels } from '../../lib/labels'
-import { answeringAt, CardStatus, FreeTextEntry, KeyBadge, typingAt, type CardProps } from './cardParts'
+import { answeringAt, CardStatus, FreeTextEntry, KeyBadge, typingAt, type CardProps, type OpenTerminal } from './cardParts'
 import { InteractionCardShell } from './InteractionCardShell'
 import { useDigitShortcuts } from './shortcuts'
 
-/** 多选题网页卡片不能作答（勾选要在终端里按空格），只说明并引导去 Shell 模式。 */
-export function MultiSelectNotice({ onOpenShell }: { onOpenShell?: () => void }) {
+/** 多选题网页卡片不能作答（勾选要在终端里按空格），只说明并引导去终端。 */
+export function MultiSelectNotice({ openTerminal }: { openTerminal?: OpenTerminal }) {
   return <div className="console-card-note">
-    <p>这道题可以多选，需要在终端里勾选后提交。请切到 Shell 模式处理，处理完这里会自动更新。</p>
-    {onOpenShell && <button type="button" className="console-button" onClick={onOpenShell}><SquareTerminal size={14} aria-hidden="true"/>在 Shell 中打开</button>}
+    <p>这道题可以多选，需要到终端里勾选后提交，处理完这里会自动更新。</p>
+    {openTerminal && <button type="button" className="console-button" onClick={openTerminal.onOpen}><SquareTerminal size={14} aria-hidden="true"/>{openTerminal.label}</button>}
   </div>
 }
 
 /** AskUserQuestion 的一题：题目和选项说明取对话记录，作答按读屏的编号。 */
-export function QuestionCard({ dialog, questions, session, collapsed, onCollapsedChange, draftScope, onOpenShell }: CardProps & {
+export function QuestionCard({ dialog, questions, session, collapsed, onCollapsedChange, draftScope, openTerminal }: CardProps & {
   questions: readonly AskQuestion[]
   /** 自由填写草稿的键前缀（这次交互）。 */
   draftScope: string
-  onOpenShell?: () => void
+  openTerminal?: OpenTerminal
 }) {
   const view = questionView(dialog, questions)
   const { position, question, options } = view
@@ -59,7 +59,7 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
     {view.lines.length > 0 && <div className="console-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
     <p className="console-card-question">{title}</p>
     {multiple
-      ? <MultiSelectNotice onOpenShell={onOpenShell}/>
+      ? <MultiSelectNotice openTerminal={openTerminal}/>
       : <div className="console-options" role="list" aria-label="选项">
         {options.filter((option) => option.role === 'answer').map((option) => <div role="listitem" key={option.index}>
           <button type="button" className="console-option" disabled={session.busy} aria-busy={answeringAt(session, option.index) || undefined} data-tooltip={option.label} onClick={() => choose(option.index)}>

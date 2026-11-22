@@ -855,6 +855,8 @@ describe('verified binding and turn folding', () => {
 
   it('shows a waiting state instead of a spinner while the agent is blocked', async () => {
     transcriptServer(sequence(candidatesPage, boundPage(work.slice(0, 4))))
+    // blocked 的 Claude pane 会读对话框；不让它占掉会话记录的请求序号。
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
     render(<ChatView {...props({ pane: { ...basePane, agent_status: 'blocked' } })}/>)
     fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
     await screen.findByText('先看看')
@@ -911,11 +913,11 @@ describe('console variant', () => {
     expect(screen.queryByRole('note')).toBeNull()
   })
 
-  it('defaults to the pane variant for existing callers, without the console status bar or cards', async () => {
+  it('defaults to the pane variant, without the status bar or cards for panes other than Claude', async () => {
     transcriptServer(sequence(candidatesPage))
     const client = createClient()
     const dialog = vi.spyOn(api, 'paneDialog')
-    render(<ChatView {...props({ client, pane: { ...basePane, agent_status: 'blocked' } })}/>)
+    render(<ChatView {...props({ client, pane: { ...basePane, agent: 'codex', agent_status: 'blocked' } })}/>)
     await screen.findByText('选择此终端的会话记录')
     expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'pane')
     expect(screen.getByRole('button', { name: '显示终端' })).toBeVisible()
@@ -1044,6 +1046,52 @@ describe('console status bar and interaction cards', () => {
     expect(card).toHaveTextContent('这道题可以多选')
     fireEvent.click(within(card).getByRole('button', { name: '在 Shell 中打开' }))
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  describe('in the Shell chat view', () => {
+    it('replaces the input with the same question card as the Web UI', async () => {
+      // 收起状态按这次提问记在模块里：换一个调用编号，不受前面收起过的卡片影响。
+      const shellAsk: ChatRecord = { ...ask, blocks: [{ ...(ask.blocks[0] as Extract<ChatRecord['blocks'][number], { type: 'tool-call' }>), call_id: 'call-ask-shell' }] }
+      transcriptServer(sequence(verified([text('u1', 'user', '问我一个问题'), shellAsk])))
+      vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+      const client = createClient()
+      render(<ChatView {...props({ client })}/>)
+      await screen.findByText('问我一个问题')
+      expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'pane')
+      const card = await screen.findByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })
+      // 选项说明取对话记录，和 Web UI 一样。
+      expect(card).toHaveTextContent('使用 unittest')
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: '对话输入内容' })).toBeNull())
+      expect(document.querySelector('.chat-compose .console-status')).not.toBeNull()
+      expect(client.watchScreen).toHaveBeenCalledTimes(1)
+    })
+
+    it('switches back to the terminal from a multi-select question', async () => {
+      const multi: ChatRecord = { ...ask, blocks: [{ type: 'tool-call', call_id: 'call-multi', name: 'AskUserQuestion', input: { questions: [{ question: '选哪些？', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] }] } }] }
+      transcriptServer(sequence(verified([multi])))
+      vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
+      const onSwitchToTerminal = vi.fn()
+      render(<ChatView {...props({ onSwitchToTerminal })}/>)
+      const card = await screen.findByRole('group', { name: 'Claude 在等你回答多选题' })
+      expect(card).toHaveTextContent('需要到终端里勾选后提交')
+      expect(card).not.toHaveTextContent('Shell')
+      fireEvent.click(within(card).getByRole('button', { name: '切回终端' }))
+      expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+    })
+
+    it('only shows the mode while hibernated: clicking it sends nothing to the shell', async () => {
+      transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '切模式')]))
+      const client = createClient()
+      const call = vi.mocked(client.call).mockResolvedValue({})
+      render(<ChatView {...props({ client, hibernation: 'hibernated', hibernationMode: 'bypass' })}/>)
+      await screen.findByText('切模式')
+      act(() => client.watches[0].onFrame(claudeScreen('bypass permissions')))
+      const capsule = screen.getByRole('button', { name: /当前模式：免授权/ })
+      expect(capsule).toBeDisabled()
+      expect(capsule).toHaveAttribute('data-tooltip', '已休眠，唤醒后才能切换模式')
+      fireEvent.click(capsule)
+      expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+    })
   })
 
   it('interrupts with one Esc key press and reports a failure without retrying', async () => {

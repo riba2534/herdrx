@@ -5,6 +5,7 @@ import { EMPTY_CONSOLE_LIVE, type ConsoleLive } from '../../lib/console/useConso
 import { INTERACTION_POLL_MS, RECEIPT_TIMEOUT_MS } from '../../lib/console/useDialogSession'
 import type { ChatRecord } from '../../lib/structuredChatTypes'
 import type { Pane, PaneDialog } from '../../types'
+import type { OpenTerminal } from './cardParts'
 import { InteractionPanel } from './InteractionPanel'
 
 const questions = [
@@ -38,10 +39,10 @@ function setVisibility(state: DocumentVisibilityState) {
 
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
-function mount(props: { records?: ChatRecord[]; status?: Pane['agent_status']; live?: ConsoleLive; onOpenShell?: () => void } = {}) {
+function mount(props: { records?: ChatRecord[]; status?: Pane['agent_status']; live?: ConsoleLive; openTerminal?: OpenTerminal } = {}) {
   const onActiveChange = vi.fn()
   const onDialogChange = vi.fn()
-  const element = (next: typeof props) => <InteractionPanel hostID="host" pane={pane(next.status)} records={next.records || []} live={next.live || EMPTY_CONSOLE_LIVE} onActiveChange={onActiveChange} onDialogChange={onDialogChange} onOpenShell={next.onOpenShell}/>
+  const element = (next: typeof props) => <InteractionPanel hostID="host" pane={pane(next.status)} records={next.records || []} live={next.live || EMPTY_CONSOLE_LIVE} onActiveChange={onActiveChange} onDialogChange={onDialogChange} openTerminal={next.openTerminal}/>
   const view = render(element(props))
   return { ...view, onActiveChange, onDialogChange, update: (next: typeof props) => view.rerender(element(next)) }
 }
@@ -175,7 +176,7 @@ describe('InteractionPanel', () => {
     prompt.mockRejectedValueOnce(new APIError(409, 'pane_dialog', '终端正弹着一个选择对话框'))
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await settle()
-    expect(screen.getByRole('status')).toHaveTextContent('终端没有进入输入状态，这段文字没有发出去。请到 Shell 模式操作')
+    expect(screen.getByRole('status')).toHaveTextContent('终端没有进入输入状态，这段文字没有发出去。请到终端里操作')
     expect(box).toHaveValue('nose2')
 
     prompt.mockRejectedValueOnce(new TypeError('Failed to fetch'))
@@ -416,27 +417,27 @@ describe('InteractionPanel', () => {
     expect(view.onDialogChange).toHaveBeenLastCalledWith(false)
   })
 
-  it('guides multi-select questions to the Shell mode', async () => {
-    const onOpenShell = vi.fn()
-    const view = mount({ records: ask('multi', { questions: [{ ...questions[0], multiSelect: true }] }), status: 'blocked', onOpenShell })
+  it('guides multi-select questions to the terminal, with the button the caller names', async () => {
+    const onOpen = vi.fn()
+    const view = mount({ records: ask('multi', { questions: [{ ...questions[0], multiSelect: true }] }), status: 'blocked', openTerminal: { label: '切回终端', onOpen } })
     await settle()
     expect(screen.getByText(/这道题可以多选/)).toBeInTheDocument()
     expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
-    expect(onOpenShell).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '切回终端' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
   })
 
   it('points to the terminal when the screen looks like a dialog but no card can be built', async () => {
     looks = true
-    const onOpenShell = vi.fn()
-    const view = mount({ records: ask('ask-unknown'), onOpenShell })
+    const onOpen = vi.fn()
+    const view = mount({ records: ask('ask-unknown'), openTerminal: { label: '在 Shell 中打开', onOpen } })
     await settle()
     expect(screen.getByRole('group', { name: '终端里在等你选择' })).toHaveTextContent('终端里在等你选择，这里还不能直接作答')
     expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
     // 和有卡片时一样锁住 Esc、Shift+Tab：按下去会取消或批准终端里的对话框。
     expect(view.onDialogChange).toHaveBeenLastCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
-    expect(onOpenShell).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledTimes(1)
     // 画面像对话框就一直读，不因连续读不到卡片而停下。
     for (let round = 0; round < 4; round++) await settle(INTERACTION_POLL_MS)
     expect(read).toHaveBeenCalledTimes(5)

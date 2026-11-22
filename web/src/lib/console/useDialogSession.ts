@@ -201,7 +201,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
         // 请求可能已经到达：保留同一个编号，用户看过终端后再点提交时服务端能去重。
         setNotice('网络中断，没有收到服务端的回应。请先查看终端，确认没有发出去再重新提交')
       } else if (error.code === 'pane_dialog') {
-        setNotice('终端没有进入输入状态，这段文字没有发出去。请到 Shell 模式操作')
+        setNotice('终端没有进入输入状态，这段文字没有发出去。请到终端里操作')
       } else {
         if (error.code === 'delivery_unknown') messageRef.current = null
         setNotice(error.message)
