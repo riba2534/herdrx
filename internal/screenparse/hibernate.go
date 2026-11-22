@@ -78,6 +78,24 @@ func Below(ansi, marker string) string {
 	return ""
 }
 
+// RowsEndingWith 是画面末尾以 line 结尾的最少几行纯文本（含 line 前面的提示符），用 "\n" 连接；画面不以 line 结尾时为空。
+// 比较时不看空白：软换行可能拆在空格处，读屏又去掉了行尾空格。
+func RowsEndingWith(ansi, line string) string {
+	plain, _ := splitLines(ansi)
+	want := strings.Join(strings.Fields(line), "")
+	joined := ""
+	for row := len(plain) - 1; row >= 0 && want != ""; row-- {
+		joined = strings.Join(strings.Fields(plain[row]), "") + joined
+		if len(joined) >= len(want) {
+			if !strings.HasSuffix(joined, want) {
+				return ""
+			}
+			return strings.Join(plain[row:], "\n")
+		}
+	}
+	return ""
+}
+
 // LastLine 是画面最后一个非空行的纯文本，去掉右侧空白；唤醒前拿它比对 shell 提示符行。
 func LastLine(ansi string) string {
 	plain, _ := splitLines(ansi)

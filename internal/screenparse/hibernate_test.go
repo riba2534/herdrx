@@ -127,3 +127,22 @@ func TestBelow(t *testing.T) {
 		t.Errorf("wrapped: Below = %q", got)
 	}
 }
+
+// 预填的恢复命令可能被软换行拆成几行，拆在空格处时行尾空格读屏已去掉。
+func TestRowsEndingWith(t *testing.T) {
+	const line = "xcc --permission-mode auto --resume 8a14cc69-d64c-4822-9926-a6bb9444d517"
+	prompt := "\x1b[1m\x1b[38;5;2m➜  \x1b[0m\x1b[1m\x1b[38;5;6mproj\x1b[0m "
+	for name, test := range map[string][2]string{
+		"one row":            {screen("● Done.", prompt+line), "➜  proj " + line},
+		"wrapped at a space": {screen("● Done.", prompt+"xcc --permission-mode auto ", "--resume 8a14cc69-d64c-4822-9926-a6bb9444d517"), "➜  proj xcc --permission-mode auto\n--resume 8a14cc69-d64c-4822-9926-a6bb9444d517"},
+		"wrapped in a word":  {screen("● Done.", prompt+"xcc --permission-mode auto --resume 8a14cc69-d64c", "-4822-9926-a6bb9444d517"), "➜  proj xcc --permission-mode auto --resume 8a14cc69-d64c\n-4822-9926-a6bb9444d517"},
+		"suggestion after":   {screen(prompt + line + "x"), ""},
+		"empty prompt":       {screen(prompt+line, prompt), ""},
+		"part of it":         {screen(prompt + line[:20]), ""},
+		"blank":              {"\n  \n", ""},
+	} {
+		if got := RowsEndingWith(test[0], line); got != test[1] {
+			t.Errorf("%s: RowsEndingWith = %q, want %q", name, got, test[1])
+		}
+	}
+}
