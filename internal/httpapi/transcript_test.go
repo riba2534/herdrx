@@ -570,6 +570,31 @@ func TestTranscriptSessionReadsReuseARecentSnapshot(t *testing.T) {
 	}
 }
 
+// 对话页里唤醒休眠会话：休眠记录删掉后，缓存里那份 shell snapshot 认不出 agent，续读要现取一次而不是报 no_agent。
+func TestTranscriptSessionReadRefreshesASnapshotThatLostTheAgent(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane("", "/srv/proj", ""),
+		page:     herdr.TranscriptPage{Supported: true, Messages: []agentlog.Record{}, Candidates: []agentlog.Candidate{}},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+	ctx := t.Context()
+	if err := fixture.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: fixture.host.ID, PaneID: "w1:p1", SessionID: hibernateTestSession,
+		Title: "t", AgentStatus: "done", StateChangeSeq: 1, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	if endpoint.scope.Agent != agentlog.AgentClaude {
+		t.Fatalf("hibernated open read agent %q", endpoint.scope.Agent)
+	}
+
+	endpoint.snapshot = agentPane(agentlog.AgentClaude, "/srv/proj", "")
+	fixture.api.dropHibernation(ctx, fixture.host.ID, "w1:p1")
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c1"), "", nil, 200)
+	if endpoint.scope.Agent != agentlog.AgentClaude || endpoint.snapshots != 2 {
+		t.Fatalf("read after wake: agent %q snapshots %d; want claude from a fresh snapshot", endpoint.scope.Agent, endpoint.snapshots)
+	}
+}
+
 // 端点返回 nil 切片时响应里也必须是空数组，前端才能直接渲染。
 func TestTranscriptEmptyPageSerializesEmptyArrays(t *testing.T) {
 	endpoint := &transcriptTestEndpoint{

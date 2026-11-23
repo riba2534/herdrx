@@ -42,7 +42,8 @@ type transcriptSnapshots struct {
 	entries map[string]transcriptSnapshotEntry
 }
 
-func (c *transcriptSnapshots) get(ctx context.Context, hostID string, reuse bool, endpoint herdr.Endpoint) (herdr.Snapshot, error) {
+// get 的第二个返回值表示用的是缓存。
+func (c *transcriptSnapshots) get(ctx context.Context, hostID string, reuse bool, endpoint herdr.Endpoint) (herdr.Snapshot, bool, error) {
 	now := time.Now()
 	c.mu.Lock()
 	for id, entry := range c.entries {
@@ -53,11 +54,11 @@ func (c *transcriptSnapshots) get(ctx context.Context, hostID string, reuse bool
 	entry, ok := c.entries[hostID]
 	c.mu.Unlock()
 	if reuse && ok {
-		return entry.snapshot, nil
+		return entry.snapshot, true, nil
 	}
 	snapshot, err := endpoint.Snapshot(ctx)
 	if err != nil {
-		return snapshot, err
+		return snapshot, false, err
 	}
 	c.mu.Lock()
 	if c.entries == nil {
@@ -65,7 +66,7 @@ func (c *transcriptSnapshots) get(ctx context.Context, hostID string, reuse bool
 	}
 	c.entries[hostID] = transcriptSnapshotEntry{snapshot: snapshot, taken: now}
 	c.mu.Unlock()
-	return snapshot, nil
+	return snapshot, false, nil
 }
 
 // transcriptResponse 是冻结契约（`web/src/lib/structuredChatTypes.ts` 的
@@ -143,13 +144,23 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 	}
 	defer endpoint.Close()
 
-	snapshot, err := a.transcriptSnapshots.get(ctx, host.ID, read.Session != "", endpoint)
+	snapshot, reused, err := a.transcriptSnapshots.get(ctx, host.ID, read.Session != "", endpoint)
 	if err != nil {
 		writeError(writer, http.StatusBadGateway, "transcript_unavailable", err.Error())
 		return
 	}
 	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
 	pane := findPane(snapshot.Panes, paneID)
+	// 缓存可能早于休眠记录被删（刚唤醒），那时 pane 还是 shell：现取一次再判断，不拿旧 snapshot 报 no_agent。
+	if pane != nil && reused && source == "" && agentlog.TranscriptFormat(pane.Agent) == "" {
+		snapshot, _, err = a.transcriptSnapshots.get(ctx, host.ID, false, endpoint)
+		if err != nil {
+			writeError(writer, http.StatusBadGateway, "transcript_unavailable", err.Error())
+			return
+		}
+		snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
+		pane = findPane(snapshot.Panes, paneID)
+	}
 	if pane == nil {
 		writeError(writer, http.StatusNotFound, "pane_not_found", "pane not found")
 		return
