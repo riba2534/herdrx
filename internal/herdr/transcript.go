@@ -55,7 +55,7 @@ const (
 	transcriptMaxCodexDepth = 4
 	// 规范消息路径探测的总预算；未找到 response_item 时须扫完文件才能认定 event_msg。
 	transcriptCodexProbeMaxBytes = 8 << 20
-	// 一行超出页窗口时，为找到它的行尾最多再读的字节数。
+	// 一行超出页窗口时，为找到它的行首或行尾最多再读的字节数。
 	transcriptLongLineMaxBytes = 8 << 20
 )
 
@@ -1190,6 +1190,33 @@ func transcriptMessages(ctx context.Context, files transcriptFS, codec transcrip
 			page.Truncated++
 		}
 	}
+	// 反向页一行都没解到：挡住的是一行超过窗口的长行。往前找到它的行首作为 previous_cursor，
+	// 已经写完的这一行计入 Truncated。
+	blocked := backward && decoded.Consumed <= trueStart && trueStart > 0
+	if blocked {
+		edge := size
+		if anchored {
+			edge = anchor
+		}
+		probe := trueStart
+		if trueStart == edge {
+			probe--
+			page.Truncated++
+		}
+		lineStart := int64(-1)
+		if probe > base {
+			if position := bytes.LastIndexByte(body.Data[:int(probe-base)], '\n'); position >= 0 {
+				lineStart = base + int64(position) + 1
+			}
+		}
+		if lineStart < 0 {
+			lineStart, err = transcriptLineStart(ctx, files, root, rel, head, probe, base)
+			if err != nil {
+				return transcriptDegradeFromError(err, agent)
+			}
+		}
+		trueStart, pageStart = lineStart, lineStart
+	}
 	if backward {
 		// 下面还有更早的记录：被切掉的、或窗口之前还有内容。
 		page.HasMore = first > 0 || trueStart > 0
@@ -1209,10 +1236,10 @@ func transcriptMessages(ctx context.Context, files transcriptFS, codec transcrip
 	// 是它已经有的一整页（实测：260 条记录的文件点一次「加载更早」条数不变）。所以正向游标页
 	// 一律不产出 previous_cursor，客户端继续沿用初始页给出的锚点。
 	//
-	// 只有元数据的窗口同样需要 previous，以便继续找到更早的问答；只有没有完整行
-	// 或已经读到文件开头时才收起入口。
+	// 只有元数据的窗口、被超长行挡住的窗口同样需要 previous，以便继续找到更早的问答；
+	// 已经读到文件开头时才收起入口。
 	// 开头的元数据行会让 pageStart > 0，所以还要看前面有没有被切掉的记录或没读的字节。
-	offeredPrevious := backward && decoded.Consumed > trueStart && (first > 0 || trueStart > 0)
+	offeredPrevious := backward && (decoded.Consumed > trueStart || blocked) && (first > 0 || trueStart > 0)
 	if pageStart > 0 && offeredPrevious {
 		previous, err := codec.seal(sessionID, sealedRel, identity, strconv.FormatInt(pageStart, 10))
 		if err != nil {
@@ -1391,6 +1418,32 @@ func transcriptLineEnd(ctx context.Context, files transcriptFS, root transcriptR
 		offset += int64(len(part.Data))
 	}
 	return -1, nil
+}
+
+// transcriptLineStart 从 offset 起分段往前找换行，返回它之后的偏移（即所在行的行首）；找到文件开头仍没有返回 0。
+// 距 origin 超过 transcriptLongLineMaxBytes 仍没找到时报读取上限。
+func transcriptLineStart(ctx context.Context, files transcriptFS, root transcriptRootKind, rel string, head transcriptReadResult, origin, offset int64) (int64, error) {
+	for offset > 0 {
+		if origin-offset >= transcriptLongLineMaxBytes {
+			return 0, errTranscriptLimit
+		}
+		length := min(int64(transcriptInitialWindowBytes), offset, transcriptLongLineMaxBytes-(origin-offset))
+		part, err := transcriptReadOne(ctx, files, root, rel, offset-length, length)
+		if err != nil {
+			return 0, err
+		}
+		if part.Err != nil {
+			return 0, part.Err
+		}
+		if !part.Exists || part.Identity != head.Identity || part.Size < head.Size || int64(len(part.Data)) != length {
+			return 0, errTranscriptNotFound
+		}
+		if position := bytes.LastIndexByte(part.Data, '\n'); position >= 0 {
+			return offset - length + int64(position) + 1, nil
+		}
+		offset -= length
+	}
+	return 0, nil
 }
 
 // hasCompleteLine 报告数据里是否至少有一行以换行结尾。

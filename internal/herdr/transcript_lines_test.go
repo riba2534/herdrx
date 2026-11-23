@@ -2,6 +2,8 @@ package herdr
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,6 +126,124 @@ func TestTranscriptForwardPollOverAnUnfinishedOrHugeLine(t *testing.T) {
 			}
 			if tc.reason == "" && (page.HasMore || page.Truncated != 0 || nextOffset(t, codec, page.NextCursor) != nextOffset(t, codec, initial.NextCursor)) {
 				t.Fatalf("unfinished line moved the cursor: has_more %v truncated %d", page.HasMore, page.Truncated)
+			}
+		})
+	}
+}
+
+// 首屏的最后一行就超过窗口：不能显示成「还没有记录」，previous_cursor 放在这一行开头，更早的记录照常翻到。
+func TestTranscriptFirstScreenBehindAnOversizedLine(t *testing.T) {
+	ctx := context.Background()
+	long := claudeAssistant("a2", "/srv/app", strings.Repeat("x", 300<<10))
+	for _, tc := range []struct {
+		name      string
+		tail      string
+		truncated int
+	}{
+		{name: "complete", tail: long + "\n", truncated: 1},
+		{name: "unfinished", tail: long[:len(long)-2]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			files := &localTranscriptFS{home: home}
+			codec := newTranscriptCodecForTest(t)
+			cwd := "/srv/app"
+			path := claudeSessionPath(home, cwd, "sess-long")
+			writeLines(t, path, []string{claudeUser("u1", cwd, "start"), claudeAssistant("a1", cwd, "answer")})
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendRaw(t, path, tc.tail)
+			token := mustCandidates(t, readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{}), 1).Candidates[0].ID
+			page := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token})
+			if !page.Supported || page.Truncated != tc.truncated || page.PrevCursor == "" || !page.HasMore {
+				t.Fatalf("first screen: supported %v reason %q truncated %d previous %v has_more %v", page.Supported, page.Reason, page.Truncated, page.PrevCursor != "", page.HasMore)
+			}
+			if at := nextOffset(t, codec, page.PrevCursor); at != info.Size() {
+				t.Fatalf("previous cursor = %d, want the long line start %d", at, info.Size())
+			}
+			earlier := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token, Before: page.PrevCursor})
+			if len(earlier.Messages) != 2 || earlier.Messages[0].ID != "u1" || earlier.HasMore {
+				t.Fatalf("earlier page: reason %q messages %+v has_more %v", earlier.Reason, earlier.Messages, earlier.HasMore)
+			}
+		})
+	}
+}
+
+// 压缩边界前后各有一行超过反向窗口（一页加对齐余量）的记录：从首屏一路「加载更早」翻到文件开头，
+// 每一轮提问都翻得到，压缩提示出现，两行各计一次 Truncated。
+func TestTranscriptBackwardPagingCrossesOversizedLines(t *testing.T) {
+	ctx := context.Background()
+	const before, after = 400, 150
+	pad := strings.Repeat("x", 700)
+	long := strings.Repeat("y", transcriptInitialWindowBytes+transcriptAlignProbeBytes+1024)
+	for _, tc := range []struct {
+		name      string
+		oversized bool
+	}{{name: "plain"}, {name: "oversized lines", oversized: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			files := &localTranscriptFS{home: home}
+			codec := newTranscriptCodecForTest(t)
+			cwd := "/srv/app"
+			var lines []string
+			turn := func(label string) {
+				lines = append(lines, claudeUser(label+"-q", cwd, label+" "+pad), claudeAssistant(label+"-a", cwd, label+" "+pad))
+			}
+			for index := 0; index < before; index++ {
+				turn(fmt.Sprintf("pre-%03d", index))
+				if tc.oversized && index == before/2 {
+					lines = append(lines, claudeAssistant("long-pre", cwd, long))
+				}
+			}
+			lines = append(lines,
+				`{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","uuid":"boundary-1","timestamp":"2026-09-13T05:00:00.000Z","cwd":"`+cwd+`"}`,
+				`{"type":"user","isCompactSummary":true,"uuid":"summary-1","timestamp":"2026-09-13T05:00:01.000Z","cwd":"`+cwd+`","message":{"role":"user","content":"summary"}}`)
+			for index := 0; index < after; index++ {
+				turn(fmt.Sprintf("post-%03d", index))
+				if tc.oversized && index == 20 {
+					lines = append(lines, claudeAssistant("long-post", cwd, long))
+				}
+			}
+			writeLines(t, claudeSessionPath(home, cwd, "sess-compact"), lines)
+			token := mustCandidates(t, readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{}), 1).Candidates[0].ID
+			page := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token})
+			seen := map[string]bool{}
+			truncated := 0
+			for pages := 1; ; pages++ {
+				if !page.Supported {
+					t.Fatalf("page %d: reason %q", pages, page.Reason)
+				}
+				for _, message := range page.Messages {
+					seen[message.ID] = true
+				}
+				truncated += page.Truncated
+				if page.PrevCursor == "" {
+					break
+				}
+				if pages > 50 {
+					t.Fatal("backward paging did not terminate")
+				}
+				page = readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token, Before: page.PrevCursor})
+			}
+			missing := 0
+			for index := 0; index < before; index++ {
+				if !seen[fmt.Sprintf("pre-%03d-q", index)] {
+					missing++
+				}
+			}
+			for index := 0; index < after; index++ {
+				if !seen[fmt.Sprintf("post-%03d-q", index)] {
+					missing++
+				}
+			}
+			want := 0
+			if tc.oversized {
+				want = 2
+			}
+			if missing != 0 || !seen["boundary-1"] || truncated != want || page.HasMore {
+				t.Fatalf("missing prompts %d, boundary %v, truncated %d (want %d), last page has_more %v", missing, seen["boundary-1"], truncated, want, page.HasMore)
 			}
 		})
 	}
