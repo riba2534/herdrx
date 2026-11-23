@@ -361,6 +361,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
           </>}
           {!error && bound && <>
             {state.previousCursor && <div className="chat-earlier"><Button className="button-secondary chat-load-earlier" pending={snapshot.loadingEarlier} onClick={() => session.loadEarlier()}>{snapshot.loadingEarlier ? '正在加载…' : '加载更早的记录'}</Button></div>}
+            {state.earlierBlocked && <p className="chat-earlier-blocked" role="note">{state.earlierBlocked === 'read_limit_exceeded' ? '更早的记录里有一行过大，无法继续往前加载。' : '暂时读不到更早的记录，刷新后可再试。'}</p>}
             {state.skipped > 0 && <p className="chat-skipped" role="note">有 {state.skipped} 条记录格式无法识别，可能未完整显示。</p>}
             {state.truncated > 0 && <p className="chat-truncated" role="note">这一行记录过大，部分内容未显示，可在终端查看。</p>}
             {/* 这次没读成（超限、刚唤醒还没认出程序）：说清楚原因，而不是让下面的空态冒充"这个会话没有记录"。 */}

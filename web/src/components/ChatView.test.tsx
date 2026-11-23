@@ -700,6 +700,26 @@ describe('degraded states', () => {
     expect(screen.queryByText(/读取会话记录被拒绝/)).toBeNull()
   })
 
+  it('keeps a note where the earlier button was once an earlier page hits the read limit, through forward polls', async () => {
+    transcriptServer((url) => {
+      if (!url.includes('/transcript')) return { supported: false, reason: 'internal_error', messages: [] }
+      if (!url.includes('session=')) return candidatesPage
+      if (url.includes('before=')) return { supported: false, reason: 'read_limit_exceeded', messages: [] }
+      if (url.includes('cursor=')) return boundPage([text('a2', 'assistant', '新的回答')], { next_cursor: 'cur-2' })
+      return boundPage([text('u1', 'user', '问题'), text('a1', 'assistant', '回答')], { previous_cursor: 'prev-1' })
+    })
+    render(<ChatView {...props()}/>)
+    fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '加载更早的记录' }))
+    expect(await screen.findByText('更早的记录里有一行过大，无法继续往前加载。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '加载更早的记录' })).toBeNull()
+    expect(screen.getByText('问题')).toBeInTheDocument()
+    expect(screen.queryByText('暂不支持结构化会话记录')).toBeNull()
+    await waitFor(() => expect(screen.getByText('新的回答')).toBeInTheDocument(), { timeout: 3000 })
+    expect(screen.getByText('更早的记录里有一行过大，无法继续往前加载。')).toBeVisible()
+    expect(screen.queryByRole('button', { name: '加载更早的记录' })).toBeNull()
+  })
+
   it('reports a transport failure with a retry action', async () => {
     transcriptServer(() => new Response(JSON.stringify({ error: '网关错误' }), { status: 502 }))
     render(<ChatView {...props()}/>)

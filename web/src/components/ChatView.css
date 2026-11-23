@@ -249,6 +249,7 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-candidate-time { flex: 0 0 auto; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-earlier { display: flex; justify-content: center; }
 .chat-load-earlier { min-height: 28px; font-size: 12px; }
+.chat-earlier-blocked { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); text-align: center; overflow-wrap: anywhere; }
 .chat-skipped, .chat-truncated { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
 /* 受限读取超限提示：与"这个会话没有记录"区分开，说明是读不下而不是没有内容。 */
 .chat-limit { margin: 0; color: var(--console-danger); font-size: var(--console-font-meta); overflow-wrap: anywhere; }

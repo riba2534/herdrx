@@ -311,6 +311,8 @@ export type StructuredChatState = {
   messages: ChatRecord[]
   nextCursor?: string
   previousCursor?: string
+  /** 「加载更早」读不到时的原因：只由反向页设置，正向轮询不清，刷新、重新选择会话或 reset 时才清。 */
+  earlierBlocked?: ChatReason
   hasMore: boolean
   skipped: number
   truncated: number

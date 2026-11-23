@@ -248,6 +248,18 @@ describe('page merging', () => {
     expect(recovered.messages.map((item) => item.id)).toEqual(['a', 'b'])
   })
 
+  it('keeps a bound conversation and marks the earlier side when an earlier page cannot be read', () => {
+    const bound = state({ status: 'ready', session: 'c1', binding: 'selected', sessionID: 's1', messages: [textRecord('a', 'user', '旧')], nextCursor: 'n1', previousCursor: 'p1' })
+    const blocked = prependStructuredChatPage(bound, page({ supported: false, reason: 'read_limit_exceeded' }))
+    expect(blocked).toMatchObject({ status: 'ready', session: 'c1', binding: 'selected', sessionID: 's1', nextCursor: 'n1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(blocked.reason).toBeUndefined()
+    expect(blocked.messages.map((item) => item.id)).toEqual(['a'])
+    const polled = applyStructuredChatPage(blocked, page({ messages: [textRecord('b', 'assistant', '新')], binding: 'selected', next_cursor: 'n2' }))
+    expect(polled.earlierBlocked).toBe('read_limit_exceeded')
+    const rebuilt = applyStructuredChatPage(polled, page({ reset: true, messages: [textRecord('c', 'user', '重建')], binding: 'selected', next_cursor: 'n3', previous_cursor: 'p9' }))
+    expect(rebuilt.earlierBlocked).toBeUndefined()
+  })
+
   it('prepends earlier pages and updates ids in place', () => {
     const current = state({ session: 'c1', binding: 'selected', messages: [textRecord('c', 'user', '第三'), textRecord('d', 'assistant', '第四')], previousCursor: 'p2' })
     const earlier = page({ messages: [textRecord('a', 'user', '第一'), textRecord('b', 'assistant', '第二'), textRecord('c', 'user', '第三（更新）')], previous_cursor: 'p1' })
@@ -703,6 +715,54 @@ describe('StructuredChatSession', () => {
       expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
       session.stop()
     }
+  })
+
+  it('keeps the conversation when an earlier page hits the read limit, through polls until a refresh', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ supported: false, reason: 'read_limit_exceeded' })
+      if (call.cursor) return page({ messages: [textRecord('2', 'assistant', '新答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+      return page({ messages: [textRecord('u', 'user', '最新问'), textRecord('1', 'assistant', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    session.loadEarlier()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', before: 'p1' })
+    expect(session.getSnapshot().state).toMatchObject({ status: 'ready', session: 'c1', sessionID: 's1', nextCursor: 'c1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(session.getSnapshot().state.reason).toBeUndefined()
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['u', '1'])
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', cursor: 'c1' })
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['u', '1', '2'])
+    expect(session.getSnapshot().state.earlierBlocked).toBe('read_limit_exceeded')
+    session.refresh()
+    expect(session.getSnapshot().state.earlierBlocked).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state.previousCursor).toBe('p1')
+    session.stop()
+  })
+
+  it('keeps a prompt-less first screen when reading back from it hits the read limit', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ supported: false, reason: 'read_limit_exceeded' })
+      return page({ messages: [textRecord('a2', 'assistant', '压缩后')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 100000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((call) => call.before).map((call) => [call.session, call.before])).toEqual([['c1', 'p1']])
+    expect(session.getSnapshot().state).toMatchObject({ status: 'ready', session: 'c1', nextCursor: 'c1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['a2'])
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    session.stop()
   })
 
   it('only sends source=dsh after the user asks for it and still never auto-binds', async () => {

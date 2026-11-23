@@ -234,8 +234,10 @@ type PageDirection = 'forward' | 'earlier'
 
 function mergePage(state: StructuredChatState, page: StructuredChatResponse, direction: PageDirection): StructuredChatState {
   if (!page.supported) {
-    // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，读到正常页就恢复。
-    if (state.session !== undefined && direction === 'forward') {
+    if (state.session !== undefined) {
+      // 往前读不下（如更早处有超过 8 MiB 的行）：收起按钮但留一行说明，否则看起来像已经翻到开头。
+      if (direction === 'earlier') return { ...state, previousCursor: undefined, earlierBlocked: page.reason || 'internal_error' }
+      // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，读到正常页就恢复。
       return { ...state, status: state.messages.length ? 'ready' : 'empty', reason: page.reason || 'internal_error' }
     }
     return {
@@ -315,6 +317,7 @@ function mergePage(state: StructuredChatState, page: StructuredChatResponse, dir
     // 文件开头，必须清掉它，否则按钮会一直留着、点了也没有任何变化。正向请求只描述游标之后
     // 的新增记录，不携带「更早」的信息，不能拿它覆盖已有的锚点。
     previousCursor: page.previous_cursor ?? (direction === 'earlier' || page.reset ? undefined : state.previousCursor),
+    earlierBlocked: page.reset ? undefined : state.earlierBlocked,
     hasMore: page.has_more === true,
     skipped: (page.reset ? 0 : state.skipped || 0) + (page.skipped || 0),
     truncated: (page.reset ? 0 : state.truncated || 0) + (page.truncated || 0),
@@ -637,6 +640,8 @@ export class StructuredChatSession {
       return
     }
     this.invalidate()
+    // 重读的尾部窗口不是 reset 页，合并时不会清「更早读不到」的说明，刷新要在这里清。
+    if (this.snapshotValue.state.earlierBlocked) this.publish({ ...this.snapshotValue.state, earlierBlocked: undefined }, this.snapshotValue.error)
     void this.load(session ? { session } : {})
   }
 
