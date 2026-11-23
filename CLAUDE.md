@@ -26,11 +26,11 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 **工作台有两种模式，默认 Web UI 模式。** 两者看的是同一份 Herdr workspace/tab/pane，切换只改变网页视图，不调用 Herdr 接口、不改 Herdr 状态。
 
 - **Web UI 模式**：会话式控制台，电脑端对齐 Claude Desktop，手机端对齐 Codex 远程；一次只看一个会话，没有标签栏和分屏。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框，Esc 中断当前轮次；其他 pane 显示只读画面和一行命令输入。第一版只为 Claude Code 做对话视图，其他 Agent 在 Web Shell 里使用。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
-  - 电脑：侧栏按工作区分组列出会话，组沿用 Herdr 的工作区顺序（拖动组头或菜单上移/下移，经 `workspace.move` 改 Herdr 本身），组内会话按最后活跃排序（Herdr 的 `state_change_seq`），普通终端归入「终端」组，顶部「新建会话」，底部「Shell 工作台」；标题栏点标题重命名，「终端」按钮原地切到 xterm，⋮ 放会话操作。
-  - 手机：`/agents` 是跨主机任务列表（会话按工作区分组可折叠，排序同电脑侧栏；主机筛选、底栏任务/待处理/新建；待处理页不分组，平铺需要你、完成未看和工作中的会话）；点开进入会话页，⋯ 和长按弹出同一个底部菜单。
+  - 电脑：侧栏按工作区分组列出会话，组沿用 Herdr 的工作区顺序（拖动组头或菜单上移/下移，经 `workspace.move` 改 Herdr 本身），组内会话按最后活跃排序（Herdr 的 `state_change_seq`），普通终端归入「终端」组，顶部「新建会话」，底部快捷键和设置；UI|Shell 模式开关在主机栏，两种模式下位置相同；标题栏点标题重命名，「终端」按钮原地切到 xterm，⋮ 放会话操作。
+  - 任务列表：`/agents` 是手机和电脑共用的跨主机任务列表，入口叫「任务」，带需要你处理的数量；电脑上内容居中、最宽 880px。会话按工作区分组可折叠，排序同电脑侧栏；顶部按主机筛选，底栏任务/待处理/新建；待处理页不按工作区分组，分「需要你处理」（等待确认、完成未看）和「工作中」两段。点开进入会话页，⋯、长按和右键弹出同一个底部菜单。
 - **Web Shell 模式**：完整的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动、图片粘贴），能力不得因 Web UI 回退。标签栏「＋」菜单对齐 Herdr App：终端、按远程登录 shell 检测到的已安装 Agent（只回传种类名）、新建工作区与 Worktree。
 - Web UI 的新建会话是输入框优先的独立页面，可选 Claude Code 或 Codex。Codex 在新 pane 的交互 shell 输入用户填写的命令名，不带会话编号，不查启动器列表。Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`，`--session-id` 前追加 `--dangerously-skip-permissions`（勾选免授权且 alias 不带时）或 `--allow-dangerously-skip-permissions`（让对话视图的模式胶囊之后能切到免授权）。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
-- 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键；结果不确定不重按。Herdr 对计划审批报 idle，判断“需要你”不能只看 Herdr 状态。
+- 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键；结果不确定不重按。Herdr 0.9.1 实测对计划审批和提问报 blocked，对它聚焦的 pane 完成一轮报 idle 而不是 done；其他版本没测，判断“需要你”仍不能只看 Herdr 状态。
 
 ## PWA 客户端要求
 
