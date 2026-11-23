@@ -234,7 +234,7 @@ type PageDirection = 'forward' | 'earlier'
 
 function mergePage(state: StructuredChatState, page: StructuredChatResponse, direction: PageDirection): StructuredChatState {
   if (!page.supported) {
-    // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，轮询照常，读到正常页就恢复。
+    // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，读到正常页就恢复。
     if (state.session !== undefined && direction === 'forward') {
       return { ...state, status: state.messages.length ? 'ready' : 'empty', reason: page.reason || 'internal_error' }
     }
@@ -454,9 +454,16 @@ const DISCOVERY_SLOW_POLL_MS = 10_000
  * 还没写下记录（session_pending）、会话被轮转（session_unavailable）、取不到 cwd 或日志根目录
  * （Agent 刚启动、第一次写盘会建好）。
  * 不支持的接入方式 / 程序、读取被拒、格式不认识、超限、服务端内部错误都不会靠等待恢复，
- * 而每次读取服务端都会记一条审计，这些情形保持只读一次，由用户点「重试」。
+ * 这些情形保持只读一次，由用户点「重试」。
  */
 const RECLAIMABLE_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['no_session_candidates', 'session_pending', 'session_unavailable','cwd_unavailable', 'log_root_unavailable'])
+/** 服务端只为这两种失败每读一次记一条审计，它们也不会自己恢复：已绑定时遇到就停轮询，等用户点「重试」。 */
+const POLL_HALTING_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['read_denied', 'unsupported_transport'])
+
+/** 已绑定会话是否因为这个原因停了轮询。 */
+export function boundPollingHalted(reason?: ChatReason) {
+  return reason !== undefined && POLL_HALTING_REASONS.has(reason)
+}
 
 export type StructuredChatSessionOptions = {
   hostID: string
@@ -680,9 +687,10 @@ export class StructuredChatSession {
 
   private async tick() {
     if (!this.running || !this.active || this.inFlight) return
-    const { session, nextCursor } = this.snapshotValue.state
-    if (session) await this.load(nextCursor ? { session, cursor: nextCursor } : { session })
-    else if (this.waitingForClaim()) await this.load({})
+    const { session, nextCursor, reason } = this.snapshotValue.state
+    if (session) {
+      if (!boundPollingHalted(reason)) await this.load(nextCursor ? { session, cursor: nextCursor } : { session })
+    } else if (this.waitingForClaim()) await this.load({})
   }
 
   /**

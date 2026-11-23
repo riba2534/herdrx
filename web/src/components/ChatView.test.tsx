@@ -682,6 +682,24 @@ describe('degraded states', () => {
     expect(screen.queryByText(/未识别出这个终端里运行的程序/)).toBeNull()
   })
 
+  it('offers a retry beside the reason when a bound read is refused', async () => {
+    transcriptServer(sequence(
+      candidatesPage,
+      boundPage([text('u1', 'user', '问题')]),
+      { supported: false, reason: 'read_denied', messages: [] },
+      boundPage([text('a1', 'assistant', '回答')], { next_cursor: 'cur-2' }),
+    ))
+    render(<ChatView {...props()}/>)
+    fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
+    await waitFor(() => expect(screen.getByText('问题')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
+    expect(await screen.findByText(/读取会话记录被拒绝/)).toBeVisible()
+    expect(screen.getByText('问题')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(screen.getByText('回答')).toBeInTheDocument())
+    expect(screen.queryByText(/读取会话记录被拒绝/)).toBeNull()
+  })
+
   it('reports a transport failure with a retry action', async () => {
     transcriptServer(() => new Response(JSON.stringify({ error: '网关错误' }), { status: 502 }))
     render(<ChatView {...props()}/>)

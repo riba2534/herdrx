@@ -667,6 +667,44 @@ describe('StructuredChatSession', () => {
     }
   })
 
+  // 这两种失败服务端每读一次就记一条审计，而且不会自己好：停下来等用户点「重试」。
+  it('stops polling a bound session on a refused or unsupported read until the user retries', async () => {
+    for (const reason of ['read_denied', 'unsupported_transport'] as const) {
+      let failing = false
+      const { calls, fetchPage } = recorder((call) => {
+        if (!call.session) return page({ candidates: [candidate('c1')] })
+        if (failing) return page({ supported: false, reason })
+        return call.cursor
+          ? page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+          : page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1' })
+      })
+      const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+      session.start()
+      await vi.advanceTimersByTimeAsync(0)
+      session.select('c1')
+      await vi.advanceTimersByTimeAsync(0)
+      failing = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(session.getSnapshot().state, reason).toMatchObject({ status: 'ready', reason, session: 'c1', nextCursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1'])
+      const stopped = calls.length
+      await vi.advanceTimersByTimeAsync(5000)
+      session.setActive(false)
+      session.setActive(true)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.length, reason).toBe(stopped)
+      failing = false
+      session.refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls.length, reason).toBe(stopped + 1)
+      expect(session.getSnapshot().state.reason, reason).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.at(-1), reason).toMatchObject({ session: 'c1', cursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
+      session.stop()
+    }
+  })
+
   it('only sends source=dsh after the user asks for it and still never auto-binds', async () => {
     const { calls, fetchPage } = recorder((call) => call.source === 'dsh'
       ? page({ agent: 'dsh', candidates: [candidate('only', 'dsh')] })

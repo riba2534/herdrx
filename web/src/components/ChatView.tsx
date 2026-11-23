@@ -10,7 +10,7 @@ import type { ConsoleMode } from '../lib/console/claudeScreen'
 import { useHibernationMarks } from '../lib/hibernation'
 import { voiceTransport } from '../lib/voiceClient'
 import type { VoiceInputState } from '../lib/chatMediaTypes'
-import { formatChatTime, paneAgentRejectsReadSource, shortSessionID, StructuredChatSession, type StructuredChatSnapshot } from '../lib/structuredChat'
+import { boundPollingHalted, formatChatTime, paneAgentRejectsReadSource, shortSessionID, StructuredChatSession, type StructuredChatSnapshot } from '../lib/structuredChat'
 import type { ChatReason, ChatSource } from '../lib/structuredChatTypes'
 import { buildChatTurns, type TurnActivity } from '../lib/chat/workRuns'
 import { ArrivalTracker } from '../lib/chat/arrivals'
@@ -365,6 +365,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
             {state.truncated > 0 && <p className="chat-truncated" role="note">这一行记录过大，部分内容未显示，可在终端查看。</p>}
             {/* 这次没读成（超限、刚唤醒还没认出程序）：说清楚原因，而不是让下面的空态冒充"这个会话没有记录"。 */}
             {state.reason && <p className="chat-limit" role="alert">{reasonText(state.reason, pane.agent, state.source)}</p>}
+            {boundPollingHalted(state.reason) && <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button></span>}
             {turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
             {state.status === 'empty' && !state.previousCursor && !state.reason && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
           </>}
