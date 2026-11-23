@@ -706,7 +706,7 @@ export class StructuredChatSession {
     return now - this.unboundSince < DISCOVERY_FAST_WINDOW_MS ? this.pollMs : Math.max(this.pollMs, DISCOVERY_SLOW_POLL_MS)
   }
 
-  private async load(query: StructuredChatQuery, direction: PageDirection = 'forward') {
+  private async load(query: StructuredChatQuery, requested: PageDirection = 'forward') {
     if (this.inFlight) { this.schedule(this.pollMs); return }
     const generation = this.generation
     const epoch = authenticationGeneration()
@@ -718,7 +718,8 @@ export class StructuredChatSession {
     const stale = () => !this.running || generation !== this.generation || epoch !== authenticationGeneration() || login !== currentSessionID()
     let cursor = query.cursor
     let before = query.before
-    const session = query.session
+    let session = query.session
+    let direction = requested
     try {
       // 服务端触顶后 `has_more` 表示还有记录：立刻续取，而不是等下一个心跳。
       for (let page = 0; page < this.maxCatchUpPages; page++) {
@@ -740,9 +741,15 @@ export class StructuredChatSession {
         // 反向一页常常整页落在同一轮中间，只会并进顶上收起的工作组、看不出加载了什么：接着往前取到这一轮的提问。
         const earlierMore = direction === 'earlier' && !response.reset && !!merged.previousCursor && page + 1 < this.maxCatchUpPages
           && !response.messages.some((record) => record.role === 'user')
+        // 首屏一条提问都没有（压缩刚结束时常见）：同样接着往前取，与「加载更早」共用页数上限。
+        const firstScreenMore = direction === 'forward' && !cursor && response.supported && merged.session !== undefined && !!merged.previousCursor
+          && page + 1 < this.maxCatchUpPages && !merged.messages.some((record) => record.role === 'user')
         if (direction === 'earlier' && !earlierMore) this.loadingEarlier = false
+        if (firstScreenMore) this.loadingEarlier = true
         this.publish(merged, '', candidates)
-        if (earlierMore) {
+        if (earlierMore || firstScreenMore) {
+          direction = 'earlier'
+          session = merged.session
           before = merged.previousCursor
           continue
         }
