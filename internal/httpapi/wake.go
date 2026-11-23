@@ -23,7 +23,8 @@ import (
 //
 // 原处恢复先确认原来的 shell 能原样接住这一行：前台是 shell、目录没变、最后一行和休眠时记下的提示符行相同
 // （Herdr 读屏不带光标，提示符行没变才说明输入行是空的）。任一不符就什么都不输入，由用户选「在新标签页恢复」。
-// 休眠时预填在提示符后的那一行原样还在时，只补一个回车。
+// 休眠时预填在提示符后的那一行原样还在时，只补一个回车。提示符后有恢复命令却不是记下的那几行时，先清掉再按空提示符处理；
+// 去新标签页恢复前也先清掉原 pane 里的这一行，免得在那里按回车把同一个会话再起一份。
 // 输入结果不确定或 Claude 没起来时行记为 wake_failed，之后只有用户显式重试才再输入。
 
 const hibernationWakeTimeout = 90 * time.Second // 整个唤醒的预算，含等锁；要短于 hibernationWakeStale
@@ -65,8 +66,15 @@ type wakeReply struct {
 	code     string
 	target   string // 输入恢复命令的 pane，和原来的不同时才有
 	modeSeen string // Claude 起来后模式行上的模式，和记下的不同时才有
-	prefill  bool   // 恢复命令休眠时已预填在提示符后，只补了回车
+	prefill  string // 原 pane 提示符后那行恢复命令的情况，prefillReady 等；没有时为空
 }
+
+// 原 pane 提示符后那行恢复命令的情况，取值就是唤醒审计里的键。
+const (
+	prefillReady   = "prefilled"       // 休眠时预填的那一行原样还在，只补了回车
+	prefillCleared = "prefill_cleared" // 按清行键清掉了
+	prefillLeft    = "prefill_left"    // 可能还在：确认不了没按键，或按了没清掉
+)
 
 func wakeError(status int, code, message string) wakeReply {
 	return wakeReply{status: status, body: apiError{Error: message, Code: code}, result: "unchanged", code: code}
@@ -152,8 +160,8 @@ func wakeAuditDetails(row store.AgentHibernation, newTab bool, reply wakeReply) 
 	if reply.modeSeen != "" {
 		details["permission_mode_seen"] = reply.modeSeen
 	}
-	if reply.prefill {
-		details["prefilled"] = true
+	if reply.prefill != "" {
+		details[reply.prefill] = true
 	}
 	return details
 }
@@ -311,18 +319,21 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		}
 	}
 	if newTab {
-		return a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
+		prefill := clearResumeLine(ctx, endpoint, *pane, row)
+		reply := a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
+		reply.prefill = prefill
+		return reply
 	}
-	reason, prefilled, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
+	reason, prefill, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
 	if err != nil {
 		return wakeError(http.StatusBadGateway, "check_failed", "没能核对原来的终端，什么都没有输入，请重试")
 	}
 	if reason != "" {
 		body := map[string]any{"code": "wake_needs_new_tab", "error": wakeNeedsNewTabMessages[reason], "details": map[string]string{"reason": reason}}
-		return wakeReply{status: http.StatusConflict, body: body, result: "needs_new_tab", code: reason}
+		return wakeReply{status: http.StatusConflict, body: body, result: "needs_new_tab", code: reason, prefill: prefill}
 	}
-	reply := a.resumeIn(ctx, endpoint, host, row, *pane, prefilled)
-	reply.prefill = prefilled
+	reply := a.resumeIn(ctx, endpoint, host, row, *pane, prefill == prefillReady)
+	reply.prefill = prefill
 	return reply
 }
 
@@ -350,35 +361,89 @@ func sessionRunningIn(ctx context.Context, endpoint herdr.Endpoint, snapshot her
 	return nil
 }
 
-// wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因；prefilled 是休眠时预填的那行原样还在。
-func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) (reason string, prefilled bool, err error) {
+// wakeInPlaceBlocked 核对原来的 shell 能不能原样接住恢复命令，返回不能的原因，以及提示符后那行恢复命令的情况。
+// 提示符后是恢复命令、但没记下预填的那几行（自动建议或回显和预期不同）时先清掉，清完回到记下的提示符才算接得住。
+func wakeInPlaceBlocked(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) (reason, prefill string, err error) {
 	if pane.TerminalID != row.TerminalID {
-		return "terminal_changed", false, nil
+		return "terminal_changed", "", nil
 	}
 	process, err := readPaneProcess(ctx, endpoint, row.PaneID)
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
 	if process.claudeRunning() {
-		return "shell_busy", false, nil
+		return "shell_busy", "", nil
 	}
 	if row.CWD == "" || (pane.CWD != row.CWD && pane.ForegroundCWD != row.CWD) {
-		return "cwd_changed", false, nil
+		return "cwd_changed", "", nil
 	}
 	if row.ShellPrompt == "" {
-		return "prompt_unknown", false, nil
+		return "prompt_unknown", "", nil
 	}
 	screen, err := readVisibleScreen(ctx, endpoint, row.PaneID)
 	if err != nil {
-		return "", false, err
+		return "", "", err
 	}
-	if _, line := resumeCommand(row); row.PrefillPrompt != "" && shellPromptHash(screenparse.RowsEndingWith(screen, line)) == row.PrefillPrompt {
-		return "", true, nil
+	_, line := resumeCommand(row)
+	rows := screenparse.RowsEndingWith(screen, line)
+	if row.PrefillPrompt != "" && shellPromptHash(rows) == row.PrefillPrompt {
+		return "", prefillReady, nil
+	}
+	if row.PrefillPrompt == "" && rows != "" {
+		switch eraseResumeLine(ctx, endpoint, row.PaneID, line) {
+		case "":
+			return "prompt_changed", prefillLeft, nil
+		case row.ShellPrompt:
+			return "", prefillCleared, nil
+		default:
+			return "prompt_changed", prefillCleared, nil
+		}
 	}
 	if shellPromptHash(screenparse.LastLine(screen)) != row.ShellPrompt {
-		return "prompt_changed", false, nil
+		return "prompt_changed", "", nil
 	}
-	return "", false, nil
+	return "", "", nil
+}
+
+// clearResumeLine 在去新标签页恢复前清掉原 pane 提示符后的恢复命令（预填的，或敲了没执行的）。还是休眠时的终端、
+// 前台是 shell、画面末尾是这个会话的恢复命令才按键；读不到时什么都不按，算可能还在。
+func clearResumeLine(ctx context.Context, endpoint herdr.Endpoint, pane herdr.Pane, row store.AgentHibernation) string {
+	if pane.TerminalID != row.TerminalID {
+		return ""
+	}
+	process, err := readPaneProcess(ctx, endpoint, row.PaneID)
+	if err != nil {
+		return prefillLeft
+	}
+	if process.claudeRunning() {
+		return ""
+	}
+	screen, err := readVisibleScreen(ctx, endpoint, row.PaneID)
+	if err != nil {
+		return prefillLeft
+	}
+	_, line := resumeCommand(row)
+	if screenparse.RowsEndingWith(screen, line) == "" {
+		return ""
+	}
+	if eraseResumeLine(ctx, endpoint, row.PaneID, line) == "" {
+		return prefillLeft
+	}
+	return prefillCleared
+}
+
+// eraseResumeLine 按 Ctrl-U 清掉提示符后的恢复命令（光标在行尾，zsh、bash 的默认绑定都清整行），等画面末尾不再是它、
+// 最后一行稳定下来，返回那一行的哈希；没清掉或等不到为空，不再按。不用 Ctrl-C：它把这一行留在画面上。
+func eraseResumeLine(ctx context.Context, endpoint herdr.Endpoint, paneID, line string) string {
+	if _, err := endpoint.Call(ctx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"ctrl+u"}}); err != nil {
+		return ""
+	}
+	return settledHash(ctx, endpoint, paneID, func(screen string) string {
+		if screenparse.RowsEndingWith(screen, line) != "" {
+			return ""
+		}
+		return screenparse.LastLine(screen)
+	})
 }
 
 // wakeInNewTab 在会话的工作区新开一个标签页恢复，新 pane 沿用原 pane 的名字。任何失败都不关闭已经建好的 pane。

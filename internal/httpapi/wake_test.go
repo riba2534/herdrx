@@ -39,7 +39,8 @@ type wakeTestPane struct {
 // "rc" first has a command from the shell's rc hold the foreground and exit,
 // and only then starts Claude, which draws ready, "late" starts nothing until
 // the test does. Enter runs what is pending at the prompt followed by the text
-// sent with it; an empty line only draws the prompt again.
+// sent with it; an empty line only draws the prompt again. Ctrl-U empties the
+// line at the prompt unless keepLine is set.
 // The started Claude's argv is the typed line with the launcher expanded.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
@@ -50,6 +51,7 @@ type wakeTestEndpoint struct {
 	ready       string
 	rejectInput bool
 	loseInput   bool
+	keepLine    bool
 	calls       []promptCall
 }
 
@@ -140,6 +142,13 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.running, pane.screen, pane.drawAfter = true, pane.screen+text+"\n", 3
 			case "rc":
 				pane.screen, pane.rcLeft = pane.screen+text+"\n", 5
+			}
+		}
+		return json.RawMessage(`{}`), nil
+	case "pane.send_keys":
+		if keys, _ := values["keys"].([]string); slices.Contains(keys, "ctrl+u") && !pane.running && !e.keepLine {
+			if prompt := strings.LastIndex(pane.screen, hibernateTestPrompt); prompt >= 0 {
+				pane.screen, pane.pending = pane.screen[:prompt]+hibernateTestPrompt, ""
 			}
 		}
 		return json.RawMessage(`{}`), nil
@@ -396,6 +405,62 @@ func TestWakeOnAPrefillTheShellLostWaitsForARetry(t *testing.T) {
 	}
 }
 
+// The resume line waits at the prompt but its rows were not recorded (an autosuggestion or echo the prefill did
+// not expect): it is cleared, and back at the recorded prompt the whole line goes in.
+func TestWakeClearsAResumeLineItDidNotRecordBeforeTypingIt(t *testing.T) {
+	f := newWakeFixture(t)
+	shortenHibernationWaits(t, 300*time.Millisecond)
+	old := f.endpoint.panes["w1:p2"]
+	old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
+	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p2" {
+		t.Fatalf("reply %v", got)
+	}
+	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`, "w1:p2|" + wakeTestLine + `|["Enter"]`}) {
+		t.Fatalf("typed %q", typed)
+	}
+	if want := append([]string{"claude"}, strings.Fields(wakeTestLine)[1:]...); !slices.Equal(old.argv, want) {
+		t.Fatalf("argv %q", old.argv)
+	}
+	if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != true || audits[0]["prefilled"] != nil {
+		t.Fatalf("audits %v", audits)
+	}
+}
+
+// The unrecorded resume line will not clear, or clearing it shows a prompt other than the recorded one:
+// nothing more goes in, and the session waits for a new tab.
+func TestWakeSendsAResumeLineItCannotClearToANewTab(t *testing.T) {
+	for name, test := range map[string]struct {
+		setup func(*wakeFixture, *testing.T)
+		audit string
+	}{
+		"line stays": {func(f *wakeFixture, _ *testing.T) { f.endpoint.keepLine = true }, "prefill_left"},
+		"prompt changed": {func(f *wakeFixture, t *testing.T) {
+			f.put(t, func(row *store.AgentHibernation) { row.ShellPrompt = promptHash("user@host ~/proj 10:42 $") })
+		}, "prefill_cleared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			shortenHibernationWaits(t, 300*time.Millisecond)
+			test.setup(f, t)
+			old := f.endpoint.panes["w1:p2"]
+			old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
+			got := f.wake(t, map[string]any{}, 409)
+			if details, _ := got["details"].(map[string]any); got["code"] != "wake_needs_new_tab" || details["reason"] != "prompt_changed" {
+				t.Fatalf("reply %v", got)
+			}
+			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`}) {
+				t.Fatalf("typed %q", typed)
+			}
+			if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "needs_new_tab" || audits[0][test.audit] != true {
+				t.Fatalf("audits %v", audits)
+			}
+		})
+	}
+}
+
 func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 	f := newWakeFixture(t)
 	f.endpoint.panes["w1:p2"].screen += "git sta"
@@ -417,6 +482,82 @@ func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 	}
 	if audits := f.audits(t); len(audits) != 1 || audits[0]["new_tab"] != true || audits[0]["target_pane_id"] != "w1:p5" || audits[0]["result"] != "awake" {
 		t.Fatalf("audits %v", audits)
+	}
+}
+
+// The resume line still at the old prompt, recorded or not, is cleared before the new tab opens: Enter there
+// would start the same session a second time.
+func TestWakeInANewTabFirstClearsTheResumeLineAtTheOldPrompt(t *testing.T) {
+	for name, test := range map[string]struct {
+		rows     string
+		recorded bool
+	}{
+		"prefilled":    {hibernateTestPrompt + wakeTestLine, true},
+		"wrapped":      {hibernateTestPrompt + wakeTestLine[:40] + "\n" + wakeTestLine[40:], true},
+		"not recorded": {hibernateTestPrompt + wakeTestLine, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			shortenHibernationWaits(t, 300*time.Millisecond)
+			if test.recorded {
+				f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(test.rows) })
+			}
+			old := f.endpoint.panes["w1:p2"]
+			old.screen, old.pending = "● Done.\n"+test.rows, wakeTestLine
+			if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
+				t.Fatalf("reply %v", got)
+			}
+			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`, "w1:p5|" + wakeTestLine + `|["Enter"]`}) {
+				t.Fatalf("typed %q", typed)
+			}
+			var methods []string
+			for _, call := range f.endpoint.calls {
+				methods = append(methods, call.method)
+			}
+			if slices.Index(methods, "pane.send_keys") > slices.Index(methods, "tab.create") {
+				t.Fatalf("calls %q", methods)
+			}
+			if old.pending != "" || old.screen != "● Done.\n"+hibernateTestPrompt {
+				t.Fatalf("old pane %q, pending %q", old.screen, old.pending)
+			}
+			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != true || audits[0]["prefill_left"] != nil {
+				t.Fatalf("audits %v", audits)
+			}
+		})
+	}
+}
+
+// Keys go to the old prompt only while it is the same shell with nothing running; a line that will not clear
+// stays, the session still resumes in the new tab, and the audit says the line may be left.
+func TestWakeInANewTabClearsOnlyALineItCanConfirm(t *testing.T) {
+	for name, test := range map[string]struct {
+		setup func(*wakeFixture)
+		typed []string
+		left  bool
+	}{
+		"line stays":       {func(f *wakeFixture) { f.endpoint.keepLine = true }, []string{`w1:p2|<nil>|["ctrl+u"]`}, true},
+		"another terminal": {func(f *wakeFixture) { f.endpoint.snapshot.Panes[0].TerminalID = "term_9" }, nil, false},
+		"a program in the foreground": {func(f *wakeFixture) {
+			f.endpoint.panes["w1:p2"].running, f.endpoint.panes["w1:p2"].argv = true, []string{"less", "notes.md"}
+		}, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			shortenHibernationWaits(t, 300*time.Millisecond)
+			old := f.endpoint.panes["w1:p2"]
+			old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
+			test.setup(f)
+			if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
+				t.Fatalf("reply %v", got)
+			}
+			if typed := f.endpoint.typed(); !slices.Equal(typed, append(test.typed, "w1:p5|"+wakeTestLine+`|["Enter"]`)) {
+				t.Fatalf("typed %q", typed)
+			}
+			audits := f.audits(t)
+			if len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != nil || (audits[0]["prefill_left"] == true) != test.left {
+				t.Fatalf("audits %v", audits)
+			}
+		})
 	}
 }
 
