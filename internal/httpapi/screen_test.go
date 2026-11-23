@@ -267,6 +267,12 @@ type screenBrowser struct {
 
 func screenFixture(t *testing.T) (*screenTestEndpoint, *screenBrowser) {
 	t.Helper()
+	_, endpoint, browser := screenFixtureHello(t, `{"t":"hello","protocol":1,"browser_instance_id":"screen-browser-instance"}`)
+	return endpoint, browser
+}
+
+func screenFixtureHello(t *testing.T, hello string) (*API, *screenTestEndpoint, *screenBrowser) {
+	t.Helper()
 	a, db, srv, client, admin := authFixture(t)
 	endpoint := &screenTestEndpoint{}
 	a.hosts.Close()
@@ -277,8 +283,8 @@ func screenFixture(t *testing.T) (*screenTestEndpoint, *screenBrowser) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
-	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"screen-browser-instance"}`)
-	return endpoint, &screenBrowser{t: t, ctx: ctx, ws: ws}
+	ws := fixtureSocketHello(t, ctx, srv, client, hello)
+	return a, endpoint, &screenBrowser{t: t, ctx: ctx, ws: ws}
 }
 
 func (b *screenBrowser) send(message map[string]any) {
@@ -378,6 +384,58 @@ func TestScreenWatchStreamsDiffsAndRereadsAfterInput(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	if endpoint.readCount() != settled {
 		t.Fatalf("reads continued after unwatch: %d -> %d", settled, endpoint.readCount())
+	}
+}
+
+// The page says how long ago someone last used it; a screen it keeps open counts as watched from that use on.
+func TestScreenWatchCountsFromThePagesLastUse(t *testing.T) {
+	a, endpoint, browser := screenFixtureHello(t, `{"t":"hello","protocol":1,"browser_instance_id":"screen-browser-instance","idle_ms":7200000}`)
+	endpoint.setScreen("$ ")
+	browser.send(map[string]any{"t": "screen.watch", "id": "w1", "pane_id": "p_fixture", "lines": 40})
+	browser.next("screen")
+	watchedWithin := func(window time.Duration) bool {
+		return a.viewers.watched("hst_fixture", "p_fixture", time.Now().Add(-window))
+	}
+	report := func(idle int64) {
+		t.Helper()
+		browser.send(map[string]any{"t": "presence", "idle_ms": idle})
+		browser.send(map[string]any{"t": "ping"})
+		browser.next("pong")
+	}
+	if watchedWithin(time.Hour) {
+		t.Fatal("a page last used two hours ago counted as watching")
+	}
+	report(1000)
+	if !watchedWithin(time.Minute) {
+		t.Fatal("a page used a second ago did not count")
+	}
+	report(-5000)
+	if !watchedWithin(time.Second) {
+		t.Fatal("a negative idle time was not read as a use just now")
+	}
+	// A page that slept reports a use from long ago, and the pane stops counting at once.
+	report(7200000)
+	if watchedWithin(time.Hour) {
+		t.Fatal("a report that moved the last use back kept the pane watched")
+	}
+}
+
+// A page from before idle_ms counts as used when it connected, and its presence pings are not uses.
+func TestScreenWatchFromAnOldPageCountsFromTheConnection(t *testing.T) {
+	connecting := time.Now()
+	a, endpoint, browser := screenFixtureHello(t, `{"t":"hello","protocol":1,"browser_instance_id":"screen-browser-instance"}`)
+	endpoint.setScreen("$ ")
+	browser.send(map[string]any{"t": "screen.watch", "id": "w1", "pane_id": "p_fixture", "lines": 40})
+	browser.next("screen")
+	if !a.viewers.watched("hst_fixture", "p_fixture", connecting.Add(-time.Millisecond)) {
+		t.Fatal("an old page did not count right after it connected")
+	}
+	connected := time.Now()
+	browser.send(map[string]any{"t": "presence"})
+	browser.send(map[string]any{"t": "ping"})
+	browser.next("pong")
+	if a.viewers.watched("hst_fixture", "p_fixture", connected) {
+		t.Fatal("a presence ping from an old page counted as a use")
 	}
 }
 

@@ -418,17 +418,50 @@ func TestHibernationStateRestartsTheClockOnActivity(t *testing.T) {
 	}
 }
 
+func activeSince(at time.Time) *viewerActivity {
+	activity := &viewerActivity{}
+	activity.set(at)
+	return activity
+}
+
 func TestPaneViewersCountEveryWindow(t *testing.T) {
 	var viewers paneViewers
-	first := viewers.enter("h", "p")
-	second := viewers.enter("h", "p")
+	since := time.Now().Add(-time.Hour)
+	first := viewers.enter("h", "p", activeSince(time.Now()))
+	second := viewers.enter("h", "p", activeSince(time.Now()))
 	first()
-	if !viewers.watched("h", "p") || viewers.watched("h", "q") {
+	if !viewers.watched("h", "p", since) || viewers.watched("h", "q", since) {
 		t.Fatal("one window left and the pane looked unwatched")
 	}
 	second()
-	if viewers.watched("h", "p") {
+	if viewers.watched("h", "p", since) {
 		t.Fatal("the pane stayed watched after every window left")
+	}
+}
+
+func TestPaneViewersCountOnlyWindowsUsedSince(t *testing.T) {
+	var viewers paneViewers
+	now := time.Now()
+	since := now.Add(-time.Hour)
+	idle := activeSince(now.Add(-2 * time.Hour))
+	t.Cleanup(viewers.enter("h", "p", idle))
+	if viewers.watched("h", "p", since) {
+		t.Fatal("a window nobody used within the idle time kept the pane watched")
+	}
+	used := activeSince(now.Add(-time.Minute))
+	leave := viewers.enter("h", "p", used)
+	if !viewers.watched("h", "p", since) {
+		t.Fatal("a window used within the idle time did not count next to an idle one")
+	}
+	// A page that reconnects reports a use from long ago.
+	used.set(now.Add(-2 * time.Hour))
+	if viewers.watched("h", "p", since) {
+		t.Fatal("a report that moved the last use back kept the pane watched")
+	}
+	used.set(now)
+	leave()
+	if viewers.watched("h", "p", since) {
+		t.Fatal("a window that left still counted")
 	}
 }
 
@@ -542,7 +575,9 @@ func TestHibernatePaneLeavesAPrefillItCannotConfirmUnrecorded(t *testing.T) {
 			f.endpoint.afterExit = func(e *hibernateTestEndpoint) { e.snapshot.FocusedTabID = "w1:t2" }
 		}, inputs: 2},
 		"watched after the exit": {prepare: func(t *testing.T, f *hibernateFixture) {
-			f.endpoint.afterExit = func(*hibernateTestEndpoint) { t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2")) }
+			f.endpoint.afterExit = func(*hibernateTestEndpoint) {
+				t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2", activeSince(time.Now())))
+			}
 		}, inputs: 2},
 		"refused":                   {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.rejectFill = true }, inputs: 3},
 		"suggestion drawn after it": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.suggest = " --verbose" }, inputs: 3},
@@ -592,7 +627,9 @@ func TestHibernatePaneSkipsWhatItCannotRestore(t *testing.T) {
 		"bypass flag under another mode": {prepare: func(_ *testing.T, f *hibernateFixture) {
 			f.endpoint.argv = []string{"claude", "--dangerously-skip-permissions", "--session-id", hibernateTestSession}
 		}, want: "mode_unrestorable"},
-		"watched":      {prepare: func(t *testing.T, f *hibernateFixture) { t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2")) }, want: "watched"},
+		"watched": {prepare: func(t *testing.T, f *hibernateFixture) {
+			t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2", activeSince(time.Now())))
+		}, want: "watched"},
 		"active again": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].StateChangeSeq = 8 }, want: "changed"},
 		"working":      {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].AgentStatus = "working" }, want: "changed"},
 		"already recorded": {prepare: func(t *testing.T, f *hibernateFixture) {
@@ -633,6 +670,20 @@ func TestHibernatePaneSkipsWhatItCannotRestore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A page left open longer than the idle time without anyone using it holds back neither the exit nor the prefill.
+func TestHibernatePaneIgnoresAWindowNobodyUsed(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	idle := time.Duration(hibernateOn.IdleMinutes) * time.Minute
+	t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2", activeSince(time.Now().Add(-idle-time.Minute))))
+	if got := f.hibernate(hibernateOn); got != store.HibernationHibernated {
+		t.Fatalf("outcome %q", got)
+	}
+	if row, err := f.row(t); err != nil || row.PrefillPrompt == "" {
+		t.Fatalf("row %+v, %v", row, err)
 	}
 }
 
@@ -1108,6 +1159,37 @@ func TestHibernateHostWaitsForTheThresholdAndKeepsTheRowInSync(t *testing.T) {
 	}
 	if got := len(f.endpoint.inputs()); got != 3 {
 		t.Fatalf("inputs %v", f.endpoint.inputs())
+	}
+}
+
+// An open page holds the pane awake only until nobody has used it for the idle time.
+func TestHibernateHostSkipsAWatchedPaneOnlyWhileItsPageIsUsed(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	ctx := context.Background()
+	loop := newHibernationState()
+	visit := func(at time.Time) {
+		t.Helper()
+		hosts, err := f.db.HibernationHosts(ctx)
+		if err != nil || len(hosts) != 1 {
+			t.Fatalf("hosts %+v, %v", hosts, err)
+		}
+		f.api.hibernateHost(ctx, loop, hosts[0], at)
+	}
+	if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, hibernateOn); err != nil {
+		t.Fatal(err)
+	}
+	page := activeSince(time.Now())
+	t.Cleanup(f.api.viewers.enter(f.host.ID, "w1:p2", page))
+	visit(time.Now().Add(-2 * time.Hour))
+	visit(time.Now())
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("hibernated a pane whose page was used within the idle time: %v", inputs)
+	}
+	page.set(time.Now().Add(-61 * time.Minute))
+	visit(time.Now())
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+		t.Fatalf("row %+v, %v", row, err)
 	}
 }
 
