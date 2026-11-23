@@ -234,6 +234,10 @@ type PageDirection = 'forward' | 'earlier'
 
 function mergePage(state: StructuredChatState, page: StructuredChatResponse, direction: PageDirection): StructuredChatState {
   if (!page.supported) {
+    // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，轮询照常，读到正常页就恢复。
+    if (state.session !== undefined && direction === 'forward') {
+      return { ...state, status: state.messages.length ? 'ready' : 'empty', reason: page.reason || 'internal_error' }
+    }
     return {
       status: 'unavailable',
       reason: page.reason || 'internal_error',

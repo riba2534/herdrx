@@ -322,6 +322,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
             <span>{reasonText(state.reason, pane.agent, state.source)}</span>
             <span className="chat-state-actions">
               {canOfferDsh && dshOffer}
+              <Button className="button-secondary" onClick={() => session.refresh()}>重试</Button>
               <Button className="button-secondary" onClick={onSwitchToTerminal}>{fallbackLabel}</Button>
             </span>
           </div>}
@@ -362,10 +363,10 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
             {state.previousCursor && <div className="chat-earlier"><Button className="button-secondary chat-load-earlier" pending={snapshot.loadingEarlier} onClick={() => session.loadEarlier()}>{snapshot.loadingEarlier ? '正在加载…' : '加载更早的记录'}</Button></div>}
             {state.skipped > 0 && <p className="chat-skipped" role="note">有 {state.skipped} 条记录格式无法识别，可能未完整显示。</p>}
             {state.truncated > 0 && <p className="chat-truncated" role="note">这一行记录过大，部分内容未显示，可在终端查看。</p>}
-            {/* 受限读取超限：说清楚"读不下"，而不是让下面的空态冒充"这个会话没有记录"。 */}
-            {state.reason === 'read_limit_exceeded' && <p className="chat-limit" role="alert">{reasonText('read_limit_exceeded', pane.agent, state.source)}</p>}
+            {/* 这次没读成（超限、刚唤醒还没认出程序）：说清楚原因，而不是让下面的空态冒充"这个会话没有记录"。 */}
+            {state.reason && <p className="chat-limit" role="alert">{reasonText(state.reason, pane.agent, state.source)}</p>}
             {turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
-            {state.status === 'empty' && !state.previousCursor && state.reason !== 'read_limit_exceeded' && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
+            {state.status === 'empty' && !state.previousCursor && !state.reason && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
           </>}
         </div>
       </div>
@@ -444,7 +445,7 @@ function reasonText(reason: ChatReason | undefined, agent?: string, source?: Cha
     case 'unrecognized_format':
       return '会话日志格式无法识别，暂时不能显示逐轮对话，可切回终端查看完整界面。'
     case 'read_limit_exceeded':
-      return '这个会话记录超出受限读取上限（压缩文件或解压结果过大），没有读取正文；可切回终端查看完整界面。'
+      return '这个会话记录超出受限读取上限，暂时没有读取正文；可稍后重试或切回终端查看完整界面。'
     default:
       return '暂时无法显示结构化会话记录，可稍后重试或切回终端查看完整界面。'
   }

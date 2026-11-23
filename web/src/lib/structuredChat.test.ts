@@ -232,10 +232,20 @@ describe('page merging', () => {
   })
 
   it('goes unavailable without inventing records', () => {
-    const next = applyStructuredChatPage(state({ session: 'c1', messages: [textRecord('a', 'user', '旧')] }), page({ supported: false, reason: 'cwd_unavailable' }))
+    const next = applyStructuredChatPage(state(), page({ supported: false, reason: 'cwd_unavailable' }))
     expect(next.status).toBe('unavailable')
     expect(next.messages).toEqual([])
     expect(next.session).toBeUndefined()
+  })
+
+  it('keeps a bound conversation when a forward page cannot be read', () => {
+    const bound = state({ status: 'ready', session: 'c1', binding: 'verified', sessionID: 's1', messages: [textRecord('a', 'user', '旧')], nextCursor: 'n1', previousCursor: 'p1' })
+    const limited = applyStructuredChatPage(bound, page({ supported: false, reason: 'read_limit_exceeded' }))
+    expect(limited).toMatchObject({ status: 'ready', reason: 'read_limit_exceeded', session: 'c1', binding: 'verified', sessionID: 's1', nextCursor: 'n1', previousCursor: 'p1' })
+    expect(limited.messages.map((item) => item.id)).toEqual(['a'])
+    const recovered = applyStructuredChatPage(limited, page({ messages: [textRecord('b', 'assistant', '新')], binding: 'selected', next_cursor: 'n2' }))
+    expect(recovered.reason).toBeUndefined()
+    expect(recovered.messages.map((item) => item.id)).toEqual(['a', 'b'])
   })
 
   it('prepends earlier pages and updates ids in place', () => {
@@ -594,6 +604,32 @@ describe('StructuredChatSession', () => {
     expect(session.getSnapshot().error).toBe('无法读取会话记录，请检查网络后重试')
     expect(session.getSnapshot().state.messages).toHaveLength(1)
     session.stop()
+  })
+
+  it('keeps the records and the binding and keeps polling when a bound poll cannot be read', async () => {
+    for (const reason of ['read_limit_exceeded', 'no_agent'] as const) {
+      let polls = 0
+      const { calls, fetchPage } = recorder((call) => {
+        if (!call.session) return page({ candidates: [candidate('c1')] })
+        if (!call.cursor) return page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1' })
+        return polls++ === 0
+          ? page({ supported: false, reason })
+          : page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+      })
+      const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+      session.start()
+      await vi.advanceTimersByTimeAsync(0)
+      session.select('c1')
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(session.getSnapshot().state, reason).toMatchObject({ status: 'ready', reason, session: 'c1', nextCursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1'])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.at(-1), reason).toMatchObject({ session: 'c1', cursor: 'c1' })
+      expect(session.getSnapshot().state.reason, reason).toBeUndefined()
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
+      session.stop()
+    }
   })
 
   it('only sends source=dsh after the user asks for it and still never auto-binds', async () => {

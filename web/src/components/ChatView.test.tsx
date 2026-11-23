@@ -628,6 +628,7 @@ describe('degraded states', () => {
     render(<ChatView {...props()}/>)
     expect(await screen.findByText(/超出受限读取上限/)).toBeVisible()
     expect(screen.queryByText(/格式无法识别/)).toBeNull()
+    expect(screen.queryByText(/压缩文件/)).toBeNull()
     // 读不下是这次读取的结果，不是"没识别出程序"，因此不提供 DSH 入口。
     expect(screen.queryByRole('button', { name: '读取 DSH 会话记录' })).toBeNull()
   })
@@ -648,6 +649,37 @@ describe('degraded states', () => {
     fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
     expect(await screen.findByText(/超出受限读取上限/)).toBeVisible()
     expect(screen.queryByText('这个会话还没有记录')).toBeNull()
+  })
+
+  it('offers a retry on the degraded view that reads again', async () => {
+    let reads = 0
+    transcriptServer((url) => !url.includes('/transcript')
+      ? { supported: false, reason: 'internal_error', messages: [] }
+      : reads++ === 0 ? { supported: false, reason: 'read_limit_exceeded', messages: [] } : candidatesPage)
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('暂不支持结构化会话记录')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByRole('button', { name: /aaaa1111/ })).toBeVisible()
+    expect(screen.queryByText('暂不支持结构化会话记录')).toBeNull()
+  })
+
+  it('keeps the conversation through an unreadable read and drops the notice once reads recover', async () => {
+    transcriptServer(sequence(
+      candidatesPage,
+      boundPage([text('u1', 'user', '问题')]),
+      { supported: false, reason: 'no_agent', messages: [] },
+      boundPage([text('a1', 'assistant', '回答')], { next_cursor: 'cur-2' }),
+    ))
+    render(<ChatView {...props()}/>)
+    fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
+    await waitFor(() => expect(screen.getByText('问题')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
+    expect(await screen.findByText(/未识别出这个终端里运行的程序/)).toBeVisible()
+    expect(screen.getByText('问题')).toBeInTheDocument()
+    expect(screen.queryByText('暂不支持结构化会话记录')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
+    await waitFor(() => expect(screen.getByText('回答')).toBeInTheDocument())
+    expect(screen.queryByText(/未识别出这个终端里运行的程序/)).toBeNull()
   })
 
   it('reports a transport failure with a retry action', async () => {
