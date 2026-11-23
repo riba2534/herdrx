@@ -715,7 +715,8 @@ describe('degraded states', () => {
     expect(screen.queryByRole('button', { name: '加载更早的记录' })).toBeNull()
     expect(screen.getByText('问题')).toBeInTheDocument()
     expect(screen.queryByText('暂不支持结构化会话记录')).toBeNull()
-    await waitFor(() => expect(screen.getByText('新的回答')).toBeInTheDocument(), { timeout: 3000 })
+    // 新到的助手正文可能按词拆开淡入，按记录查文字。
+    await waitFor(() => expect(document.querySelector('.chat-assistant-text[data-record-id="a2"]')).toHaveTextContent('新的回答'), { timeout: 3000 })
     expect(screen.getByText('更早的记录里有一行过大，无法继续往前加载。')).toBeVisible()
     expect(screen.queryByRole('button', { name: '加载更早的记录' })).toBeNull()
   })
