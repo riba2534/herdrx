@@ -68,3 +68,63 @@ func TestTraexOversizedLineHonorsThePageLimit(t *testing.T) {
 		t.Fatalf("the oversized line was served twice: %d", len(next.Messages))
 	}
 }
+
+// 正向轮询的游标停在一条比一页窗口还长的行之前：越过这一行并计入 Truncated，之后的记录照常到达。
+func TestTranscriptForwardPollSkipsAnOversizedLine(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	files := &localTranscriptFS{home: home}
+	codec := newTranscriptCodecForTest(t)
+	cwd := "/srv/app"
+	path := claudeSessionPath(home, cwd, "sess-long")
+	writeLines(t, path, []string{claudeUser("u1", cwd, "start")})
+	token := mustCandidates(t, readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{}), 1).Candidates[0].ID
+	initial := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token})
+	before := nextOffset(t, codec, initial.NextCursor)
+
+	long := claudeAssistant("a1", cwd, strings.Repeat("x", 300<<10))
+	appendRaw(t, path, long+"\n"+claudeAssistant("a2", cwd, "after the long line")+"\n")
+	page := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token, Cursor: initial.NextCursor})
+	if !page.Supported || page.Truncated != 1 || len(page.Messages) != 0 || !page.HasMore {
+		t.Fatalf("poll over the long line: supported %v reason %q truncated %d messages %d has_more %v", page.Supported, page.Reason, page.Truncated, len(page.Messages), page.HasMore)
+	}
+	if after := nextOffset(t, codec, page.NextCursor); after != before+int64(len(long)+1) {
+		t.Fatalf("cursor = %d, want just past the long line at %d", after, before+int64(len(long)+1))
+	}
+	next := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token, Cursor: page.NextCursor})
+	if len(next.Messages) != 1 || next.Messages[0].ID != "a2" || next.Truncated != 0 {
+		t.Fatalf("record after the long line: reason %q messages %+v truncated %d", next.Reason, next.Messages, next.Truncated)
+	}
+}
+
+// 还在写的超长行没有换行：不前进也不降级；超过总量上限仍找不到换行才报读取上限。
+func TestTranscriptForwardPollOverAnUnfinishedOrHugeLine(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		tail   string
+		reason string
+	}{
+		{name: "unfinished", tail: `{"type":"assistant","message":{"content":"` + strings.Repeat("x", 300<<10)},
+		{name: "beyond the cap", tail: claudeAssistant("a1", "/srv/app", strings.Repeat("x", transcriptLongLineMaxBytes)) + "\n", reason: ChatReasonReadLimitExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			files := &localTranscriptFS{home: home}
+			codec := newTranscriptCodecForTest(t)
+			cwd := "/srv/app"
+			path := claudeSessionPath(home, cwd, "sess-long")
+			writeLines(t, path, []string{claudeUser("u1", cwd, "start")})
+			token := mustCandidates(t, readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{}), 1).Candidates[0].ID
+			initial := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token})
+			appendRaw(t, path, tc.tail)
+			page := readTranscript(ctx, files, codec, claudeScope(cwd), TranscriptRequest{Session: token, Cursor: initial.NextCursor})
+			if page.Reason != tc.reason {
+				t.Fatalf("reason = %q, want %q", page.Reason, tc.reason)
+			}
+			if tc.reason == "" && (page.HasMore || page.Truncated != 0 || nextOffset(t, codec, page.NextCursor) != nextOffset(t, codec, initial.NextCursor)) {
+				t.Fatalf("unfinished line moved the cursor: has_more %v truncated %d", page.HasMore, page.Truncated)
+			}
+		})
+	}
+}

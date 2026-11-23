@@ -55,6 +55,8 @@ const (
 	transcriptMaxCodexDepth = 4
 	// 规范消息路径探测的总预算；未找到 response_item 时须扫完文件才能认定 event_msg。
 	transcriptCodexProbeMaxBytes = 8 << 20
+	// 一行超出页窗口时，为找到它的行尾最多再读的字节数。
+	transcriptLongLineMaxBytes = 8 << 20
 )
 
 // 降级原因，闭集合。取值必须与契约 `CHAT_REASONS` 逐字一致，不允许自造字符串。
@@ -1174,16 +1176,26 @@ func transcriptMessages(ctx context.Context, files transcriptFS, codec transcrip
 			consumed = records[last-1].End
 		}
 	}
-	// 没有完整行且窗口尚未到文件末尾，继续请求不会有进展；如实报读取上限。
-	if !backward && consumed <= start && start+transcriptInitialWindowBytes < size {
-		return transcriptDegrade(ChatReasonReadLimitExceeded, agent)
+	// 窗口里没有完整行：这一行比一页还长，往后找到行尾，游标越过整行并计入 Truncated；
+	// 读到文件末尾仍没有换行是还在写的行，游标原地等它写完。
+	moreBytes := start+transcriptInitialWindowBytes < size
+	if !backward && consumed <= start && moreBytes {
+		end, err := transcriptLineEnd(ctx, files, root, rel, head, start, base+int64(len(body.Data)))
+		if err != nil {
+			return transcriptDegradeFromError(err, agent)
+		}
+		moreBytes = end >= 0 && end < size
+		if end >= 0 {
+			consumed = end
+			page.Truncated++
+		}
 	}
 	if backward {
 		// 下面还有更早的记录：被切掉的、或窗口之前还有内容。
 		page.HasMore = first > 0 || trueStart > 0
 	} else {
 		// 上面还有更新的记录：被切掉的、或这一页之后还有字节没读。
-		page.HasMore = last < len(records) || start+transcriptInitialWindowBytes < size
+		page.HasMore = last < len(records) || moreBytes
 	}
 
 	next, err := codec.seal(sessionID, sealedRel, identity, strconv.FormatInt(consumed, 10))
@@ -1353,6 +1365,32 @@ func transcriptReadOne(ctx context.Context, files transcriptFS, root transcriptR
 		return transcriptReadResult{}, fmt.Errorf("structured chat reader returned %d results for one request", len(results))
 	}
 	return results[0], nil
+}
+
+// transcriptLineEnd 从 offset 起分段往后找换行，返回换行之后的偏移；读到文件末尾仍没有返回 -1。
+// 距 origin 超过 transcriptLongLineMaxBytes 仍没找到时报读取上限。
+func transcriptLineEnd(ctx context.Context, files transcriptFS, root transcriptRootKind, rel string, head transcriptReadResult, origin, offset int64) (int64, error) {
+	for offset < head.Size {
+		if offset-origin >= transcriptLongLineMaxBytes {
+			return 0, errTranscriptLimit
+		}
+		length := min(int64(transcriptInitialWindowBytes), head.Size-offset, origin+transcriptLongLineMaxBytes-offset)
+		part, err := transcriptReadOne(ctx, files, root, rel, offset, length)
+		if err != nil {
+			return 0, err
+		}
+		if part.Err != nil {
+			return 0, part.Err
+		}
+		if !part.Exists || part.Identity != head.Identity || part.Size < head.Size || len(part.Data) == 0 {
+			return 0, errTranscriptNotFound
+		}
+		if position := bytes.IndexByte(part.Data, '\n'); position >= 0 {
+			return offset + int64(position) + 1, nil
+		}
+		offset += int64(len(part.Data))
+	}
+	return -1, nil
 }
 
 // hasCompleteLine 报告数据里是否至少有一行以换行结尾。
