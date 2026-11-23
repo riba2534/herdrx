@@ -612,7 +612,13 @@ try {
       await expect.poll(async () => (await metrics(page)).font, { timeout: FIRST_FRAME_TIMEOUT_MS }).toBe(22)
       await clickPaneTool(page, '完整显示')
       await expect.poll(async () => { const m = await metrics(page); return m.screenWidth <= m.width && m.screenHeight <= m.height }).toBe(true)
-      // WebKit on macOS does not focus a clicked button, so open settings from the keyboard: the case focus return protects.
+      // WebKit on macOS does not focus a clicked button: a click-opened modal still returns focus to the pressed button.
+      await page.evaluate(() => document.activeElement?.blur())
+      await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+      await expect(dialog).toBeVisible()
+      await page.getByRole('button', { name: '完成', exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '工作台设置', exact: true })).toBeFocused()
       await page.getByRole('button', { name: '工作台设置', exact: true }).focus()
       await page.keyboard.press('Enter')
       await page.getByRole('button', { name: '关闭设置' }).focus()
