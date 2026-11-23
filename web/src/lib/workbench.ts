@@ -3,6 +3,7 @@ import { APIError, api, authenticationGeneration, invalidateAuthentication } fro
 import type { ScreenFrame } from './ansiScreen'
 import { installForegroundResume } from './foregroundResume'
 import { noHibernation } from './hibernation'
+import { idleMilliseconds, onUseAfterIdle } from './userActivity'
 
 const KIND = 0x74
 const VERSION = 1
@@ -107,6 +108,7 @@ export class WorkbenchClient {
   private handleVisibility = () => { if (!pageVisible()) this.releaseAllControls() }
   private handlePageHide = () => this.releaseAllControls()
   private uninstallResume: (() => void) | null = null
+  private uninstallUse: (() => void) | null = null
   private probeTimer = 0
   private deviceID = persistentID(localStorage, 'herdrx.device.v1')
   private browserID = persistentID(sessionStorage, 'herdrx.browser.v1')
@@ -136,6 +138,8 @@ export class WorkbenchClient {
     document.addEventListener('visibilitychange', this.handleVisibility)
     window.addEventListener('pagehide', this.handlePageHide)
     this.uninstallResume ??= installForegroundResume(() => this.resume())
+    // 人回来时立即报，休眠按最新的操作时间判断。
+    this.uninstallUse ??= onUseAfterIdle(() => this.sendPresence())
     this.openSocket()
   }
 
@@ -205,6 +209,8 @@ export class WorkbenchClient {
     window.removeEventListener('pagehide', this.handlePageHide)
     this.uninstallResume?.()
     this.uninstallResume = null
+    this.uninstallUse?.()
+    this.uninstallUse = null
     this.clearProbe()
     this.socket?.close(1000, 'unmount')
     this.socket = null
@@ -408,10 +414,10 @@ export class WorkbenchClient {
       if (this.disposed || socket !== this.socket) return
       this.sendJSON({
         t: 'hello', protocol: 1, device_id: this.deviceID, browser_instance_id: this.browserID,
-        client_type: 'browser', capabilities: { terminal_ack: 1, terminal_control: 1, terminal_resize_v2: 1 },
+        client_type: 'browser', capabilities: { terminal_ack: 1, terminal_control: 1, terminal_resize_v2: 1 }, idle_ms: idleMilliseconds(),
       })
       window.clearInterval(this.presenceTimer)
-      this.presenceTimer = window.setInterval(() => this.sendJSON({ t: 'presence' }), 5000)
+      this.presenceTimer = window.setInterval(() => this.sendPresence(), 5000)
       window.clearInterval(this.controlTimer)
       this.controlTimer = window.setInterval(() => {
         if (!pageVisible()) { this.releaseAllControls(); return }
@@ -615,6 +621,10 @@ export class WorkbenchClient {
 
   private sendJSON(message: unknown) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message))
+  }
+
+  private sendPresence() {
+    this.sendJSON({ t: 'presence', idle_ms: idleMilliseconds() })
   }
 
   private sendFrame(opcode: number, streamID: number, seq: bigint, payload: Uint8Array) {

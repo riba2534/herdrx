@@ -93,6 +93,7 @@ type workbenchMessage struct {
 	ResizeSeq         uint64          `json:"resize_seq,omitempty"`
 	Transfer          bool            `json:"transfer,omitempty"`
 	Lines             int             `json:"lines,omitempty"`
+	IdleMS            *int64          `json:"idle_ms,omitempty"`
 }
 
 type workbenchSession struct {
@@ -111,6 +112,7 @@ type workbenchSession struct {
 	snapshotMu sync.Mutex
 	snapshot   herdr.Snapshot
 	events     *snapshotEvents
+	lastUse    viewerActivity // 页面最近一次有人操作的时刻，这个连接开着的画面和终端都按它算在不在看
 
 	screenMu     sync.Mutex
 	screens      map[string]*screenWatch
@@ -211,6 +213,8 @@ func (a *API) workbench(writer http.ResponseWriter, request *http.Request) {
 		ctx: ctx, access: lease, streams: make(map[uint32]*terminalStream), events: newSnapshotEvents(),
 		controlV2: hello.Capabilities["terminal_control"] == 1 && hello.Capabilities["terminal_resize_v2"] == 1,
 	}
+	session.lastUse.set(time.Now()) // 旧页面不报 idle_ms，按连接建立的时刻算
+	session.reportIdle(hello.IdleMS)
 	defer session.closeStreams()
 	defer session.closeScreens()
 	if err := socketWriter.JSON(ctx, map[string]any{
@@ -569,12 +573,20 @@ func (s *workbenchSession) pollSnapshots() {
 	}
 }
 
+// reportIdle 按页面报的闲置时长改写最近一次操作的时刻，可以往回改；负数按刚操作过算。
+func (s *workbenchSession) reportIdle(idleMS *int64) {
+	if idleMS != nil {
+		s.lastUse.set(time.Now().Add(-time.Duration(max(*idleMS, 0)) * time.Millisecond))
+	}
+}
+
 func (s *workbenchSession) handleText(message workbenchMessage) {
 	switch message.Type {
 	case "ping":
 		_ = s.writer.JSON(s.ctx, map[string]any{"t": "pong", "at": time.Now().UnixMilli()})
 	case "presence":
 		// Presence is retained for connection liveness; pane input is intentionally multi-writer.
+		s.reportIdle(message.IdleMS)
 	case "terminal.open":
 		s.openTerminal(message)
 	case "terminal.close":
@@ -780,7 +792,7 @@ func readTerminalSource(scanner *bufio.Scanner, sources chan<- terminalSource, s
 }
 
 func (s *workbenchSession) forwardTerminal(stream *terminalStream) {
-	defer s.api.viewers.enter(s.hostID, stream.paneID)()
+	defer s.api.viewers.enter(s.hostID, stream.paneID, &s.lastUse)()
 	scanner := bufio.NewScanner(stream.process.Stdout())
 	scanner.Buffer(make([]byte, 64*1024), 16<<20)
 	sources := make(chan terminalSource)

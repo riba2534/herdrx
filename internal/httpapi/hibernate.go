@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -64,33 +65,51 @@ func exitUnconfirmed(row store.AgentHibernation) bool {
 	return row.State == store.HibernationFailed && row.ErrorCode != hibernationPaneClosed
 }
 
-// paneViewers 记着哪些 pane 正开着画面视图或终端；有人在看的不休眠。
+// viewerActivity 是一个页面最近一次有人操作的时刻（Unix 纳秒）。页面每次上报直接覆盖，可以往回改。
+type viewerActivity struct{ at atomic.Int64 }
+
+func (v *viewerActivity) set(at time.Time) { v.at.Store(at.UnixNano()) }
+
+// paneViewers 记着哪些 pane 正开着画面视图或终端，各带所在页面的 viewerActivity；
+// 页面开着、且 idle_minutes 内有人操作过的才算在看，不休眠。
 type paneViewers struct {
-	mu     sync.Mutex
-	counts map[string]int
+	mu      sync.Mutex
+	viewers map[string][]*viewerActivity
 }
 
-func (v *paneViewers) enter(hostID, paneID string) func() {
+func (v *paneViewers) enter(hostID, paneID string, activity *viewerActivity) func() {
 	key := hibernationKey(hostID, paneID)
 	v.mu.Lock()
-	if v.counts == nil {
-		v.counts = make(map[string]int)
+	if v.viewers == nil {
+		v.viewers = make(map[string][]*viewerActivity)
 	}
-	v.counts[key]++
+	v.viewers[key] = append(v.viewers[key], activity)
 	v.mu.Unlock()
 	return func() {
 		v.mu.Lock()
-		if v.counts[key]--; v.counts[key] <= 0 {
-			delete(v.counts, key)
+		defer v.mu.Unlock()
+		viewers := v.viewers[key]
+		if i := slices.Index(viewers, activity); i >= 0 {
+			viewers = slices.Delete(viewers, i, i+1)
 		}
-		v.mu.Unlock()
+		if len(viewers) == 0 {
+			delete(v.viewers, key)
+		} else {
+			v.viewers[key] = viewers
+		}
 	}
 }
 
-func (v *paneViewers) watched(hostID, paneID string) bool {
+// watched：开着这个 pane 的页面里，有一个在 since 之后有人操作过。
+func (v *paneViewers) watched(hostID, paneID string, since time.Time) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.counts[hibernationKey(hostID, paneID)] > 0
+	for _, activity := range v.viewers[hibernationKey(hostID, paneID)] {
+		if activity.at.Load() > since.UnixNano() {
+			return true
+		}
+	}
+	return false
 }
 
 type hibernationIdle struct {
@@ -323,13 +342,14 @@ func (a *API) hibernateHost(ctx context.Context, state *hibernationState, item s
 	for paneID := range rows {
 		excluded[paneID] = true
 	}
+	idleFor := time.Duration(item.Settings.IdleMinutes) * time.Minute
 	for _, agent := range snapshot.Agents {
 		key := hibernationKey(host.ID, agent.PaneID)
-		if _, ok := state.backoff[key]; ok || a.viewers.watched(host.ID, agent.PaneID) {
+		if _, ok := state.backoff[key]; ok || a.viewers.watched(host.ID, agent.PaneID, now.Add(-idleFor)) {
 			excluded[agent.PaneID] = true
 		}
 	}
-	for _, agent := range hibernationCandidates(snapshot, since, excluded, time.Duration(item.Settings.IdleMinutes)*time.Minute, now) {
+	for _, agent := range hibernationCandidates(snapshot, since, excluded, idleFor, now) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -601,7 +621,8 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	if launch.bypass && mode != "bypassPermissions" {
 		return "mode_unrestorable", false
 	}
-	if a.viewers.watched(host.ID, paneID) {
+	idleFor := time.Duration(settings.IdleMinutes) * time.Minute
+	if a.viewers.watched(host.ID, paneID, time.Now().Add(-idleFor)) {
 		return "watched", false
 	}
 	cwd := pane.CWD
@@ -633,7 +654,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	if state == store.HibernationHibernated {
 		row.ShellPrompt = settledShellPrompt(ctx, endpoint, paneID, sessionID)
 		if row.ShellPrompt != "" {
-			row.PrefillPrompt = a.prefillResume(ctx, endpoint, row)
+			row.PrefillPrompt = a.prefillResume(ctx, endpoint, row, idleFor)
 		}
 	}
 	// 退出的结果必须记下来，不随预算或访问授权取消。
@@ -741,13 +762,13 @@ func settledShellPrompt(ctx context.Context, endpoint herdr.Endpoint, paneID, se
 
 // prefillResume 在没人看着的 shell 提示符后输入恢复命令、不按回车：用户在终端里按一次回车就恢复，网页唤醒只补回车。
 // 返回输入后那几行的哈希；没有输入或画面对不上时为空，不重试。
-func (a *API) prefillResume(ctx context.Context, endpoint herdr.Endpoint, row store.AgentHibernation) string {
+func (a *API) prefillResume(ctx context.Context, endpoint herdr.Endpoint, row store.AgentHibernation, idleFor time.Duration) string {
 	snapshot, err := endpoint.Snapshot(ctx)
 	if err != nil {
 		return ""
 	}
 	pane, _ := hibernationTarget(snapshot, row.PaneID)
-	if pane == nil || pane.TerminalID != row.TerminalID || pane.TabID == snapshot.FocusedTabID || a.viewers.watched(row.HostID, row.PaneID) {
+	if pane == nil || pane.TerminalID != row.TerminalID || pane.TabID == snapshot.FocusedTabID || a.viewers.watched(row.HostID, row.PaneID, time.Now().Add(-idleFor)) {
 		return ""
 	}
 	if process, err := readPaneProcess(ctx, endpoint, row.PaneID); err != nil || process.claudeRunning() {
