@@ -181,6 +181,8 @@ export type ConsoleSurfaceProps = {
   onMoved: (location: SessionLocation) => void
   /** 标题栏：对话视图交来会话记录的菜单项，画面视图交来它的工具；没有 pane 时也画，手机靠它返回。 */
   renderHeader?: (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => ReactNode
+  /** Claude 会话改看只读画面。 */
+  screen?: boolean
   /** 就地打开的终端，替换对话或画面。 */
   terminal?: ReactNode
   /** 连接横幅与离线遮罩，与 Shell 模式同一份。 */
@@ -191,7 +193,7 @@ export type ConsoleSurfaceProps = {
  * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
  * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, terminal, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenInShell, onShell, onNewSession, onMoved, renderHeader, screen, terminal, overlay }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
   const [screenTools, setScreenTools] = useState<HTMLElement | null>(null)
   // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
@@ -227,7 +229,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
   } else if (terminal) {
     header = head?.({ items: [] })
     content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
-  } else if (consoleShowsChat(pane)) {
+  } else if (consoleShowsChat(pane) && !screen) {
     content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenInShell(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode}/>
   } else {
     header = head?.({ items: [], actions: <span className="console-screen-tools" ref={setScreenTools}/> })

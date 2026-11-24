@@ -346,7 +346,7 @@ async function desktop(browser, name) {
 
     // 会话的 ⋯ 菜单：重命名、在 Shell 中打开、关闭。
     await sessionList(page).getByRole('button', { name: /^Claude 的操作$/ }).click()
-    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话'])
+    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '保持唤醒', '显示为画面', '在 Shell 中打开', '关闭会话'])
     await screenshot(page, `${name}-desktop-1280-session-menu`)
     await page.keyboard.press('Escape')
 
@@ -454,7 +454,14 @@ async function phone(browser, name) {
       await page.getByRole('button', { name: '会话操作' }).click()
       await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '工作台设置' })).toBeVisible()
       await screenshot(page, `${name}-phone-390-session-sheet-${appearance}`)
-      await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '取消' }).click()
+      // Claude 会话可以改看按屏宽折行的只读画面，再改回对话。
+      await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '显示为画面' }).click()
+      await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
+      await expectFits(page, `${name} phone ${appearance} Claude screen`)
+      await screenshot(page, `${name}-phone-390-ui-${appearance}-claude-screen`)
+      await page.getByRole('button', { name: '会话操作' }).click()
+      await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '显示为对话' }).click()
+      await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
       await page.getByRole('button', { name: '返回任务列表' }).click()
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
 

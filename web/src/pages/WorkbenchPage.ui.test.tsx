@@ -358,6 +358,29 @@ describe('Web UI mode', () => {
     expect(within(dialog).getByText('终端显示').closest('details')).toContainElement(within(dialog).getByLabelText('终端主题'))
   })
 
+  it('shows a Claude session as its read-only screen from the session menu and remembers it per pane', async () => {
+    // Shell 留下的「终端」值按默认的对话处理。
+    writePaneViewMode('host', 'p1', 'terminal')
+    const first = render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '显示为画面' }))
+    expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p1')
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    expect(readPaneViewMode('host', 'p1')).toBe('screen')
+    // 普通终端本来就显示画面，没有这一项。
+    fireEvent.click(screen.getByRole('button', { name: '构建 的操作' }))
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /^显示为/ })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+
+    first.unmount()
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('p1')
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '显示为对话' }))
+    expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
+  })
+
   it('renames a session from its title and closes it only after confirmation', async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话，点击重命名' }))
@@ -381,7 +404,7 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
     const menu = screen.getByRole('menu')
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话'])
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '显示为画面', '在 Shell 中打开', '关闭会话'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '在 Shell 中打开' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-view-mode', 'terminal'))
     // 只这一次用 Shell 打开：记在地址栏里，刷新还在，设备偏好不变。
@@ -685,6 +708,15 @@ describe('Web UI mode', () => {
     await screen.findByRole('region', { name: '对话视图' })
     expect(document.querySelector('.workbench-dialog-card')).toBeNull()
     fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).not.toBeNull())
+  })
+
+  it('keeps the dialog card for a blocked Claude session shown as its screen', async () => {
+    snapshot.panes = snapshot.panes.map((item) => ({ ...item, agent_status: 'blocked' }))
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: { fingerprint: 'f1', title: 'Proceed?', lines: [], options: [{ index: 1, label: 'Yes', selected: true }] } })
+    writePaneViewMode('host', 'p1', 'screen')
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('p1')
     await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).not.toBeNull())
   })
 

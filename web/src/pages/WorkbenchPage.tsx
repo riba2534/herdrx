@@ -146,6 +146,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setPaneModes((current) => ({ ...current, [targetPaneID]: mode }))
     writePaneViewMode(hostID, targetPaneID, mode)
   }
+  // Web UI 里只有 Claude 会话能改看只读画面（手机上按屏宽折行看宽输出），存的其他值都按默认的对话。
+  const showsScreen = (pane: Pane) => consoleShowsChat(pane) && paneModeFor(pane.pane_id) === 'screen'
   // 对话视图自带输入框：打开时收起工作台 dock，避免两个输入框同时存在。
   const chatOpen = !uiMode && Boolean(paneID) && paneModeFor(paneID) === 'chat'
   // 画面视图没有可聚焦的终端：本地输入框始终显示，并且只能本地输入。
@@ -940,6 +942,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         setHibernation((current) => current && withKeepAwake(current, pane.pane_id, !on))
       }) })
     }
+    if (consoleShowsChat(pane)) {
+      const screen = showsScreen(pane)
+      items.push({ id: 'view', label: screen ? '显示为对话' : '显示为画面', icon: screen ? <MessageSquare size={15}/> : <ScrollText size={15}/>, tooltip: screen ? undefined : '按屏幕宽度重排终端文字，不改远端尺寸', onSelect: () => setPaneMode(pane.pane_id, screen ? 'chat' : 'screen') })
+    }
     items.push(
       { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => openPaneInShell(pane.pane_id) },
       { id: 'close', label: `关闭${what}`, icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm(`关闭${what}“${title}”？其中运行的进程也会结束。`, { title: `关闭${what}`, confirmLabel: `关闭${what}` })) runAction(async () => { await client.call('pane.close', { pane_id: pane.pane_id }) }) } },
@@ -1416,7 +1422,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
       {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}
         {visiblePanes?.map((pane) => {
@@ -1438,7 +1444,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       {actionError && !switcherOpen && <div className="action-toast" role="alert"><span>{actionError}</span><button aria-label="关闭错误提示" onClick={() => setActionError('')}><X size={14}/></button></div>}
       {/* 当前 pane 的 Agent 在等选择时，浮出对话框答题卡片（认不出的对话框不出卡片）。 */}
       {/* Claude pane 的对话视图（Web UI 模式和 Shell 的对话视图）自己显示交互卡片。 */}
-      {selectedPane?.agent_status === 'blocked' && connection === 'ready' && !(uiMode && newSessionOpen) && !((uiMode || chatOpen) && consoleShowsChat(selectedPane)) && <div className="workbench-dialog-card"><DialogCard key={`${hostID}\n${paneID}`} primary hostID={hostID} paneID={paneID}/></div>}
+      {selectedPane?.agent_status === 'blocked' && connection === 'ready' && !(uiMode && newSessionOpen) && !((uiMode || chatOpen) && consoleShowsChat(selectedPane) && !showsScreen(selectedPane)) && <div className="workbench-dialog-card"><DialogCard key={`${hostID}\n${paneID}`} primary hostID={hostID} paneID={paneID}/></div>}
       {(!uiMode || uiTerminal) && ((!chatOpen && (composerOpen || mobile || screenOpen)) || (touchKeys && auxiliaryKeysOpen)) && <div className="workbench-dock" ref={dockRef}>
       {!chatOpen && <Composer compact={mobile} hostID={hostID} paneID={paneID} visible={composerOpen || screenOpen} directInput={directInput && !screenOpen} localOnly={screenOpen} sendDisabled={connection !== 'ready'} placeholder={disconnected ? '主机未连接，暂不能发送' : undefined} onDirectInput={focusDirectInput} onLocalInput={() => patchInput({ composerOpen: true, directInput: false })} onPasteImages={(files) => void pasteImages(files)}/>}
       {touchKeys && auxiliaryKeysOpen && <div id="terminal-auxiliary-keys" className="keybar" onPointerDown={(event) => { if ((event.target as HTMLElement).closest('button')) event.preventDefault() }} role="toolbar" aria-label="终端辅助键">
