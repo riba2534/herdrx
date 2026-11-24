@@ -52,7 +52,12 @@ type Dialog struct {
 	// Header：提问框标签行里高亮的那一项（这一题的 header），只有带 ANSI 的画面认得出，不进指纹。
 	Header string `json:"header,omitempty"`
 	// Multiple：多选题（选项带勾选框）。卡片不作答，用户回终端操作。
-	Multiple bool `json:"-"`
+	Multiple bool `json:"multiple,omitempty"`
+	// Claude 多选题（见 parseMultiQuestion）的勾选状态、自由项里打的字和自由项下方的动作行，都不进指纹。
+	// 勾着但没打字的自由项不进答案，不算勾上。
+	Checked   []int   `json:"checked,omitempty"`
+	FreeInput string  `json:"free_text,omitempty"`
+	Action    *Action `json:"action,omitempty"`
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
 	// 标签的那一项），键入的文字进入对话框自己的输入框。
 	FreeText bool `json:"-"`
@@ -61,6 +66,12 @@ type Dialog struct {
 	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
 	FreeIndex int `json:"free_index,omitempty"`
 	ChatIndex int `json:"chat_index,omitempty"`
+}
+
+// Action 是多选题自由项下方不编号的一行：最后一题是“Submit”，其他题是“Next”。
+type Action struct {
+	Label    string `json:"label"`
+	Selected bool   `json:"selected"`
 }
 
 // Selected 返回当前光标所在的选项位置（Options 下标），没有时为 -1。
@@ -183,7 +194,8 @@ const (
 //
 // Claude 计划批准框的页脚是 `ctrl+g to edit in … · …/plans/<名>.md`；全屏渲染画在画面最底下的
 // 会话名横线不算对话框的一部分。Claude 带预览的提问框最底下是不编号的“Chat about this”，
-// 选项右边的预览框与备注提示不算选项（见 parsePreview）。
+// 选项右边的预览框与备注提示不算选项（见 parsePreview）。Claude 多选题在自由项下方多一行不编号的
+// “Submit”或“Next”（见 parseMultiQuestion）。
 //
 // 选项或页脚下方出现横线或提示符（输入框、Shell、Codex 的输入行）时不算：输入框里的草稿、
 // Codex 历史里回显的 `› 1. …`、Shell 输出都不会被当成对话框。认不出时调用方用 LooksLikeDialog
@@ -199,9 +211,12 @@ func ParseDialog(ansi string) *Dialog {
 			return nil
 		}
 		dialog, preview := parsePreview(lines.raw[:len(region)])
+		multi := parseMultiQuestion(region)
 		switch {
 		case preview:
 			dialog = dialog.classify(false)
+		case multi != nil:
+			dialog = multi
 		case !hasNumberedCursor(region):
 			return parseUnnumbered(region).classify(false)
 		default:
@@ -425,6 +440,7 @@ type optionRow struct {
 	index       int
 	label       string
 	selected    bool
+	checked     bool
 	description string
 }
 
@@ -539,6 +555,102 @@ func selectedCount(rows []optionRow) int {
 		}
 	}
 	return n
+}
+
+var (
+	// Claude 多选题的选项标签：`[ ] lint`、`[✔] lint`。
+	multiCheckbox = regexp.MustCompile(`^\[([ ✔])\] (\S.*)$`)
+	// 多选题自由项下方的动作行，缩进与选项标签对齐；光标在它上面时是 `❯    Submit`。
+	multiAction = regexp.MustCompile(`^\s*(❯)?\s*(Submit|Next)$`)
+)
+
+// 多选题自由项的占位文字；打了字时标签原地换成打的字。用户正好打了这几个字时当成没打。
+const multiFreePlaceholder = "Type something"
+
+// parseMultiQuestion 认 Claude 的多选题（Claude Code 2.1.311、2.1.331 实测）：选项区从底部往上依次是
+// 编号的“Chat about this”、一条分隔线、不编号的“Submit”/“Next”，再往上是从 1 起连续、带勾选框的
+// 编号选项，最后一项是没有说明的自由项。光标可以停在任何一项或动作行上，合计恰好一处。认不出返回 nil。
+func parseMultiQuestion(lines []string) *Dialog {
+	n := len(lines)
+	if n < 5 {
+		return nil
+	}
+	chat := numberedRow.FindStringSubmatch(lines[n-1])
+	action := multiAction.FindStringSubmatch(lines[n-3])
+	if chat == nil || chat[4] != "Chat about this" || !isRule(lines[n-2]) || action == nil {
+		return nil
+	}
+	chatIndex, _ := strconv.Atoi(chat[3])
+	width := 0
+	for _, line := range lines {
+		width = max(width, cells(line))
+	}
+	var rows []optionRow
+	below := n - 3
+	for i := n - 4; i >= max(0, n-maxScanLines) && (len(rows) == 0 || rows[0].index > 1); i-- {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" || isEdge(line) {
+			return nil
+		}
+		match := numberedRow.FindStringSubmatch(line)
+		if match == nil {
+			continue // 说明行，归属在遇到它上方的选项时检查
+		}
+		index, _ := strconv.Atoi(match[3])
+		box := multiCheckbox.FindStringSubmatch(match[4])
+		if box == nil || index != chatIndex-1-len(rows) {
+			return nil
+		}
+		description, ok := optionDetails(line, lines[i+1:below], utf8.RuneCountInString(match[1]+match[2]), width)
+		if !ok {
+			return nil
+		}
+		rows = append([]optionRow{{line: i, index: index, label: box[2], selected: match[2] != "", checked: box[1] == "✔", description: description}}, rows...)
+		below = i
+	}
+	if len(rows) < 2 || rows[0].index != 1 {
+		return nil
+	}
+	cursors := selectedCount(rows)
+	if action[1] != "" {
+		cursors++
+	}
+	if chat[2] != "" {
+		cursors++
+	}
+	free := &rows[len(rows)-1]
+	if free.description != "" || cursors != 1 {
+		return nil
+	}
+	input := free.label
+	if input == multiFreePlaceholder {
+		input = ""
+	}
+	free.checked = free.checked && input != ""
+	freeIndex := free.index
+	rows = append(rows, optionRow{line: n - 1, index: chatIndex, label: "Chat about this", selected: chat[2] != ""})
+	dialog := build(lines, rows, true, false)
+	dialog.Kind, dialog.Multiple, dialog.FreeIndex, dialog.ChatIndex = KindQuestion, true, freeIndex, chatIndex
+	dialog.FreeInput, dialog.Action = input, &Action{Label: action[2], Selected: action[1] != ""}
+	for _, row := range rows {
+		if row.checked {
+			dialog.Checked = append(dialog.Checked, row.index)
+		}
+	}
+	// 指纹不含勾选、自由项里的字和光标：终端里勾一下不换掉卡片，由作答前的状态核对挡住。标签行里
+	// 这一题答过后 ☐ 变成 ☒，统一成一个符号。
+	unify := strings.NewReplacer("☒", "☐")
+	hash := sha256.New()
+	hash.Write([]byte(unify.Replace(dialog.Title)))
+	for _, line := range dialog.Lines {
+		hash.Write([]byte("\x00l" + unify.Replace(line)))
+	}
+	for _, option := range dialog.Options[:len(dialog.Options)-2] {
+		hash.Write([]byte("\x00o" + strconv.Itoa(option.Index) + "\x00" + option.Label))
+	}
+	hash.Write([]byte("\x00m" + strconv.Itoa(freeIndex) + "\x00" + strconv.Itoa(chatIndex) + "\x00" + action[2]))
+	dialog.Fingerprint = hex.EncodeToString(hash.Sum(nil))[:16]
+	return dialog
 }
 
 // parseUnnumbered 认不编号的列表：光标行 `❯ label` 与其余选项的文字对齐在同一列，连续排列。

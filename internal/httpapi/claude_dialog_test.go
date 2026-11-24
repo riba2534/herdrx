@@ -139,6 +139,29 @@ func TestPromptGuardOnClaudeDialogs(t *testing.T) {
 	}
 }
 
+// Claude 多选题（真实画面，光标在自由项上也一样）：发送照样拒绝、不带卡片，卡片接口不出卡，一键作答被拒绝。
+func TestPromptAndDialogRefuseClaudeMultiSelect(t *testing.T) {
+	for _, name := range []string{"question-multiselect", "question-multiselect-typed"} {
+		t.Run(name, func(t *testing.T) {
+			screen := claudeScreen(t, name)
+			f := newPromptFixture(t, screen)
+			result := f.prompt(t, map[string]any{"text": "1", "submit": true, "client_msg_id": "m1", "force": true}, 409)
+			if _, present := result["dialog"]; result["code"] != "pane_dialog" || present || !strings.Contains(result["error"].(string), "多选对话框") {
+				t.Fatalf("result=%v", result)
+			}
+			if dialog := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200)["dialog"]; dialog != nil {
+				t.Fatalf("dialog=%v", dialog)
+			}
+			if result := f.answer(t, screenparse.ParseDialog(screen).Fingerprint, 1, 409); result["code"] != "dialog_unanswerable" {
+				t.Fatalf("answer=%v", result)
+			}
+			if len(f.endpoint.callsOf("pane.send_input")) != 0 || len(keysSent(f)) != 0 {
+				t.Fatal("something was typed into a multi-select dialog")
+			}
+		})
+	}
+}
+
 // 布局变了、“Chat about this”上面是带说明的真实选项：光标停在它上面时照常拦截发送。
 func TestPromptRefusesARealOptionAboveChat(t *testing.T) {
 	lines := strings.Split(screenparse.Plain(claudeScreen(t, "question-multi")), "\n")

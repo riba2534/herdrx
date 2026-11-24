@@ -343,6 +343,126 @@ func realOptionAboveChat(text string) string {
 	return strings.NewReplacer("  4. Chat about this", "  3. Chat about this", "❯ 1. pytest", "  1. pytest", "  2. unittest", "❯ 2. unittest").Replace(strings.Join(lines, "\n"))
 }
 
+// Claude 多选题：question-multiselect* 是 Claude Code 2.1.311 本机录制（-v331 是 2.1.331），只留对话框
+// 区域。自由项下方是不编号的“Submit”（最后一题）或“Next”；标签去掉勾选框，勾选、自由项里的字和
+// 动作行单独给出。
+func TestClaudeMultiSelectQuestion(t *testing.T) {
+	const (
+		checksTitle = "这次要跑哪些检查？"
+		checksTabs  = "←  ☒ 检查项  ✔ Submit  →"
+	)
+	checks := func(cursor int, free string) []Option {
+		options := []Option{{1, "lint", false, "代码风格检查"}, {2, "typecheck", false, "类型检查"}, {3, "unit test", false, "单元测试"}, {4, "e2e", false, "端到端测试"}, {5, free, false, ""}, {6, "Chat about this", false, ""}}
+		if cursor > 0 {
+			options[cursor-1].Selected = true
+		}
+		return options
+	}
+	platforms := func(cursor int) []Option {
+		options := []Option{{1, "Linux", false, "服务器"}, {2, "macOS", false, "开发机"}, {3, "Windows", false, "桌面用户"}, {4, "Type something", false, ""}, {5, "Chat about this", false, ""}}
+		options[cursor-1].Selected = true
+		return options
+	}
+	cases := []struct {
+		name, title, header, tabs string
+		options                   []Option
+		checked                   []int
+		input                     string
+		action                    Action
+	}{
+		{"question-multiselect", checksTitle, "检查项", "←  ☐ 检查项  ✔ Submit  →", checks(1, "Type something"), nil, "", Action{"Submit", false}},
+		{"question-multiselect-v331", checksTitle, "检查项", "←  ☐ 检查项  ✔ Submit  →", checks(1, "Type something"), nil, "", Action{"Submit", false}},
+		{"question-multiselect-checked", checksTitle, "检查项", checksTabs, checks(1, "Type something"), []int{1, 3}, "", Action{"Submit", false}},
+		{"question-multiselect-free-cursor", checksTitle, "检查项", checksTabs, checks(5, "Type something"), []int{1, 2}, "", Action{"Submit", false}},
+		// 打的字原地替换了“Type something”，自由项自动勾上。
+		{"question-multiselect-typed", checksTitle, "检查项", checksTabs, checks(5, "smoke 冒烟"), []int{1, 2, 5}, "smoke 冒烟", Action{"Submit", false}},
+		{"question-multiselect-on-submit", checksTitle, "检查项", checksTabs, checks(0, "smoke 冒烟"), []int{1, 2, 5}, "smoke 冒烟", Action{"Submit", true}},
+		// 先多选后单选的第 1 题，光标在“Next”上；自由项勾着但没打字，不进答案，不算勾上。
+		{"question-multiselect-next", "喜欢哪些颜色？", "颜色", "←  ☒ 颜色  ☐ 尺寸  ✔ Submit  →", []Option{
+			{1, "红", false, "暖色"}, {2, "绿", false, "自然"}, {3, "蓝", false, "冷色"}, {4, "Type something", false, ""}, {5, "Chat about this", false, ""},
+		}, []int{1}, "", Action{"Next", true}},
+		// 先单选后多选的第 2 题，多题时页脚是“Tab/Arrow keys to navigate”。
+		{"question-multiselect-second", "要支持哪些平台？", "平台", "←  ☒ 语言  ☐ 平台  ✔ Submit  →", platforms(1), nil, "", Action{"Submit", false}},
+		{"question-multiselect-chat", "要支持哪些平台？", "平台", "←  ☒ 语言  ☒ 平台  ✔ Submit  →", platforms(5), []int{1, 3}, "", Action{"Submit", false}},
+	}
+	fingerprints := map[string]string{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text := fixture(t, tc.name)
+			dialog := ParseDialog(text)
+			if dialog == nil {
+				t.Fatal("dialog not recognized")
+			}
+			if dialog.Kind != KindQuestion || !dialog.Multiple || !dialog.Numbered || dialog.FreeText || dialog.Preview || dialog.Title != tc.title || !reflect.DeepEqual(dialog.Lines, []string{tc.tabs}) || dialog.Header != tc.header {
+				t.Fatalf("dialog=%+v", dialog)
+			}
+			if !reflect.DeepEqual(dialog.Options, tc.options) {
+				t.Fatalf("options=%+v", dialog.Options)
+			}
+			if !slices.Equal(dialog.Checked, tc.checked) || dialog.FreeInput != tc.input || dialog.Action == nil || *dialog.Action != tc.action {
+				t.Fatalf("checked=%v input=%q action=%+v", dialog.Checked, dialog.FreeInput, dialog.Action)
+			}
+			if dialog.FreeIndex != len(tc.options)-1 || dialog.ChatIndex != len(tc.options) {
+				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
+			}
+			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
+				t.Fatal("the send guard disagrees with the parser")
+			}
+			plain := ParseDialog(Plain(text))
+			if plain == nil || plain.Fingerprint != dialog.Fingerprint || !slices.Equal(plain.Checked, dialog.Checked) || plain.FreeInput != dialog.FreeInput || *plain.Action != *dialog.Action || plain.Header != "" {
+				t.Fatalf("plain text parsed differently: %+v", plain)
+			}
+			fingerprints[tc.name] = dialog.Fingerprint
+		})
+	}
+	// 勾选、打字、移动光标和版本都不改变指纹；换一题会变。
+	for _, name := range []string{"question-multiselect-v331", "question-multiselect-checked", "question-multiselect-free-cursor", "question-multiselect-typed", "question-multiselect-on-submit"} {
+		if fingerprints[name] != fingerprints["question-multiselect"] {
+			t.Errorf("%s changed the fingerprint", name)
+		}
+	}
+	if fingerprints["question-multiselect-chat"] != fingerprints["question-multiselect-second"] || fingerprints["question-multiselect-second"] == fingerprints["question-multiselect"] {
+		t.Error("the fingerprint does not follow the question")
+	}
+	// 同一题从“Next”变成“Submit”（后面的题没了）也算换了一页。
+	next := Plain(fixture(t, "question-multiselect-next"))
+	if !strings.Contains(next, "❯    Next") {
+		t.Fatal("Next not on the screen")
+	}
+	if submit := ParseDialog(strings.Replace(next, "❯    Next", "❯    Submit", 1)); submit == nil || submit.Fingerprint == fingerprints["question-multiselect-next"] {
+		t.Fatalf("swapping Next for Submit kept the fingerprint: %+v", submit)
+	}
+
+	encoded, _ := json.Marshal(ParseDialog(fixture(t, "question-multiselect-on-submit")))
+	for _, want := range []string{`"multiple":true`, `"checked":[1,2,5]`, `"free_text":"smoke 冒烟"`, `"action":{"label":"Submit","selected":true}`} {
+		if !strings.Contains(string(encoded), want) {
+			t.Fatalf("json=%s", encoded)
+		}
+	}
+	encoded, _ = json.Marshal(ParseDialog(fixture(t, "question-multi")))
+	for _, field := range []string{"multiple", "checked", "free_text", "action"} {
+		if strings.Contains(string(encoded), `"`+field+`"`) {
+			t.Fatalf("a single-select question must omit %s: %s", field, encoded)
+		}
+	}
+}
+
+// 布局对不上的多选页不当成 Claude 多选题：自由项带说明、光标不止一处。
+func TestClaudeMultiSelectQuestionNeedsTheLayout(t *testing.T) {
+	text := Plain(fixture(t, "question-multiselect-on-submit"))
+	for name, edit := range map[string][2]string{
+		"described free option": {"  5. [✔] smoke 冒烟\n", "  5. [✔] smoke 冒烟\n         自己填\n"},
+		"two cursors":           {"  1. [✔] lint", "❯ 1. [✔] lint"},
+	} {
+		if !strings.Contains(text, edit[0]) {
+			t.Fatalf("%s: %q not on the screen", name, edit[0])
+		}
+		if dialog := ParseDialog(strings.Replace(text, edit[0], edit[1], 1)); dialog != nil && dialog.Action != nil {
+			t.Fatalf("%s: dialog=%+v", name, dialog)
+		}
+	}
+}
+
 // 多选题的末项不是自由输入：卡片和发送都不接。
 func TestClaudeMultiSelectQuestionIsNotFreeText(t *testing.T) {
 	multi := ParseDialog(screen(rule, " ☐ Toppings", "", "Which toppings?", "", "  1. [ ] Cheese", "  2. [x] Basil", "❯ 3. [ ] Type something.", rule, "  4. Chat about this", "", "Enter to select · Space to toggle · Esc to cancel"))

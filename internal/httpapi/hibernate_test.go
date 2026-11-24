@@ -280,6 +280,7 @@ func TestHibernationScreenReadsTheFixtures(t *testing.T) {
 		"background-shell-fullscreen": {"background", ""},
 		"plan-dialog":                 {"dialog", ""},
 		"question-multi":              {"dialog", ""},
+		"question-multiselect":        {"dialog", ""},
 		"trust":                       {"dialog", ""},
 		"idle":                        {"", "bypassPermissions"},
 	} {
