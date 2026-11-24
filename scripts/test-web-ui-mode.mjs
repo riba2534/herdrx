@@ -677,6 +677,24 @@ async function phone(browser, name) {
     assert.deepEqual({ ...sessions[0], request_id: 'id' }, { request_id: 'id', cwd: '/workspace/example', launcher: 'codex', agent: 'codex', target: { kind: 'workspace' } })
     await expect(page.getByText('已新建会话，Codex 正在启动。')).toBeVisible()
   })
+  // 目录建议：手指点选另一个终端用过的目录，按它新建。
+  await withFixture(browser, options, { path: `/h/${HOST}?new=1` }, async ({ page, push, sessions }) => {
+    const page2 = composer(page)
+    const cwd = page2.getByRole('combobox', { name: '目录' })
+    await expect(cwd).toHaveValue('/workspace/example')
+    const snapshot = initialSnapshot()
+    push({ ...snapshot, panes: snapshot.panes.map((item) => item.pane_id === 'p2' ? { ...item, cwd: '/workspace/notes' } : item) })
+    await cwd.tap()
+    const option = page2.getByRole('listbox', { name: '目录建议' }).getByRole('option', { name: '/workspace/notes' })
+    await expect(option).toBeVisible()
+    await expectFits(page, `${name} phone directory suggestions`)
+    await screenshot(page, `${name}-phone-390-new-session-directories`)
+    await option.tap()
+    await expect(cwd).toHaveValue('/workspace/notes')
+    await page2.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(page2).toBeHidden()
+    assert.equal(sessions[0].cwd, '/workspace/notes')
+  })
 }
 
 try {

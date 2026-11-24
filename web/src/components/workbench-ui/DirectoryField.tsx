@@ -179,8 +179,9 @@ export function DirectoryField({ id, hostID, value, suggestions, error, onChange
           onBlur={() => setOpen(false)}
           onKeyDown={onKeyDown}
         />
+        {/* 拦 mousedown 而不是 pointerdown：触屏 WebKit 里 pointerdown 被拦后不再派发 click，点不中。 */}
         {shown && <ul id={listID} role="listbox" aria-label="目录建议" className="console-combo-list">
-          {options.map((option, index) => <li key={option.path} id={`${listID}-${index}`} role="option" aria-selected={index === active} className={index === active ? 'console-combo-active' : undefined} onPointerDown={(event) => event.preventDefault()} onClick={() => pick(option)}>
+          {options.map((option, index) => <li key={option.path} id={`${listID}-${index}`} role="option" aria-selected={index === active} className={index === active ? 'console-combo-active' : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => pick(option)}>
             {option.child ? `${option.path}/` : option.path}
           </li>)}
         </ul>}
