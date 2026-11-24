@@ -773,6 +773,16 @@ describe('degraded states', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('主机未连接')
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
   })
+
+  it('leaves only the transcript operable while read-only', async () => {
+    transcriptServer(sequence(candidatesPage))
+    const view = render(<ChatView {...props({ connected: false })}/>)
+    expect(document.querySelector('.chat-view [inert]')).toBeNull()
+    view.rerender(<ChatView {...props({ connected: false, readOnly: true })}/>)
+    expect(screen.getByRole('button', { name: '刷新会话记录' }).closest('[inert]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '发送' }).closest('[inert]')).not.toBeNull()
+    expect(screen.getByRole('log', { name: '对话记录' }).closest('[inert]')).toBeNull()
+  })
 })
 
 describe('sending', () => {

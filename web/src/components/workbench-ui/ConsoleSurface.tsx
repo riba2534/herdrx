@@ -187,13 +187,15 @@ export type ConsoleSurfaceProps = {
   terminal?: ReactNode
   /** 连接横幅与离线遮罩。 */
   overlay?: ReactNode
+  /** 断线期间对话视图只留阅读和滚动。 */
+  readOnly?: boolean
 }
 
 /**
  * 工作台主区：一次显示一个会话。只读取同一份快照，不调用任何 Herdr 接口；
  * Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
-export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenTerminal, onNewSession, onNewTerminal, onMoved, renderHeader, screen, terminal, overlay }: ConsoleSurfaceProps) {
+export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenTerminal, onNewSession, onNewTerminal, onMoved, renderHeader, screen, terminal, overlay, readOnly }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
   const [screenTools, setScreenTools] = useState<HTMLElement | null>(null)
   // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
@@ -230,7 +232,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
     header = head?.({ items: [] })
     content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
   } else if (consoleShowsChat(pane) && !screen) {
-    content = <ChatView key={pane.pane_id} hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenTerminal(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode}/>
+    content = <ChatView key={pane.pane_id} hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenTerminal(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode} readOnly={readOnly}/>
   } else {
     header = head?.({ items: [], actions: <span className="console-screen-tools" ref={setScreenTools}/> })
     content = <div className="console-screen" key={pane.pane_id}>

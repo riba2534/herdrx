@@ -11,6 +11,10 @@
 
 .chat-view[data-variant] { background: var(--console-surface); color: var(--console-text); }
 
+/* 标题栏连同其下的横幅提示；断线时整块不可操作，和输入区一起变淡。 */
+.chat-head { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; }
+.chat-view [inert] { opacity: .55; }
+
 /* ── 说明 ── */
 .chat-view[data-variant="console"] .chat-notice { border-bottom-color: var(--console-line); color: var(--console-text-2); }
 

@@ -16,6 +16,7 @@ const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolv
 let snapshot: Snapshot
 // 首份快照同一条消息里带的休眠状态。
 let firstHibernation: HibernationStatus | undefined
+let connectionState = 'ready'
 
 vi.mock('../lib/workbench', () => ({
   createClientID: () => crypto.randomUUID(),
@@ -26,7 +27,7 @@ vi.mock('../lib/workbench', () => ({
       handler(snapshot, {}, firstHibernation)
       return () => { snapshotListeners.splice(snapshotListeners.indexOf(handler), 1) }
     }
-    onState(handler: (state: string) => void) { handler('ready'); return () => {} }
+    onState(handler: (state: string) => void) { handler(connectionState); return () => {} }
     onEpoch() { return () => {} }
     connect() {}
     retryNow() {}
@@ -62,7 +63,7 @@ vi.mock('../components/TerminalPane', () => ({
   TerminalPane: (props: { pane: Pane; active: boolean; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
-  ChatView: (props: { pane: Pane; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图">
+  ChatView: (props: { pane: Pane; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode; readOnly?: boolean }) => <div role="region" aria-label="对话视图" data-read-only={props.readOnly ? 'true' : 'false'}>
     {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
@@ -102,6 +103,7 @@ beforeEach(() => {
   clearComposerDrafts()
   clearPaneViewModes()
   firstHibernation = undefined
+  connectionState = 'ready'
   snapshotListeners.length = 0
   call.mockReset().mockResolvedValue({})
   vi.mocked(api.hosts).mockReset().mockResolvedValue({ hosts: [{ id: 'host', name: 'Local', transport: 'local', created_at: '', updated_at: '' }] })
@@ -261,6 +263,29 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '对话' }))
     expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
+  })
+
+  it('keeps a Claude conversation readable under a banner while the host is offline', async () => {
+    connectionState = 'offline'
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('region', { name: '对话视图' })).toHaveAttribute('data-read-only', 'true')
+    expect(screen.queryByRole('heading', { name: '主机暂时不可用' })).not.toBeInTheDocument()
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveTextContent('已断开')
+    expect(within(banner).getByRole('button', { name: '立即重连' })).toBeInTheDocument()
+    expect(within(banner).getByRole('button', { name: '返回主机' })).toBeInTheDocument()
+  })
+
+  it('still covers the in-place terminal and the screen view with the offline overlay', async () => {
+    connectionState = 'offline'
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(screen.getByTestId('terminal-pane-p1')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '主机暂时不可用' })).toBeInTheDocument()
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
+    expect(screen.getByRole('heading', { name: '主机暂时不可用' })).toBeInTheDocument()
   })
 
   it('names the screen as where the title bar goes back to from the terminal of a session shown as its screen', async () => {

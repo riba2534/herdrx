@@ -37,6 +37,8 @@ export type ChatViewProps = {
   hibernation?: HibernationState
   /** 休眠前记下的模式，休眠中状态栏显示它。 */
   hibernationMode?: ConsoleMode | null
+  /** 断线期间只留阅读和滚动：标题栏、状态栏、卡片和输入框都不可操作。 */
+  readOnly?: boolean
 }
 
 /**
@@ -58,7 +60,7 @@ export type ChatViewProps = {
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, client, compact, connected, onSwitchToTerminal, renderHeader, hibernation, hibernationMode }: ChatViewProps) {
+export function ChatView({ hostID, pane, client, compact, connected, onSwitchToTerminal, renderHeader, hibernation, hibernationMode, readOnly }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -266,7 +268,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   }
 
   return <section className="chat-view" data-variant="console" role="region" aria-label="对话视图">
-    {renderHeader?.(headerItems())}
+    {renderHeader && <div className="chat-head" inert={readOnly}>{renderHeader(headerItems())}</div>}
     {!bound && !pending && <p className="chat-notice" role="note">
       <MessageSquare size={13} aria-hidden="true"/>
       <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
@@ -354,7 +356,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
       <span className="voice-assistant-note-text">{voiceReply}</span>
       <Button className="button-secondary" onClick={() => setVoiceReply('')}>关闭</Button>
     </div>}
-    <div className="chat-compose">
+    <div className="chat-compose" inert={readOnly}>
       <div className="chat-compose-column">
         {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal}/>}
         <ChatMediaComposer

@@ -941,11 +941,13 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const hostEntries = availableHosts.some((item) => item.id === hostID) ? availableHosts : [{ id: hostID, name: host?.name || '加载主机…' }, ...availableHosts]
   const retrySeconds = retryAt > now ? Math.max(1, Math.ceil((retryAt - now) / 1000)) : 0
   const disconnected = connection === 'degraded' || connection === 'offline'
-  const showBanner = connection === 'degraded' || (connection === 'connecting' && Boolean(snapshot))
-  const showOverlay = connection === 'offline' || (connection === 'connecting' && !snapshot && Boolean(message))
   // Herdr did not answer over a working SSH connection: offer to start it there.
   const herdrMayBeDown = host?.transport === 'ssh' && client.errorCode() === 'snapshot_failed'
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === paneID)
+  // 断线时内存里的对话还在：对话视图改用横幅，只留阅读和滚动；要启动 Herdr 时仍用遮罩。
+  const chatReadOnly = connection === 'offline' && !herdrMayBeDown && !newSessionOpen && !uiTerminalOpen && Boolean(selectedPane && consoleShowsChat(selectedPane) && !showsScreen(selectedPane))
+  const showBanner = connection === 'degraded' || (connection === 'connecting' && Boolean(snapshot)) || chatReadOnly
+  const showOverlay = !chatReadOnly && (connection === 'offline' || (connection === 'connecting' && !snapshot && Boolean(message)))
   // 侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
   // 组沿用 Herdr 的工作区顺序（拖动组头调整）；state_change_seq 在同一个 Herdr 内全局递增，组内倒序即最后活跃在前。
   const agentSeqs = new Map((snapshot?.agents || []).map((agent) => [agent.pane_id, agent.state_change_seq || 0]))
@@ -1102,7 +1104,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     <main className="workbench-main">
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
       {newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : selectedPane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenTerminal={openTerminal}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenTerminal={openPaneTerminal} onNewSession={() => openNewSession('')} onNewTerminal={createFirstTerminal} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices}/>}
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenTerminal={openPaneTerminal} onNewSession={() => openNewSession('')} onNewTerminal={createFirstTerminal} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices} readOnly={chatReadOnly}/>}
 
       {prefix && <div className="mode-bar"><strong>前缀模式 PREFIX</strong>{prefixModeBarItems().map((item) => <span key={item}>{item}</span>)}</div>}
       {notice && !actionError && !switcherOpen && <div className={`action-toast action-toast-${notice.tone}`} role="status"><span>{notice.text}</span><button aria-label="关闭提示" onClick={() => setNotice(null)}><X size={14}/></button></div>}
