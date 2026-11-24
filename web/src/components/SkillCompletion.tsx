@@ -95,7 +95,8 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
     onBlur: () => setDismissed(true),
   } : {}
 
-  const popup = shown ? <div className="skill-completion" onPointerDown={(event) => event.preventDefault()}>
+  // 拦 mousedown 而不是 pointerdown：触屏 WebKit 里 pointerdown 被拦后不再派发 click，点不中。
+  const popup = shown ? <div className="skill-completion" onMouseDown={(event) => event.preventDefault()}>
     {listed && <ul id={listID} role="listbox" aria-label="skill 补全" className="skill-completion-list">
       {options.map((skill, index) => <li key={skill.name} id={optionID(index)} role="option" aria-selected={index === selected} className="skill-completion-option" onClick={() => pick(skill)}>
         <code className="skill-completion-name">/{skill.name}</code>

@@ -647,8 +647,9 @@ describe('Composer skill completion', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     fireEvent.focus(box)
     const option = screen.getAllByRole('option')[2]
-    // 按下不夺焦：手机矮屏下输入框失焦会被整个隐藏。
-    expect(fireEvent.pointerDown(option)).toBe(false)
+    // 按下不夺焦：手机矮屏下输入框失焦会被整个隐藏。拦 pointerdown 会让触屏 WebKit 不再派发 click。
+    expect(fireEvent.pointerDown(option)).toBe(true)
+    expect(fireEvent.mouseDown(option)).toBe(false)
     fireEvent.click(option)
     expect(box).toHaveValue('/user-alpha ')
     expect(box).toHaveFocus()
