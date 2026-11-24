@@ -4,7 +4,8 @@ import { ChatMediaComposer } from './media/ChatMediaComposer'
 import { VoiceInput } from './media/VoiceInput'
 import { Button } from './ui'
 import type { ContextMenuItem } from './ContextMenu'
-import { api } from '../lib/api'
+import { api, currentSessionID } from '../lib/api'
+import { CHAT_COPY_WRITE_DELAY_MS, decideChatCopy, readChatCopy, writeChatCopy, type ChatOfflineCopy } from '../lib/chatOfflineCopy'
 import { readComposerDraft, readComposerSend, writeComposerDraft } from '../lib/composerDrafts'
 import type { ConsoleMode } from '../lib/console/claudeScreen'
 import { useHibernationMarks } from '../lib/hibernation'
@@ -77,6 +78,9 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   const unreadSessionRef = useRef<string | undefined>(undefined)
   // 交互卡片展开时顶替输入框：草稿在草稿存储里、图片在媒体层里都保留，语音输入随之停止。
   const [cardActive, setCardActive] = useState(false)
+  // 上次保存的离线副本；discarded 之后这次挂载不再显示，读得慢的副本也不会再冒出来。
+  const [offlineCopy, setOfflineCopy] = useState<{ session: StructuredChatSession; copy?: ChatOfflineCopy; discarded?: boolean }>({ session })
+  const copyPendingRef = useRef<Parameters<typeof writeChatCopy>[0] | null>(null)
   // 调用方常传内联函数：经 ref 转一道，控制台那一块不因父组件重渲染而重渲染。
   const switchRef = useRef(onSwitchToTerminal)
   switchRef.current = onSwitchToTerminal
@@ -166,11 +170,15 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   }, [])
 
   const { state, error, candidates } = snapshot
+  const ownCopy = offlineCopy.session === session ? offlineCopy : { session }
+  const copyDecision = ownCopy.discarded ? 'discard' : decideChatCopy({ copy: ownCopy.copy, state, error, candidates: candidates.length, pane })
+  // 副本只读：不参与卡片、未读计数、淡入和「加载更早」，这些都只看实时状态。
+  const shownCopy = copyDecision === 'show' ? ownCopy.copy : undefined
   const status = pane.agent_status || 'unknown'
   // 最新一轮还在进行时不折叠：此时最后一段动作还在跑，最后一条正文也还不是最终回答。
-  // 记录还没读回来时不先画一个「正在工作」的空组。
-  const activity: TurnActivity = (status === 'working' || status === 'blocked') && state.status !== 'loading' ? status : null
-  const messages = useHibernationMarks(hostID, state.sessionID, state.messages, hibernation)
+  // 记录还没读回来时不先画一个「正在工作」的空组；副本是旧的，也不按现在的状态展开。
+  const activity: TurnActivity = (status === 'working' || status === 'blocked') && state.status !== 'loading' && !shownCopy ? status : null
+  const messages = useHibernationMarks(hostID, shownCopy ? shownCopy.sessionID : state.sessionID, shownCopy ? shownCopy.records : state.messages, hibernation)
   const turns = useMemo(() => buildChatTurns(messages, activity), [messages, activity])
   // 先记下哪些助手记录是加载之后新到的（只有它们播淡入），再渲染；同一份输入重复观察不改变结果。
   arrivals.observe(state.session, state.status, state.messages, performance.now())
@@ -187,6 +195,43 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     session.start()
     return () => session.stop()
   }, [session])
+
+  useEffect(() => {
+    let current = true
+    void readChatCopy(hostID, paneID).then((copy) => {
+      if (current && copy) setOfflineCopy((previous) => (previous.session === session && previous.discarded ? previous : { session, copy }))
+    })
+    return () => { current = false }
+  }, [session, hostID, paneID])
+
+  useEffect(() => {
+    if (copyDecision === 'discard') setOfflineCopy((previous) => (previous.session === session && previous.discarded ? previous : { session, discarded: true }))
+  }, [session, copyDecision])
+
+  const flushCopy = useCallback(() => {
+    const next = copyPendingRef.current
+    copyPendingRef.current = null
+    if (next) void writeChatCopy(next)
+  }, [])
+
+  // 实时记录变了就记下，停 10 秒再写；转入后台、关闭页面或换 pane 时立即写。
+  useEffect(() => {
+    if (state.session === undefined || !state.sessionID || !state.messages.length) return
+    copyPendingRef.current = { login: currentSessionID(), hostID, pane: { pane_id: paneID, agent: pane.agent, cwd: pane.cwd }, sessionID: state.sessionID, records: state.messages }
+    const timer = window.setTimeout(flushCopy, CHAT_COPY_WRITE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [hostID, paneID, pane.agent, pane.cwd, state.session, state.sessionID, state.messages, flushCopy])
+
+  useEffect(() => {
+    const onHidden = () => { if (document.visibilityState === 'hidden') flushCopy() }
+    window.addEventListener('pagehide', flushCopy)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      window.removeEventListener('pagehide', flushCopy)
+      document.removeEventListener('visibilitychange', onHidden)
+      flushCopy()
+    }
+  }, [session, flushCopy])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -242,8 +287,8 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   }, [syncLatest])
 
   const bound = state.session !== undefined
-  // 读取失败时数据层保留了已读到的记录，照常显示，错误只占一行。
-  const staleTurns = Boolean(error) && bound && state.messages.length > 0
+  // 读取失败时数据层保留了已读到的记录，照常显示，错误只占一行；显示副本时同样。
+  const staleTurns = Boolean(error) && ((bound && state.messages.length > 0) || Boolean(shownCopy))
   const verified = state.binding === 'verified'
   const pending = !bound && state.reason === 'session_pending'
   // 读取源只来自用户在本 pane 的显式选择，绝不从窗口标题、进程名或候选文件名推断。
@@ -269,7 +314,8 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
 
   return <section className="chat-view" data-variant="console" role="region" aria-label="对话视图">
     {renderHeader && <div className="chat-head" inert={readOnly}>{renderHeader(headerItems())}</div>}
-    {!bound && !pending && <p className="chat-notice" role="note">
+    {shownCopy && <p className="chat-copy-note" role="note">离线副本 · 保存于 {formatChatTime(shownCopy.savedAt)} · 只读，读到最新记录后自动替换</p>}
+    {!bound && !pending && !shownCopy && <p className="chat-notice" role="note">
       <MessageSquare size={13} aria-hidden="true"/>
       <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
     </p>}
@@ -287,7 +333,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
         onKeyDown={(event) => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) setFollowing(false) }}
       >
         <div className="chat-column">
-          {state.status === 'loading' && !bound && !candidates.length && <div className="chat-state" role="status"><Clock3 size={22} aria-hidden="true"/><strong>正在读取会话记录</strong><span>从该终端所在主机读取 Agent 自己写下的会话记录。</span></div>}
+          {state.status === 'loading' && !bound && !candidates.length && !shownCopy && <div className="chat-state" role="status"><Clock3 size={22} aria-hidden="true"/><strong>正在读取会话记录</strong><span>从该终端所在主机读取 Agent 自己写下的会话记录。</span></div>}
           {state.status === 'unavailable' && <div className="chat-state chat-state-error" role="alert" aria-label="结构化记录不可用">
             <TriangleAlert size={22} aria-hidden="true"/><strong>暂不支持结构化会话记录</strong>
             <span>{reasonText(state.reason, pane.agent, state.source)}</span>
@@ -309,7 +355,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
             {/* 手选会停止等待，没有候选时手选也无从选起。 */}
             {candidates.length > 0 && <span className="chat-state-actions"><Button className="button-secondary chat-pending-reselect" onClick={() => session.reselect()}>从列表选择会话记录</Button></span>}
           </div>}
-          {!error && !bound && !pending && state.status !== 'unavailable' && state.status !== 'loading' && <>
+          {!error && !bound && !pending && !shownCopy && state.status !== 'unavailable' && state.status !== 'loading' && <>
             <section className="chat-candidates" aria-label="会话记录候选">
               <h3>{dshSelected ? '选择 DSH 会话记录' : '选择此终端的会话记录'}</h3>
               <p className="chat-candidates-hint">{dshSelected
@@ -341,13 +387,14 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
             {turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
             {state.status === 'empty' && !state.previousCursor && !state.reason && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
           </>}
+          {shownCopy && turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
         </div>
       </div>
       <ChatChips visible={!atLatest && bound} unread={unread.size} onJump={jumpToLatest}/>
     </div>
 
     {staleTurns && <div className="chat-read-error" role="alert" aria-label="读取会话记录失败">
-      <span>读取最新记录失败（{error}），上面是已读到的内容，会自动重试。</span>
+      <span>读取最新记录失败（{error}），上面是{shownCopy ? '离线副本' : '已读到的内容'}，会自动重试。</span>
       <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
     </div>}
     {!connected && <p className="chat-disconnected" role="alert">主机未连接，已暂停读取会话记录，也不能发送；重新连接后会自动继续。</p>}

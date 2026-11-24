@@ -7,6 +7,7 @@ import type { ScreenError, WorkbenchClient } from '../lib/workbench'
 import type { ContextMenuItem } from './ContextMenu'
 import type { ScreenFrame } from '../lib/ansiScreen'
 import { formatChatTime } from '../lib/structuredChat'
+import { CHAT_COPY_SCHEMA, readChatCopy, writeChatCopy, type ChatOfflineCopy } from '../lib/chatOfflineCopy'
 import type { ChatRecord } from '../lib/structuredChatTypes'
 import type { Pane, PaneDialog } from '../types'
 
@@ -65,6 +66,13 @@ vi.mock('../lib/voiceClient', () => ({
       }
     },
   },
+}))
+
+// 离线副本的读写换成替身；显示判定等纯函数照用真的。真实 IndexedDB 由浏览器脚本覆盖。
+vi.mock('../lib/chatOfflineCopy', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/chatOfflineCopy')>()),
+  readChatCopy: vi.fn(),
+  writeChatCopy: vi.fn(),
 }))
 
 vi.mock('../lib/voiceCapture', () => ({
@@ -177,6 +185,8 @@ beforeEach(async () => {
   voiceMock.reset()
   localStorage.clear()
   sessionStorage.clear()
+  vi.mocked(readChatCopy).mockReset().mockResolvedValue(undefined)
+  vi.mocked(writeChatCopy).mockReset().mockResolvedValue(undefined)
   // Composer 的发送事务要求存在 Web 登录会话；结构化取数本身只依赖下面的 fetch 桩件。
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ user, csrf_token: 'csrf', session_id: 'login-session' }))))
   await api.login({ email: 'user@example.test', password: 'test' })
@@ -1250,5 +1260,141 @@ describe('new arrivals', () => {
     await waitFor(() => expect(fresh()?.querySelectorAll('.chat-word').length).toBeGreaterThan(1))
     expect(fresh()).toHaveTextContent('新到的回答')
     expect(document.querySelector('.chat-assistant-text[data-record-id="a1"] .chat-word')).toBeNull()
+  })
+})
+
+describe('offline copy', () => {
+  const savedAt = '2026-11-24T08:00:00.000Z'
+  const saved = [text('cu1', 'user', '上次的问题'), text('ca1', 'assistant', '上次的回答')]
+  const offline = (extra: Partial<ChatOfflineCopy> = {}): ChatOfflineCopy => ({
+    schema: CHAT_COPY_SCHEMA, login: 'login-session', host: 'host', sessionID: 'aaaa1111bbbb', paneID: 'p1',
+    agent: 'claude', cwd: '/home/user/project', savedAt, records: saved, ...extra,
+  })
+  const verified = (messages: ChatRecord[], extra: Record<string, unknown> = {}) => boundPage(messages, { binding: 'verified', session: 'cand-1', ...extra })
+
+  /** 会话记录请求挂起，直到用例放行；其余请求一律报错，抓住副本触发的任何读屏请求。 */
+  function heldTranscript() {
+    const held: Array<(body: unknown) => void> = []
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (!String(input).includes('/transcript')) return Promise.resolve(new Response('{}', { status: 500 }))
+      return new Promise<Response>((resolve) => { held.push((body) => resolve(new Response(JSON.stringify(body), { status: 200 }))) })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return { fetchMock, release: (body: unknown) => act(async () => { for (const resolve of held.splice(0)) resolve(body) }) }
+  }
+
+  it('shows the saved copy with a note while the first read is outstanding, then gives way to the live transcript', async () => {
+    vi.mocked(readChatCopy).mockResolvedValue(offline())
+    const { release } = heldTranscript()
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('上次的回答')).toBeVisible()
+    expect(readChatCopy).toHaveBeenCalledWith('host', 'p1')
+    expect(screen.getByRole('note')).toHaveTextContent(`离线副本 · 保存于 ${formatChatTime(savedAt)} · 只读，读到最新记录后自动替换`)
+    expect(screen.queryByText('正在读取会话记录')).toBeNull()
+    expect(screen.queryByText('选择此终端的会话记录')).toBeNull()
+    expect(screen.queryByRole('button', { name: '加载更早的记录' })).toBeNull()
+    await release(verified([text('u1', 'user', '最新的问题'), text('a1', 'assistant', '最新的回答')], { previous_cursor: 'before-1' }))
+    expect(await screen.findByText('最新的回答')).toBeVisible()
+    expect(screen.queryByText('上次的回答')).toBeNull()
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
+  it('drops the copy for another session and does not bring it back on refresh', async () => {
+    vi.mocked(readChatCopy).mockResolvedValue(offline())
+    const { release } = heldTranscript()
+    render(<ChatView {...props()}/>)
+    await screen.findByText('上次的回答')
+    await release(verified([text('u9', 'user', '另一个会话')], { session_id: 'eeee3333ffff' }))
+    expect(await screen.findByText('另一个会话')).toBeVisible()
+    expect(screen.queryByText('上次的回答')).toBeNull()
+    // verified 绑定下刷新会先回到未绑定的读取中，副本也不再出现。
+    fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
+    expect(await screen.findByText('正在读取会话记录')).toBeVisible()
+    expect(screen.queryByText('上次的回答')).toBeNull()
+  })
+
+  it('keeps the copy with an error line when the first read fails', async () => {
+    vi.mocked(readChatCopy).mockResolvedValue(offline())
+    const onSwitchToTerminal = vi.fn()
+    transcriptServer(() => new Response(JSON.stringify({ error: '网关错误' }), { status: 502 }))
+    render(<ChatView {...props({ onSwitchToTerminal })}/>)
+    const line = await screen.findByRole('alert', { name: '读取会话记录失败' })
+    await waitFor(() => expect(line).toHaveTextContent('读取最新记录失败（网关错误），上面是离线副本，会自动重试。'))
+    expect(screen.getByText('上次的回答')).toBeVisible()
+    expect(screen.getByRole('note')).toHaveTextContent('离线副本')
+    expect(screen.queryByText('读取会话记录失败')).toBeNull()
+    fireEvent.click(within(line).getByRole('button', { name: '打开终端' }))
+    expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays away once the server lists candidates, even when the copy is read late', async () => {
+    let resolveRead!: (copy: ChatOfflineCopy) => void
+    vi.mocked(readChatCopy).mockReturnValue(new Promise((resolve) => { resolveRead = resolve }))
+    transcriptServer(sequence(candidatesPage))
+    render(<ChatView {...props()}/>)
+    expect(await screen.findByText('选择此终端的会话记录')).toBeVisible()
+    await act(async () => resolveRead(offline()))
+    expect(screen.queryByText('上次的回答')).toBeNull()
+    expect(screen.getByText('选择此终端的会话记录')).toBeVisible()
+  })
+
+  it('does not show a copy saved for another program or directory in the pane', async () => {
+    vi.mocked(readChatCopy).mockResolvedValue(offline({ cwd: '/home/user/other' }))
+    heldTranscript()
+    render(<ChatView {...props()}/>)
+    await waitFor(() => expect(readChatCopy).toHaveBeenCalled())
+    await act(async () => {})
+    expect(screen.getByText('正在读取会话记录')).toBeVisible()
+    expect(screen.queryByText('上次的回答')).toBeNull()
+  })
+
+  it('never turns a pending question in the copy into an answerable card', async () => {
+    const ask: ChatRecord = { id: 'ask', role: 'assistant', blocks: [{ type: 'tool-call', call_id: 'call-ask', name: 'AskUserQuestion', input: { questions: [{ question: '要怎么处理？', multiSelect: false, options: [{ label: '甲' }, { label: '乙' }] }] } }] }
+    const multi: ChatRecord = { id: 'multi', role: 'assistant', blocks: [{ type: 'tool-call', call_id: 'call-multi', name: 'AskUserQuestion', input: { questions: [{ question: '选哪些？', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] }] } }] }
+    vi.mocked(readChatCopy).mockResolvedValue(offline({ records: [text('cu1', 'user', '上次的问题'), multi, ask] }))
+    const dialog = vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: { fingerprint: 'fp', kind: 'question', title: '要怎么处理？', lines: [], options: [{ index: 1, label: '甲', selected: true }, { index: 2, label: '乙', selected: false }] } })
+    const { fetchMock } = heldTranscript()
+    render(<ChatView {...props({ pane: { ...basePane, agent_status: 'idle' } })}/>)
+    expect(await screen.findByText('上次的问题')).toBeVisible()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(screen.queryByRole('group', { name: /^Claude 在/ })).toBeNull()
+    expect(screen.queryByText('这道题可以多选')).toBeNull()
+    expect(dialog).not.toHaveBeenCalled()
+    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/dialog'))).toEqual([])
+  })
+
+  it('saves the live transcript after ten quiet seconds, and right away when the page is hidden', async () => {
+    const records = [text('u1', 'user', '问'), text('a1', 'assistant', '答')]
+    transcriptServer((url) => (url.includes('cursor=') ? verified([]) : verified(records)))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const view = render(<ChatView {...props()}/>)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(screen.getByText('答')).toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000) })
+      expect(writeChatCopy).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(writeChatCopy).toHaveBeenCalledTimes(1)
+      expect(writeChatCopy).toHaveBeenCalledWith({ login: 'login-session', hostID: 'host', pane: { pane_id: 'p1', agent: 'claude', cwd: '/home/user/project' }, sessionID: 'aaaa1111bbbb', records })
+      // 之后没有新记录就不再写；关页面时也没有待写的。
+      window.dispatchEvent(new Event('pagehide'))
+      expect(writeChatCopy).toHaveBeenCalledTimes(1)
+      view.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+    vi.mocked(writeChatCopy).mockClear()
+    transcriptServer(sequence(verified(records)))
+    render(<ChatView {...props()}/>)
+    await screen.findByText('答')
+    expect(writeChatCopy).not.toHaveBeenCalled()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(writeChatCopy).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(writeChatCopy).mock.calls[0][0]).toMatchObject({ sessionID: 'aaaa1111bbbb', records })
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    }
   })
 })

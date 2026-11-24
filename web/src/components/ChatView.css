@@ -17,6 +17,7 @@
 
 /* ── 说明 ── */
 .chat-view[data-variant="console"] .chat-notice { border-bottom-color: var(--console-line); color: var(--console-text-2); }
+.chat-copy-note { flex: 0 0 auto; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--console-line); color: var(--console-text-2); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
 
 /* ── 记录区与正文列 ── */
 .chat-view[data-variant] .chat-log { display: flex; flex-direction: column; gap: 0; padding: 0; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-color: var(--console-line) transparent; }
