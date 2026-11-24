@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, PaneMultiAnswer, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, HibernationEvent, HibernationSettings, WakeResult } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, PaneMultiAnswer, PaneSkillsResult, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, HibernationEvent, HibernationSettings, WakeResult } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -147,6 +147,9 @@ export const api = {
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog/answer`, { method: 'POST', body: JSON.stringify({ fingerprint, option_index }) }),
   answerPaneMultiDialog: (hostID: string, paneID: string, input: PaneMultiAnswer) =>
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog/multi`, { method: 'POST', body: JSON.stringify(input) }),
+  // session 是对话视图已经拿着的会话令牌。
+  paneSkills: (hostID: string, paneID: string, session: string, init?: RequestInit) =>
+    request<PaneSkillsResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/skills?${new URLSearchParams({ session })}`, init),
   // 读启动器会在远程主机上跑一段 zsh：服务端和写接口一样要求 CSRF 头。
   launchers: (hostID: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers)

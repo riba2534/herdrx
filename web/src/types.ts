@@ -226,6 +226,13 @@ export type PaneDialog = { fingerprint: string; title?: string; lines: string[];
 // nothing when the screen no longer matches it. then: "advance" presses Submit/Next, "chat" picks Chat about this.
 export type PaneMultiAnswer = { fingerprint: string; base: { checked: number[]; free_text: string }; checked: number[]; free_text: string; then: 'advance' | 'chat' }
 
+// GET .../panes/{pane}/skills?session=: the skills the pane's Claude session can invoke, read from its
+// transcript, for completing "/" in the chat composer. reason is a ChatReason when they cannot be read;
+// no reason and no skills means the session has not written its list yet (before the first message).
+// stale: the last full list was too far from the end of the transcript, so this one may be incomplete.
+export type PaneSkill = { name: string; description?: string }
+export type PaneSkillsResult = { skills: PaneSkill[]; reason?: string; stale?: boolean }
+
 // Claude launchers discovered on the remote host (GET /api/hosts/{id}/launchers).
 // Only alias names and three flags leave the host: alias bodies carry gateway
 // addresses and keys, so they are parsed where they live and never sent here.

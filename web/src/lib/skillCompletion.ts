@@ -1,0 +1,102 @@
+import { api, currentSessionID, onAuthEvent } from './api'
+import type { PaneSkill, PaneSkillsResult } from '../types'
+
+// 对话视图输入框的 skill 补全：取数、缓存、触发判断和过滤。
+
+/** 弹层再次打开时，离上次读取超过这么久就重读；服务端只读新增的字节，代价很小。 */
+export const SKILL_REFRESH_MS = 30_000
+export const SKILL_LIMIT = 50
+
+export type SkillTarget = { hostID: string; paneID: string; session: string }
+
+// 只放内存，按 Web 登录会话隔离：skill 名里可能有公司相关的名字，这个功能也用不着离线，不写浏览器存储。
+type Entry = { at: number; result?: PaneSkillsResult; pending?: Promise<PaneSkillsResult> }
+const entries = new Map<string, Entry>()
+let listening = false
+
+function ensureAuthListener() {
+  if (listening) return
+  listening = true
+  onAuthEvent((event) => {
+    if (event.kind === 'expired') {
+      entries.clear()
+      return
+    }
+    const keep = `${event.sessionID}\n`
+    for (const key of Array.from(entries.keys())) {
+      if (!key.startsWith(keep)) entries.delete(key)
+    }
+  })
+}
+
+function entryKey({ hostID, paneID, session }: SkillTarget) {
+  const login = currentSessionID()
+  return login && hostID && paneID && session ? `${login}\n${hostID}\n${paneID}\n${session}` : ''
+}
+
+// 空列表和带 reason 的结果每次打开都重读：发出第一条消息、换了会话之后要马上看到。
+const reusable = (result: PaneSkillsResult) => !result.reason && result.skills.length > 0
+
+export function cachedPaneSkills(target: SkillTarget): PaneSkillsResult | undefined {
+  ensureAuthListener()
+  const key = entryKey(target)
+  return key ? entries.get(key)?.result : undefined
+}
+
+/** 30 秒内读过就用缓存，同一时刻只发一个请求；读取失败不留缓存，下次打开再试。 */
+export function loadPaneSkills(target: SkillTarget, now = Date.now()): Promise<PaneSkillsResult> {
+  ensureAuthListener()
+  const key = entryKey(target)
+  if (!key) return api.paneSkills(target.hostID, target.paneID, target.session)
+  const entry = entries.get(key)
+  if (entry?.pending) return entry.pending
+  if (entry?.result && reusable(entry.result) && now - entry.at < SKILL_REFRESH_MS) return Promise.resolve(entry.result)
+  const pending = api.paneSkills(target.hostID, target.paneID, target.session).then((result) => {
+    if (entries.get(key)?.pending === pending) entries.set(key, { at: now, result })
+    return result
+  }, (failure: unknown) => {
+    if (entries.get(key)?.pending === pending) entries.set(key, { at: entry?.at ?? 0, result: entry?.result })
+    throw failure
+  })
+  entries.set(key, { at: entry?.at ?? 0, result: entry?.result, pending })
+  return pending
+}
+
+/** 草稿以 / 开头、还没有空白、光标在这一段里时，返回 / 后面已经打的部分；否则 null。 */
+export function skillQuery(draft: string, caret: number): string | null {
+  if (!/^\/\S*$/.test(draft) || caret < 1 || caret > draft.length) return null
+  return draft.slice(1)
+}
+
+/** 不分大小写，前缀匹配在前、包含匹配在后；插件 skill 冒号后面那段也算前缀。各组保持原顺序。 */
+export function filterSkills(skills: PaneSkill[], query: string, limit = SKILL_LIMIT): PaneSkill[] {
+  const needle = query.toLowerCase()
+  const prefix: PaneSkill[] = []
+  const contains: PaneSkill[] = []
+  for (const skill of skills) {
+    const name = skill.name.toLowerCase()
+    if (name.startsWith(needle) || name.slice(name.indexOf(':') + 1).startsWith(needle)) prefix.push(skill)
+    else if (name.includes(needle)) contains.push(skill)
+  }
+  return [...prefix, ...contains].slice(0, limit)
+}
+
+/** 弹层底部那行说明；列表完整可用时为空。 */
+export function skillsNote(result: PaneSkillsResult): string {
+  switch (result.reason) {
+    case undefined:
+    case '':
+      if (!result.skills.length) return '发出第一条消息后才能列出 skill'
+      return result.stale ? '列表可能不全' : ''
+    case 'unsupported_transport':
+      return '当前接入方式读不到 skill 列表，可打开终端输入 / 查看。'
+    case 'session_unavailable':
+      return '会话记录已失效，重新选择会话记录后再试。'
+    case 'read_denied':
+      return '读取 skill 列表被拒绝，可打开终端输入 / 查看。'
+    case 'unsupported_agent':
+      return '只有 Claude 会话能列出 skill。'
+    default:
+      return '暂时读不到 skill 列表，请稍后再试。'
+  }
+}
