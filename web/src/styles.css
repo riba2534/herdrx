@@ -273,18 +273,18 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .mode-bar strong { color: #f4d300; }
 .action-toast { position: absolute; z-index: 30; right: 12px; bottom: 12px; max-width: 420px; min-height: 40px; padding: 8px 8px 8px 12px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--blocked); border-radius: 6px; background: var(--danger-surface, var(--panel)); color: var(--blocked); font-size: 12px; }
 .action-toast button { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: inherit; }
-.context-menu { position: fixed; z-index: 200; width: min(260px, calc(100vw - 16px)); padding: 5px; border: 1px solid #cbd2da; border-radius: 8px; background: #fff; color: var(--text); box-shadow: 0 12px 36px rgba(15, 23, 42, .22); }
+.context-menu { position: fixed; z-index: 200; width: min(260px, calc(100vw - 16px)); padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: 0 12px 36px rgba(15, 23, 42, .22); }
 .context-menu-entry { min-width: 0; }
 .context-menu-separated { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
 .context-menu-item { width: 100%; min-height: 36px; padding: 7px 9px; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 5px; border: 0; border-radius: 5px; background: transparent; color: inherit; text-align: left; font-size: 12px; }
-.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--accent-soft); color: #0b579d; outline: none; }
+.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--accent-soft); color: var(--text); outline: none; }
 .context-menu-icon { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); }
 .context-menu-item:hover .context-menu-icon, .context-menu-item:focus-visible .context-menu-icon { color: currentColor; }
-.context-menu-danger { color: #a30d30; }
+.context-menu-danger { color: var(--blocked); }
 .context-menu-hint { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .context-menu-heading { padding: 6px 9px 3px; color: var(--muted); font-size: 11px; }
 .context-menu-item:disabled { color: var(--muted); opacity: .6; }
-.context-menu-danger:hover, .context-menu-danger:focus-visible { background: #fff0f3; color: #a30d30; }
+.context-menu-danger:hover, .context-menu-danger:focus-visible { background: var(--danger-surface); color: var(--blocked); }
 .prompt-modal { max-width: 430px; }
 .status-dot { width: 16px; display: inline-flex; justify-content: center; font: 800 13px/1 monospace; }
 .status-blocked { color: var(--ui-waiting); }.status-working { color: var(--working); }.status-done { color: var(--done); }.status-idle { color: var(--idle); }.status-unknown { color: var(--unknown); }
