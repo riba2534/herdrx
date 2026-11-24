@@ -299,8 +299,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .switcher-group small { color: var(--muted); }
 .keybar { display: none; }
 
-/* Every workbench overlay shares the terminal palette; account pages retain
-   their existing light UI. Tokens inherit through the workbench root. */
+/* Workbench overlays read the appearance tokens remapped on .workbench and again on .console-surface; outside the workbench the base rules follow the :root aliases. */
 .terminal-pane-active .terminal-title > span:not(.status-dot) { color: var(--accent); }
 .workbench .terminal-search { top: 4px; max-width: calc(100% - 16px); border: 1px solid var(--border); background: var(--surface-raised); border-radius: 4px; box-shadow: none; }
 .workbench .terminal-search input { min-width: 0; width: 180px; background: var(--panel); color: var(--text); }
@@ -315,7 +314,7 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench .mode-bar strong { color: var(--accent); }
 .workbench .context-menu { background: var(--surface-raised); border-color: var(--border); border-radius: 5px; box-shadow: 0 6px 24px #10131866; }
 .workbench .context-menu-item { min-height: 30px; border-radius: 3px; }
-.workbench .context-menu-item:hover, .workbench .context-menu-item:focus-visible { background: var(--panel-strong); color: var(--text); }
+.workbench .context-menu-item:hover, .workbench .context-menu-item:focus-visible { background: var(--panel); color: var(--text); }
 .workbench .context-menu-danger { color: var(--blocked); }
 .workbench .context-menu-danger:hover, .workbench .context-menu-danger:focus-visible { background: var(--danger-surface); color: var(--blocked); }
 /* 手机上的菜单是底部面板：标题说明作用对象，末尾一个「取消」。 */
