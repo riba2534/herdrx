@@ -736,6 +736,31 @@ describe('degraded states', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeVisible()
   })
 
+  it('keeps the conversation on screen when a later read fails', async () => {
+    transcriptServer(sequence(
+      candidatesPage,
+      boundPage([text('u1', 'user', '问题'), text('a1', 'assistant', '回答')]),
+      new Response(JSON.stringify({ error: '网关错误' }), { status: 502 }),
+      boundPage([text('a2', 'assistant', '新的回答')], { next_cursor: 'cur-2' }),
+    ))
+    const onSwitchToTerminal = vi.fn()
+    render(<ChatView {...props({ onSwitchToTerminal })}/>)
+    fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
+    await waitFor(() => expect(screen.getByText('回答')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
+    const line = await screen.findByRole('alert', { name: '读取会话记录失败' })
+    expect(line).toHaveTextContent('网关错误')
+    expect(screen.getByText('问题')).toBeVisible()
+    expect(screen.getByText('回答')).toBeVisible()
+    expect(screen.queryByText('读取会话记录失败')).toBeNull()
+    fireEvent.click(within(line).getByRole('button', { name: '打开终端' }))
+    expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(line).getByRole('button', { name: '重试' }))
+    await waitFor(() => expect(document.querySelector('.chat-assistant-text[data-record-id="a2"]')).toHaveTextContent('新的回答'))
+    expect(screen.queryByRole('alert', { name: '读取会话记录失败' })).toBeNull()
+    expect(screen.getByText('问题')).toBeInTheDocument()
+  })
+
   it('treats a 401 as a login problem rather than an empty conversation', async () => {
     transcriptServer(() => new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }))
     render(<ChatView {...props()}/>)

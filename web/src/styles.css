@@ -568,6 +568,8 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .chat-bubble { margin: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px 8px 4px 8px; background: var(--panel-strong); color: var(--text); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-output { min-width: 0; display: grid; gap: 4px; }
 .chat-disconnected { flex: 0 0 auto; margin: 0; padding: 6px 10px; border-top: 1px solid var(--blocked); background: var(--danger-surface); color: var(--blocked); font-size: 12px; overflow-wrap: anywhere; }
+.chat-read-error { flex: 0 0 auto; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; border-top: 1px solid var(--blocked); background: var(--danger-surface); color: var(--blocked); font-size: 12px; overflow-wrap: anywhere; }
+.chat-read-error > span:first-child { flex: 1 1 12em; min-width: 0; }
 .chat-compose { flex: 0 0 auto; min-width: 0; padding-bottom: max(0px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--panel); }
 .chat-compose .composer { padding: 8px 10px; }
 .chat-compose .composer-status { font-size: 11px; }

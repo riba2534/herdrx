@@ -240,6 +240,8 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   }, [syncLatest])
 
   const bound = state.session !== undefined
+  // 读取失败时数据层保留了已读到的记录，照常显示，错误只占一行。
+  const staleTurns = Boolean(error) && bound && state.messages.length > 0
   const verified = state.binding === 'verified'
   const pending = !bound && state.reason === 'session_pending'
   // 读取源只来自用户在本 pane 的显式选择，绝不从窗口标题、进程名或候选文件名推断。
@@ -293,7 +295,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
               <Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button>
             </span>
           </div>}
-          {error && <div className="chat-state chat-state-error" role="alert" aria-label="读取会话记录失败">
+          {error && !staleTurns && <div className="chat-state chat-state-error" role="alert" aria-label="读取会话记录失败">
             <TriangleAlert size={22} aria-hidden="true"/><strong>读取会话记录失败</strong><span>{error}</span>
             <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
           </div>}
@@ -326,7 +328,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
               {canOfferDsh && <div className="chat-state-actions">{dshOffer}</div>}
             </section>
           </>}
-          {!error && bound && <>
+          {bound && (!error || staleTurns) && <>
             {state.previousCursor && <div className="chat-earlier"><Button className="button-secondary chat-load-earlier" pending={snapshot.loadingEarlier} onClick={() => session.loadEarlier()}>{snapshot.loadingEarlier ? '正在加载…' : '加载更早的记录'}</Button></div>}
             {state.earlierBlocked && <p className="chat-earlier-blocked" role="note">{state.earlierBlocked === 'read_limit_exceeded' ? '更早的记录里有一行过大，无法继续往前加载。' : '暂时读不到更早的记录，刷新后可再试。'}</p>}
             {state.skipped > 0 && <p className="chat-skipped" role="note">有 {state.skipped} 条记录格式无法识别，可能未完整显示。</p>}
@@ -342,6 +344,10 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
       <ChatChips visible={!atLatest && bound} unread={unread.size} onJump={jumpToLatest}/>
     </div>
 
+    {staleTurns && <div className="chat-read-error" role="alert" aria-label="读取会话记录失败">
+      <span>读取最新记录失败（{error}），上面是已读到的内容，会自动重试。</span>
+      <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
+    </div>}
     {!connected && <p className="chat-disconnected" role="alert">主机未连接，已暂停读取会话记录，也不能发送；重新连接后会自动继续。</p>}
     {voiceReply !== '' && <div className="voice-assistant-note" role="note">
       <span className="voice-assistant-note-head">语音助手（非终端 Agent）</span>
