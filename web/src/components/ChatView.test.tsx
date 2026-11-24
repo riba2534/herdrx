@@ -963,7 +963,7 @@ describe('hibernation marks', () => {
 })
 
 describe('console variant', () => {
-  it('renders the centered console layout and opens the pane in Shell mode', async () => {
+  it('renders the centered console layout and opens the pane terminal', async () => {
     const onSwitchToTerminal = vi.fn()
     transcriptServer(sequence(boundPage([text('u1', 'user', '问'), text('a1', 'assistant', '答')], { binding: 'verified', session: 'cand-1' })))
     render(<ChatView {...props({ onSwitchToTerminal, variant: 'console' })}/>)
@@ -973,7 +973,8 @@ describe('console variant', () => {
     expect(view.querySelector('.chat-log > .chat-column')).not.toBeNull()
     // 已绑定时不再重复「回答来自会话记录」的说明。
     expect(screen.queryByRole('note')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
+    expect(screen.getByRole('button', { name: '打开终端' })).toHaveAttribute('data-tooltip', '在这里打开终端（任务不中断）')
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
   })
 
@@ -1107,7 +1108,7 @@ describe('console status bar and interaction cards', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
-  it('opens the pane in Shell mode from a multi-select question', async () => {
+  it('opens the pane terminal from a multi-select question', async () => {
     const multi: ChatRecord = { ...ask, blocks: [{ type: 'tool-call', call_id: 'call-multi', name: 'AskUserQuestion', input: { questions: [{ question: '选哪些？', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] }] } }] }
     transcriptServer(sequence(verified([multi])))
     vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
@@ -1115,7 +1116,7 @@ describe('console status bar and interaction cards', () => {
     render(<ChatView {...props({ variant: 'console', onSwitchToTerminal })}/>)
     const card = await screen.findByRole('group', { name: 'Claude 在等你回答多选题' })
     expect(card).toHaveTextContent('这道题可以多选')
-    fireEvent.click(within(card).getByRole('button', { name: '在 Shell 中打开' }))
+    fireEvent.click(within(card).getByRole('button', { name: '打开终端' }))
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
   })
 

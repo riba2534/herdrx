@@ -15,7 +15,7 @@ import { navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
-import { withWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
+import { withWorkbenchMode } from '../lib/workbenchMode'
 import { lastWorkbenchHost } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewClosed, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal, WakeResult } from '../types'
 import './TaskListPage.css'
@@ -162,9 +162,9 @@ export function TaskListPage() {
     setFilter(value)
   }
 
-  // 「打开」进对话，「在 Shell 中打开」进终端：只管这一次，不改设备上记的模式。
-  const go = (task: Task, mode: WorkbenchMode) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id), mode))
-  const open = (task: Task) => go(task, 'ui')
+  // 「打开」进对话或画面，「打开终端」原地打开它的终端；都在 Web UI 里，只管这一次，不改设备上记的模式。
+  const go = (task: Task, terminal: boolean) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id, terminal), 'ui'))
+  const open = (task: Task) => go(task, false)
 
   const run = (action: () => Promise<unknown>) => {
     setActionError('')
@@ -190,7 +190,7 @@ export function TaskListPage() {
       items.push({ id: 'keep-awake', label: '保持唤醒', icon: <AlarmClock size={15}/>, hint: on ? '已开启' : undefined, tooltip: '开启后空闲再久也不休眠这个会话', onSelect: () => run(() => api.setKeepAwake(item.host_id, item.pane_id, !on)) })
     }
     items.push(
-      { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, 'shell') },
+      { id: 'open-terminal', label: '打开终端', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, true) },
       { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },
     )
     return items

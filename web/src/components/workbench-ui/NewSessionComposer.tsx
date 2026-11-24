@@ -109,7 +109,7 @@ function failureFor(error: unknown, launcher: string, agent: SessionAgent): Fail
     case 'invalid_request_id': return { fresh, text: '请求编号无效，请返回后重新打开新建页面再试。' }
     case 'herdr_unavailable': return { fresh, text: '远程主机上的 Herdr 没有响应。请确认 Herdr 正在运行后再点「新建会话」。' }
     case 'start_failed':
-      return { fresh, location: locationOf(detailsOf(error)), text: `已经新建了终端，但没能在里面启动 ${name}。可以在 Shell 中查看这个终端，确认启动命令后手动运行；终端不会被关闭。` }
+      return { fresh, location: locationOf(detailsOf(error)), text: `已经新建了终端，但没能在里面启动 ${name}。可以打开这个终端，确认启动命令后手动运行；终端不会被关闭。` }
     case 'cwd_mismatch': {
       const details = detailsOf(error)
       return { fresh, location: locationOf(details), actualCwd: details.actual_cwd, text: `终端实际在 ${details.actual_cwd || '另一个目录'} 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 ${name}。` }
@@ -169,7 +169,7 @@ const NEW_WORKSPACE = ''
  * 重试不会重复建会话）；目录、启动器、位置、名称任何一项改了就换新编号；服务端明确拒绝、什么都
  * 没执行时也换新编号。首条消息由工作台在 Claude 就绪后发送。
  */
-export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot, workspaceID, openSeq = 0, defaultCwd, compact = false, onClose, onStarted, onOpenInShell }: {
+export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot, workspaceID, openSeq = 0, defaultCwd, compact = false, onClose, onStarted, onOpenTerminal }: {
   hostID: string
   /** 可切换的主机；只有一台时不显示主机选择。 */
   hosts?: Array<{ id: string; name: string }>
@@ -184,8 +184,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   compact?: boolean
   onClose: () => void
   onStarted: (result: StartSessionResult, firstMessage: string, requestID: string) => void
-  /** 启动失败但终端已建好：去 Shell 查看那个终端。 */
-  onOpenInShell: (location: SessionLocation) => void
+  /** 启动失败但终端已建好：打开那个终端查看。 */
+  onOpenTerminal: (location: SessionLocation) => void
 }) {
   const ids = { cwd: useId(), launcher: useId(), label: useId(), message: useId(), host: useId(), target: useId() }
   // 上一次提交用的编号和它对应的请求体。
@@ -369,7 +369,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
         <span>{failure.text}</span>
         {(failure.actualCwd || failure.location) && <span className="console-alert-actions">
           {failure.actualCwd && <Button type="button" className="console-button" data-tooltip={failure.actualCwd} onClick={() => { setCwd(failure.actualCwd!); clearError('cwd'); setFailure(null) }}><span className="console-button-text">改用 {failure.actualCwd}</span></Button>}
-          {failure.location && <Button type="button" className="console-button" onClick={() => onOpenInShell(failure.location!)}>在 Shell 中查看</Button>}
+          {failure.location && <Button type="button" className="console-button" onClick={() => onOpenTerminal(failure.location!)}>打开终端</Button>}
         </span>}
       </div>}
     </Form>

@@ -185,7 +185,7 @@ describe('TaskListPage', () => {
     expect(row('app').querySelector('small')?.textContent).toBe('构建机 · 发布')
   })
 
-  it('opens a session in the mode its entry names without changing the device preference', async () => {
+  it('opens a session in Web UI, or its terminal in place, without changing the device preference', async () => {
     localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
     resetWorkbenchModeForTest()
     await renderPage()
@@ -196,8 +196,8 @@ describe('TaskListPage', () => {
     localStorage.removeItem(WORKBENCH_MODE_STORAGE_KEY)
     resetWorkbenchModeForTest()
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在 Shell 中打开' }))
-    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&mode=shell')
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
+    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&terminal=1&mode=ui')
     expect(readWorkbenchMode()).toBe('ui')
   })
 
@@ -206,7 +206,7 @@ describe('TaskListPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '修登录 的操作' }))
     const menu = screen.getByRole('menu', { name: '会话操作' })
     expect(menu).toHaveClass('context-menu-sheet')
-    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话', '取消'])
+    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '保持唤醒', '打开终端', '关闭会话', '取消'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '重命名' }))
     const prompt = screen.getByRole('dialog', { name: '重命名' })
     fireEvent.change(within(prompt).getByLabelText('名称'), { target: { value: '修登录页' } })

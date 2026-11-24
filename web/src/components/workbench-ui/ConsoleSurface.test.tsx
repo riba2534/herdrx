@@ -38,7 +38,7 @@ const shell = pane('p2', { label: '构建', agent_status: 'working' })
 const closedSession: ClosedHibernation = { pane_id: 'p7', workspace_id: 'w1', session_id: 'session-7', title: '修登录', cwd: '/srv/proj', closed_at: '2026-11-20T08:00:00Z' }
 
 function show(props: Partial<ConsoleSurfaceProps> = {}) {
-  const handlers = { onOpenInShell: vi.fn(), onShell: vi.fn(), onNewSession: vi.fn(), onMoved: vi.fn() }
+  const handlers = { onOpenTerminal: vi.fn(), onNewSession: vi.fn(), onNewTerminal: vi.fn(), onMoved: vi.fn() }
   const view = render(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} compact={false} connected connectionEpoch={0} loading={false} {...handlers} {...props}/>)
   return { ...handlers, ...view }
 }
@@ -54,22 +54,22 @@ beforeEach(() => {
 })
 
 describe('ConsoleSurface', () => {
-  it('shows a Claude pane as the console chat view, whose terminal switch opens it in Shell', () => {
-    const { onOpenInShell } = show()
+  it('shows a Claude pane as the console chat view, whose terminal switch opens its terminal', () => {
+    const { onOpenTerminal } = show()
     const chat = screen.getByRole('region', { name: '对话视图' })
     expect(chat).toHaveAttribute('data-variant', 'console')
     expect(chat).toHaveTextContent('p1')
     expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '对话里的切到终端' }))
-    expect(onOpenInShell).toHaveBeenCalledWith('p1')
+    expect(onOpenTerminal).toHaveBeenCalledWith('p1')
   })
 
-  it('shows another pane as a read-only screen with a command line and an Open in Shell button', () => {
-    const { onOpenInShell } = show({ pane: shell })
+  it('shows another pane as a read-only screen with a command line and an Open terminal button', () => {
+    const { onOpenTerminal } = show({ pane: shell })
     expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
-    expect(onOpenInShell).toHaveBeenCalledWith('p2')
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(onOpenTerminal).toHaveBeenCalledWith('p2')
   })
 
   it('sends the command line once through the guarded prompt endpoint', async () => {
@@ -100,12 +100,12 @@ describe('ConsoleSurface', () => {
     const renderHeader = vi.fn((target: Pane | undefined, extra: { actions?: ReactNode }) => <header aria-label="会话标题栏">{target?.pane_id ?? '没有会话'}{extra.actions}</header>)
     const { rerender } = show({ renderHeader })
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('p1')
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={shell} compact={false} connected connectionEpoch={0} loading={false} onOpenTerminal={vi.fn()} onNewSession={vi.fn()} onNewTerminal={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
     // 标题栏和对话、终端一样画在画面卡片外面，画面的工具挂进标题栏。
     const screenHeader = screen.getByRole('banner', { name: '会话标题栏' })
     expect(screenHeader).toHaveTextContent('p2画面工具')
     expect(screen.getByRole('region', { name: '画面视图' })).not.toContainElement(screenHeader)
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected connectionEpoch={0} loading={false} onOpenTerminal={vi.fn()} onNewSession={vi.fn()} onNewTerminal={vi.fn()} onMoved={vi.fn()} renderHeader={renderHeader}/>)
     expect(screen.getByRole('banner', { name: '会话标题栏' })).toHaveTextContent('没有会话')
   })
 
@@ -121,12 +121,15 @@ describe('ConsoleSurface', () => {
     expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-compact', 'true')
   })
 
-  it('offers a new Claude session and Shell mode when there is no pane', () => {
-    const { onNewSession, onShell } = show({ pane: undefined })
+  it('offers a new session and a new terminal when there is no pane', () => {
+    const { onNewSession, onNewTerminal, rerender } = show({ pane: undefined })
+    expect(screen.queryByText(/Shell/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }))
     expect(onNewSession).toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '打开 Shell 工作台' }))
-    expect(onShell).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '新建终端' }))
+    expect(onNewTerminal).toHaveBeenCalled()
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} compact={false} connected={false} connectionEpoch={0} loading={false} onOpenTerminal={vi.fn()} onNewSession={vi.fn()} onNewTerminal={vi.fn()} onMoved={vi.fn()}/>)
+    expect(screen.getByRole('button', { name: '新建终端' })).toBeDisabled()
   })
 
   it('says a first message is waiting and lets the user take it back into the draft', () => {
@@ -182,7 +185,7 @@ describe('ConsoleSurface', () => {
     expect(screen.queryByRole('button', { name: '恢复' })).not.toBeInTheDocument()
     fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
     expect(api.wake).not.toHaveBeenCalled()
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} hibernation="hibernated" compact={false} connected connectionEpoch={0} loading={false} onOpenInShell={vi.fn()} onShell={vi.fn()} onNewSession={vi.fn()} onMoved={vi.fn()}/>)
+    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} hibernation="hibernated" compact={false} connected connectionEpoch={0} loading={false} onOpenTerminal={vi.fn()} onNewSession={vi.fn()} onNewTerminal={vi.fn()} onMoved={vi.fn()}/>)
     fireEvent.focus(screen.getByRole('button', { name: '对话里的切到终端' }))
     expect(api.wake).not.toHaveBeenCalled()
     fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))

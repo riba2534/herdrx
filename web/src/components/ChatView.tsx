@@ -37,7 +37,7 @@ export type ChatViewProps = {
    * 两种变体里的 Claude pane 都有运行状态栏和交互卡片。
    */
   variant?: 'pane' | 'console'
-  /** pane 变体里是「切回终端视图」；console 变体里是「在 Shell 中打开这个 pane」。 */
+  /** pane 变体里是「切回终端视图」；console 变体里是在原处打开这个 pane 的终端。 */
   onSwitchToTerminal: () => void
   /**
    * 终端视图的整页拖放入口（`inject=true`，会把路径打进终端）。对话视图**不再使用**它：
@@ -267,9 +267,9 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
   const dshOffer = (
     <Button className="button-secondary chat-dsh-source" aria-label="读取 DSH 会话记录" data-tooltip="按 DSH 的会话目录（默认 ~/.dsh/sessions）读取记录；只用于读取，不改变终端里运行的程序，也不改变输入目标" onClick={() => session.setReadSource('dsh')}>读取 DSH 会话记录</Button>
   )
-  const terminalLabel = consoleVariant ? '在 Shell 中打开' : '显示终端'
-  const terminalHint = consoleVariant ? '切到 Shell 模式查看这个终端（任务不中断）' : '切换回终端视图（终端不中断）'
-  const fallbackLabel = consoleVariant ? '在 Shell 中打开' : '切回终端'
+  const terminalLabel = consoleVariant ? '打开终端' : '显示终端'
+  const terminalHint = consoleVariant ? '在这里打开终端（任务不中断）' : '切换回终端视图（终端不中断）'
+  const fallbackLabel = consoleVariant ? '打开终端' : '切回终端'
   const openTerminal = useMemo(() => ({ label: fallbackLabel, onOpen: () => switchRef.current() }), [fallbackLabel])
 
   const headerItems = (): ContextMenuItem[] => {

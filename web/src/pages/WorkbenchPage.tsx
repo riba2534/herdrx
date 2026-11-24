@@ -571,11 +571,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     if (pane && pane.pane_id !== paneID) setPaneID(pane.pane_id)
   }, [snapshot, workspaceID, tabID, paneID, restore])
   // 深链与通知点名的 pane 算作用户选择，上次位置的恢复随之让位。
-  usePaneDeepLink(snapshot, (target) => {
+  usePaneDeepLink(snapshot, (target, terminal) => {
     userPickedLocation.current = true
     setWorkspaceID(target.workspaceID)
     setTabID(target.tabID)
     setPaneID(target.paneID)
+    if (terminal) openInPlaceTerminal(target.paneID)
   }, () => setNotice({ tone: 'warn', text: '该 Agent 所在的 pane 已关闭' }))
   // 任务列表的「新建」带 ?new=1 进来：打开新建页面后去掉参数，刷新不会再打开。新建页面属于 Web UI 模式。
   useEffect(() => {
@@ -745,13 +746,13 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     }
   }
 
-  // 新建的终端是空 shell，只读画面没什么可看，直接打开原地终端。
-  const createTerminal = async (targetWorkspaceID: string) => {
-    const created = await createTabFor(targetWorkspaceID)
-    if (!created) return
+  const openInPlaceTerminal = (targetPaneID?: string) => {
+    if (!targetPaneID) return
     setNewSessionOpen(false)
-    setUiTerminalOpen(created, true)
+    setUiTerminalOpen(targetPaneID, true)
   }
+  // 新建的终端是空 shell，只读画面没什么可看，直接打开原地终端。
+  const createTerminal = async (targetWorkspaceID: string) => openInPlaceTerminal(await createTabFor(targetWorkspaceID))
 
   const closeTab = async (tab: Tab) => {
     if (!await confirm(`关闭标签页“${tab.label}”？其中运行的进程也会结束。`, { title: '关闭标签页', confirmLabel: '关闭标签页' })) return
@@ -777,6 +778,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       if (result.tab) setTabID(result.tab.tab_id)
       if (result.root_pane) setPaneID(result.root_pane.pane_id)
       setActionError('')
+      return result.root_pane?.pane_id
     } catch (reason) { setActionError(reason instanceof Error ? reason.message : '无法创建工作区') }
     finally { creatingWorkspace.current = false; setWorkspaceBusy(false) }
   }
@@ -947,7 +949,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       items.push({ id: 'view', label: screen ? '显示为对话' : '显示为画面', icon: screen ? <MessageSquare size={15}/> : <ScrollText size={15}/>, tooltip: screen ? undefined : '按屏幕宽度重排终端文字，不改远端尺寸', onSelect: () => setPaneMode(pane.pane_id, screen ? 'chat' : 'screen') })
     }
     items.push(
-      { id: 'open-shell', label: '在 Shell 中打开', icon: <SquareTerminal size={15}/>, onSelect: () => openPaneInShell(pane.pane_id) },
+      { id: 'open-terminal', label: '打开终端', icon: <SquareTerminal size={15}/>, onSelect: () => openTerminal(pane) },
       { id: 'close', label: `关闭${what}`, icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm(`关闭${what}“${title}”？其中运行的进程也会结束。`, { title: `关闭${what}`, confirmLabel: `关闭${what}` })) runAction(async () => { await client.call('pane.close', { pane_id: pane.pane_id }) }) } },
     )
     return items
@@ -1114,13 +1116,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setTabID(location.tab_id)
     setPaneID(location.pane_id)
   }
-  // 「在 Shell 中打开」：选中这个 pane 并切到 Shell 的终端视图（不停在对话或只读画面上）。
-  const openInShell = (location: SessionLocation) => {
-    goToLocation(location)
-    if (paneModeFor(location.pane_id) !== 'terminal') setPaneMode(location.pane_id, 'terminal')
-    setNewSessionOpen(false)
-    enterMode('shell', openWorkbenchMode)
-  }
   // 打开休眠会话的终端视图就恢复它；恢复失败过的留给用户先看终端。
   const wakeIfHibernated = (targetPaneID: string) => {
     if (wakesOnOpen(paneHibernation(hibernation, targetPaneID))) void wakePane(hostID, targetPaneID)
@@ -1136,12 +1131,17 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       return next
     })
   }
-  const openPaneInShell = (targetPaneID: string) => {
-    const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
-    if (!pane) return
-    wakeIfHibernated(targetPaneID)
-    openInShell(pane)
+  // 「打开终端」：选中这个 pane 并打开原地终端；已经开着就保持，不像标题栏的「终端」按钮那样来回切换。
+  const openTerminal = (location: SessionLocation) => {
+    goToLocation(location)
+    openInPlaceTerminal(location.pane_id)
   }
+  const openPaneTerminal = (targetPaneID: string) => {
+    const pane = snapshot?.panes.find((item) => item.pane_id === targetPaneID)
+    if (pane) openTerminal(pane)
+  }
+  // 空状态说明一个 pane 都没有，也就没有放终端的工作区：新建工作区，它自带的终端就是新终端。
+  const createFirstTerminal = () => void createWorkspace().then(openInPlaceTerminal)
   const openNewSession = (targetWorkspace: string) => { setContextMenu(null); setSwitcherOpen(false); setNewSessionFromList(false); setNewSessionWorkspace(targetWorkspace); setNewSessionSeq((value) => value + 1); setNewSessionOpen(true) }
   const selectSession = (pane: Pane) => {
     userPickedLocation.current = true
@@ -1421,8 +1421,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       </header>}
 
       {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
-      {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenInShell={openInShell}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenInShell={openPaneInShell} onShell={() => switchMode('shell')} onNewSession={() => openNewSession('')} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
+      {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : activePane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenTerminal={openTerminal}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenTerminal={openPaneTerminal} onNewSession={() => openNewSession('')} onNewTerminal={createFirstTerminal} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices}/>
         : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
         {connectionNotices}
         {visiblePanes?.map((pane) => {

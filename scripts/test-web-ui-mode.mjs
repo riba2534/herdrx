@@ -6,7 +6,7 @@
 //
 // Pins: the workbench opens in Web UI mode with sessions grouped by workspace
 // in the sidebar and no tab bar; a Claude pane shows the console chat view and
-// another pane the read-only screen with a command line and "在 Shell 中打开";
+// another pane the read-only screen with a command line and "打开终端";
 // the title bar opens the session's terminal in place; switching modes keeps
 // the selected pane, sends no Herdr call and survives a reload; the new-session
 // page lists launchers with their flags (or falls back to an editable
@@ -276,10 +276,10 @@ async function desktop(browser, name) {
     await group.getByRole('button', { expanded: false }).click()
     await expect(group.getByRole('button', { name: /Claude/ }).first()).toBeVisible()
 
-    // 非 Claude pane：只读画面 + 一行命令 +「在 Shell 中打开」。
+    // 非 Claude pane：只读画面 + 一行命令 +「打开终端」。
     await sessionList(page).getByRole('button', { name: /^构建\s*example$/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
-    await expect(page.getByRole('button', { name: '在 Shell 中打开' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '打开终端' })).toBeVisible()
     const command = page.getByRole('textbox', { name: '发送到终端的命令' })
     await command.fill('pnpm build')
     await command.press('Enter')
@@ -344,9 +344,9 @@ async function desktop(browser, name) {
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
     assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'ui')
 
-    // 会话的 ⋯ 菜单：重命名、在 Shell 中打开、关闭。
+    // 会话的 ⋯ 菜单：重命名、打开终端、关闭。
     await sessionList(page).getByRole('button', { name: /^Claude 的操作$/ }).click()
-    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '保持唤醒', '显示为画面', '在 Shell 中打开', '关闭会话'])
+    await expect(page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem')).toHaveText(['重命名', '清除名称', '保持唤醒', '显示为画面', '打开终端', '关闭会话'])
     await screenshot(page, `${name}-desktop-1280-session-menu`)
     await page.keyboard.press('Escape')
 
@@ -426,7 +426,7 @@ async function phone(browser, name) {
       await screenshot(page, `${name}-phone-390-tasks-${appearance}`)
       await page.getByRole('button', { name: 'Claude 的操作' }).click()
       const sheet = page.getByRole('menu', { name: '会话操作' })
-      await expect(sheet.getByRole('menuitem')).toHaveText(['打开', '重命名', '清除名称', '保持唤醒', '在 Shell 中打开', '关闭会话', '取消'])
+      await expect(sheet.getByRole('menuitem')).toHaveText(['打开', '重命名', '清除名称', '保持唤醒', '打开终端', '关闭会话', '取消'])
       await expectFits(page, `${name} phone ${appearance} task sheet`)
       await screenshot(page, `${name}-phone-390-task-sheet-${appearance}`)
       await sheet.getByRole('menuitem', { name: '取消' }).click()
@@ -468,9 +468,15 @@ async function phone(browser, name) {
       await page.getByRole('navigation', { name: '筛选' }).getByRole('button', { name: '终端' }).click()
       await page.getByText('构建', { exact: true }).click()
       await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
-      await expect(page.getByRole('button', { name: '在 Shell 中打开' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '打开终端' })).toBeVisible()
       await expectFits(page, `${name} phone ${appearance} screen`)
       await screenshot(page, `${name}-phone-390-ui-${appearance}-screen`)
+      await page.getByRole('button', { name: '返回任务列表' }).click()
+      // 任务列表的「打开终端」带 terminal=1 进会话页，原地打开终端后去掉参数。
+      await page.getByRole('button', { name: '构建 的操作' }).click()
+      await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '打开终端' }).click()
+      await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
+      assert.equal(new URL(page.url()).searchParams.has('terminal'), false, 'terminal=1 must be dropped after opening the terminal')
       await page.getByRole('button', { name: '返回任务列表' }).click()
 
       // 底部「新建」进新建页面：选项在上，输入框在下。

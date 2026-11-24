@@ -430,13 +430,13 @@ describe('InteractionPanel', () => {
   it('points to the terminal when the screen looks like a dialog but no card can be built', async () => {
     looks = true
     const onOpen = vi.fn()
-    const view = mount({ records: ask('ask-unknown'), openTerminal: { label: '在 Shell 中打开', onOpen } })
+    const view = mount({ records: ask('ask-unknown'), openTerminal: { label: '打开终端', onOpen } })
     await settle()
     expect(screen.getByRole('group', { name: '终端里在等你选择' })).toHaveTextContent('终端里在等你选择，这里还不能直接作答')
     expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
     // 和有卡片时一样锁住 Esc、Shift+Tab：按下去会取消或批准终端里的对话框。
     expect(view.onDialogChange).toHaveBeenLastCalledWith(true)
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中打开' }))
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
     expect(onOpen).toHaveBeenCalledTimes(1)
     // 画面像对话框就一直读，不因连续读不到卡片而停下。
     for (let round = 0; round < 4; round++) await settle(INTERACTION_POLL_MS)

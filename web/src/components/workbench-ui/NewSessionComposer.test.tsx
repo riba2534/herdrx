@@ -40,7 +40,7 @@ const launchers: LaunchersResult = { supported: true, launchers: [
 const result = { workspace_id: 'w9', tab_id: 't9', pane_id: 'p9', session_id: 'session-uuid', launcher: 'xcc' }
 
 function open(props: Partial<Parameters<typeof NewSessionComposer>[0]> = {}) {
-  const handlers = { onClose: vi.fn(), onStarted: vi.fn(), onOpenInShell: vi.fn() }
+  const handlers = { onClose: vi.fn(), onStarted: vi.fn(), onOpenTerminal: vi.fn() }
   render(<NewSessionComposer hostID="host" snapshot={snapshot} workspaceID="" defaultCwd="/srv/app" {...handlers} {...props}/>)
   return handlers
 }
@@ -147,7 +147,7 @@ describe('NewSessionComposer', () => {
   })
 
   it('switches to the workspace it is opened from again while open, keeping the first message', async () => {
-    const props = { hostID: 'host', snapshot: twoWorkspaces, defaultCwd: '/opt/last-session', onClose: vi.fn(), onStarted: vi.fn(), onOpenInShell: vi.fn() }
+    const props = { hostID: 'host', snapshot: twoWorkspaces, defaultCwd: '/opt/last-session', onClose: vi.fn(), onStarted: vi.fn(), onOpenTerminal: vi.fn() }
     const { rerender } = render(<NewSessionComposer {...props} workspaceID="w1" openSeq={1}/>)
     await screen.findByRole('radio', { name: /xcc/ })
     fireEvent.change(screen.getByLabelText('首条消息'), { target: { value: '先读 README' } })
@@ -285,8 +285,8 @@ describe('NewSessionComposer', () => {
     await screen.findByRole('radio', { name: /xcc/ })
     submit()
     expect(await screen.findByRole('alert')).toHaveTextContent('终端实际在 /home/user 打开，和填写的目录不一致（目录可能不存在，或填的是软链接）。新终端已保留，没有启动 Claude')
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中查看' }))
-    expect(handlers.onOpenInShell).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(handlers.onOpenTerminal).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
     fireEvent.click(screen.getByRole('button', { name: '改用 /home/user' }))
     expect(cwdField()).toHaveValue('/home/user')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -303,8 +303,8 @@ describe('NewSessionComposer', () => {
     submit()
     expect(await screen.findByRole('alert')).toHaveTextContent('新终端里正在运行 tmux，不是 zsh，没有输入启动命令')
     expect(screen.queryByRole('button', { name: /^改用/ })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中查看' }))
-    expect(handlers.onOpenInShell).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(handlers.onOpenTerminal).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
   })
 
   it('resubmits once with a new request id when the server reports a request mismatch', async () => {
@@ -350,14 +350,14 @@ describe('NewSessionComposer', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 
-  it('offers to view the half-started pane in Shell when Claude could not be launched', async () => {
+  it('offers to open the half-started pane terminal when Claude could not be launched', async () => {
     vi.mocked(api.startSession).mockRejectedValueOnce(new APIError(502, 'start_failed', 'x', { code: 'start_failed', details: { workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' } }))
     const handlers = open()
     await screen.findByRole('radio', { name: /xcc/ })
     submit()
     expect(await screen.findByText(/终端不会被关闭/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '在 Shell 中查看' }))
-    expect(handlers.onOpenInShell).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(handlers.onOpenTerminal).toHaveBeenCalledWith({ workspace_id: 'w9', tab_id: 't9', pane_id: 'p9' })
     expect(handlers.onStarted).not.toHaveBeenCalled()
   })
 
