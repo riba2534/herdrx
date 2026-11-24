@@ -67,6 +67,7 @@ func (a *API) hostRoutes(router chi.Router) {
 		router.With(a.requireCSRF).Post("/panes/{paneID}/prompt", a.panePrompt)
 		router.Get("/panes/{paneID}/dialog", a.paneDialog)
 		router.With(a.requireCSRF).Post("/panes/{paneID}/dialog/answer", a.answerPaneDialog)
+		router.With(a.requireCSRF).Post("/panes/{paneID}/dialog/multi", a.answerPaneMultiDialog)
 	})
 }
 

@@ -44,7 +44,8 @@ type promptTestEndpoint struct {
 	keysErr    error
 	beforeSend func()
 	beforeKeys func()
-	foreground int // pane.process_info 的前台进程组；根 shell 是 41
+	tui        func(keys []string, text string) string // 按收到的按键或文字改画面，在锁内调用
+	foreground int                                     // pane.process_info 的前台进程组；根 shell 是 41
 	processErr error
 }
 
@@ -86,10 +87,16 @@ func (e *promptTestEndpoint) Call(ctx context.Context, method string, params any
 				return nil, err
 			}
 		}
+		if e.tui != nil {
+			e.screen = e.tui(nil, values["text"].(string))
+		}
 		return json.RawMessage(`{}`), nil
 	case "pane.send_keys":
 		if e.keysErr != nil {
 			return nil, e.keysErr
+		}
+		if e.tui != nil {
+			e.screen = e.tui(values["keys"].([]string), "")
 		}
 		return json.RawMessage(`{}`), nil
 	}

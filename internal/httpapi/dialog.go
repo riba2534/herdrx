@@ -87,9 +87,10 @@ func (a *API) paneDialog(writer http.ResponseWriter, request *http.Request) {
 	}
 	defer endpoint.Close()
 	writer.Header().Set("Cache-Control", "no-store")
-	// 多选题不能一键作答，不出卡片。looks_like_dialog 让前端在出不了卡片时也提示去终端、不按 Esc。
+	// 只有认出了 Claude 多选页（有动作行）的多选题出卡片，走 /dialog/multi 作答。looks_like_dialog
+	// 让前端在出不了卡片时也提示去终端、不按 Esc。
 	dialog := screenparse.ParseDialog(text)
-	if dialog != nil && dialog.Multiple {
+	if dialog != nil && dialog.Multiple && dialog.Action == nil {
 		dialog = nil
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog, "input_ready": screenparse.HasInputBox(text), "looks_like_dialog": screenparse.LooksLikeDialog(text)})

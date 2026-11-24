@@ -139,8 +139,9 @@ func TestPromptGuardOnClaudeDialogs(t *testing.T) {
 	}
 }
 
-// Claude 多选题（真实画面，光标在自由项上也一样）：发送照样拒绝、不带卡片，卡片接口不出卡，一键作答被拒绝。
-func TestPromptAndDialogRefuseClaudeMultiSelect(t *testing.T) {
+// Claude 多选题（真实画面，光标在自由项上也一样）：发送照样拒绝、不带卡片；卡片接口出多选卡片，
+// 一键作答被拒绝，要走 /dialog/multi。
+func TestPromptAndDialogOnClaudeMultiSelect(t *testing.T) {
 	for _, name := range []string{"question-multiselect", "question-multiselect-typed"} {
 		t.Run(name, func(t *testing.T) {
 			screen := claudeScreen(t, name)
@@ -149,10 +150,11 @@ func TestPromptAndDialogRefuseClaudeMultiSelect(t *testing.T) {
 			if _, present := result["dialog"]; result["code"] != "pane_dialog" || present || !strings.Contains(result["error"].(string), "多选对话框") {
 				t.Fatalf("result=%v", result)
 			}
-			if dialog := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200)["dialog"]; dialog != nil {
+			dialog := f.dialog(t)
+			if action, _ := dialog["action"].(map[string]any); dialog["kind"] != "question" || dialog["multiple"] != true || action["label"] != "Submit" || dialog["free_index"] != 5.0 || dialog["chat_index"] != 6.0 {
 				t.Fatalf("dialog=%v", dialog)
 			}
-			if result := f.answer(t, screenparse.ParseDialog(screen).Fingerprint, 1, 409); result["code"] != "dialog_unanswerable" {
+			if result := f.answer(t, dialog["fingerprint"], 1, 409); result["code"] != "dialog_unanswerable" {
 				t.Fatalf("answer=%v", result)
 			}
 			if len(f.endpoint.callsOf("pane.send_input")) != 0 || len(keysSent(f)) != 0 {

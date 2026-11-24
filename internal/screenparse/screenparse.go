@@ -51,7 +51,7 @@ type Dialog struct {
 	Kind        string   `json:"kind,omitempty"`
 	// Header：提问框标签行里高亮的那一项（这一题的 header），只有带 ANSI 的画面认得出，不进指纹。
 	Header string `json:"header,omitempty"`
-	// Multiple：多选题（选项带勾选框）。卡片不作答，用户回终端操作。
+	// Multiple：多选题（选项带勾选框）。只有 Claude 多选题（Action 不为空）出卡片，其余的用户回终端操作。
 	Multiple bool `json:"multiple,omitempty"`
 	// Claude 多选题（见 parseMultiQuestion）的勾选状态、自由项里打的字和自由项下方的动作行，都不进指纹。
 	// 勾着但没打字的自由项不进答案，不算勾上。
