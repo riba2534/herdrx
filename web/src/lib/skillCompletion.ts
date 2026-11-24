@@ -87,7 +87,8 @@ export function skillsNote(result: PaneSkillsResult): string {
     case undefined:
     case '':
       if (!result.skills.length) return '发出第一条消息后才能列出 skill'
-      return result.stale ? '列表可能不全' : ''
+      if (result.manual === 'unsupported_agent') return '这台主机的受控端版本较旧，列不出只能手动调用的 skill；在远程主机执行 herdrx update 升级后即可补全。'
+      return result.stale || result.manual ? '列表可能不全' : ''
     case 'unsupported_transport':
       return '当前接入方式读不到 skill 列表，可打开终端输入 / 查看。'
     case 'session_unavailable':

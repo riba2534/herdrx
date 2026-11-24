@@ -26,6 +26,7 @@ const SKILLS = [
   { name: 'release-notes', description: '按提交记录整理发布说明' },
   { name: 'review-notes', description: '汇总评审意见' },
   ...Array.from({ length: 12 }, (_, i) => ({ name: `sample-${String(i + 1).padStart(2, '0')}`, description: `合成的第 ${i + 1} 个示例` })),
+  { name: 'manual-draft', manual: true },
 ]
 const snapshot = {
   protocol: 1, version: 'test', focused_workspace_id: 'w1', focused_tab_id: 't1', focused_pane_id: 'p1',
@@ -180,13 +181,15 @@ try {
         assert.deepEqual(f.skills, [CANDIDATE], 'skill 列表没有带上对话视图拿着的会话令牌')
         const opened = await geometry(f.page)
         assertPlaced(opened, `${name} 电脑`)
-        assert.ok(opened.scrolls, '15 项的列表没有出滚动条，测不到滚进可见区')
+        assert.ok(opened.scrolls, `${SKILLS.length} 项的列表没有出滚动条，测不到滚进可见区`)
         await screenshot(f.page, `${name}-skill-desktop`)
 
         // 从第一项往上绕到最后一项，选中项要滚进可见区。
         await box.press('ArrowUp')
         await expect.poll(() => selectedName(chat)).toBe(`/${SKILLS.at(-1).name}`)
         assert.ok(await selectedInView(chat), '方向键选中的项没有滚进可见区')
+        await expect(listbox(chat).locator('[aria-selected=true] .skill-completion-manual')).toHaveText('手动调用')
+        await expect(listbox(chat).locator('.skill-completion-manual')).toHaveCount(1)
         await box.press('ArrowDown')
         await expect.poll(() => selectedName(chat)).toBe(`/${SKILLS[0].name}`)
 
@@ -241,6 +244,16 @@ try {
         assertPlaced(opened, `${name} 390`)
         assert.ok(opened.option.height >= 44, `${name} 390：补全项小于 44px 触控目标（${opened.option.height}）`)
         await screenshot(f.page, `${name}-skill-phone`)
+        // 窄屏下「手动调用」标记不能被挤出选项。
+        const manual = listbox(chat).getByRole('option', { name: /manual-draft/ })
+        await manual.scrollIntoViewIfNeeded()
+        const fits = await manual.evaluate((option) => {
+          const box = option.getBoundingClientRect()
+          const label = option.querySelector('.skill-completion-manual').getBoundingClientRect()
+          return label.width > 0 && label.left >= box.left && label.right <= box.right + 1
+        })
+        assert.ok(fits, `${name} 390：「手动调用」标记超出了选项`)
+        await screenshot(f.page, `${name}-skill-phone-manual`)
 
         await listbox(chat).getByRole('option', { name: /review-notes/ }).tap()
         await expect(box).toHaveValue('/review-notes ')

@@ -703,6 +703,20 @@ describe('Composer skill completion', () => {
     expect(screen.queryByText('列表可能不全')).not.toBeInTheDocument()
   })
 
+  it('labels skills filled in from the skills directories as manual-only, and fills them the same way', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [...listed.skills, { name: 'manual-beta', manual: true }] })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/' } })
+    await screen.findByRole('listbox')
+    const options = screen.getAllByRole('option')
+    expect(options.map((option) => option.textContent?.includes('手动调用'))).toEqual([false, false, false, true])
+    expect(document.querySelector('.skill-completion-note')).toBeNull()
+    fireEvent.change(box, { target: { value: '/man' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(box).toHaveValue('/manual-beta ')
+  })
+
   it('does nothing without a skill target', async () => {
     const prompt = mockPrompt()
     const fetchSkills = vi.spyOn(api, 'paneSkills')

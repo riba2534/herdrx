@@ -69,6 +69,13 @@
   font-size: 12px;
 }
 
+.skill-completion-manual {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .skill-completion-note {
   flex: 0 0 auto;
   margin: 0;

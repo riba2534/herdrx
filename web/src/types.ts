@@ -230,8 +230,10 @@ export type PaneMultiAnswer = { fingerprint: string; base: { checked: number[]; 
 // transcript, for completing "/" in the chat composer. reason is a ChatReason when they cannot be read;
 // no reason and no skills means the session has not written its list yet (before the first message).
 // stale: the last full list was too far from the end of the transcript, so this one may be incomplete.
-export type PaneSkill = { name: string; description?: string }
-export type PaneSkillsResult = { skills: PaneSkill[]; reason?: string; stale?: boolean }
+/** manual：会话记录的清单里没有、按远程主机的 skills 目录补上的，只能手动调用，没有说明。 */
+export type PaneSkill = { name: string; description?: string; manual?: boolean }
+/** manual：skills 目录没列成的原因（取值同目录列表的 reason），这时只能手动调用的 skill 可能没补全。 */
+export type PaneSkillsResult = { skills: PaneSkill[]; reason?: string; stale?: boolean; manual?: string }
 
 // Claude launchers discovered on the remote host (GET /api/hosts/{id}/launchers).
 // Only alias names and three flags leave the host: alias bodies carry gateway

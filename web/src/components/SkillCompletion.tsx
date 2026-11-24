@@ -100,6 +100,7 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
     {listed && <ul id={listID} role="listbox" aria-label="skill 补全" className="skill-completion-list">
       {options.map((skill, index) => <li key={skill.name} id={optionID(index)} role="option" aria-selected={index === selected} className="skill-completion-option" onClick={() => pick(skill)}>
         <code className="skill-completion-name">/{skill.name}</code>
+        {skill.manual && <span className="skill-completion-manual">手动调用</span>}
         {skill.description && <span className="skill-completion-description">{skill.description}</span>}
       </li>)}
     </ul>}
