@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type MouseEventHandler, type ReactNode } from 'react'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HibernationStatus, Pane, SeenRounds, Snapshot } from '../types'
@@ -61,7 +61,7 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))}>{props.headerControls}</div>,
+  TerminalPane: (props: { pane: Pane; active: boolean; viewMode: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
   ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant}>
@@ -151,7 +151,7 @@ describe('Web UI mode', () => {
     expect(within(within(sessions).getByRole('region', { name: '终端' })).getByRole('button', { name: /^构建\s*alpha$/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Claude 会话，点击重命名' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
-    for (const name of ['新建', '本地输入框', '切换工作区或终端']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    for (const name of ['本地输入框', '切换工作区或终端']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     // 模式开关和 Shell 模式一样放在主机栏，侧栏底部只留快捷键和设置。
     expect(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web UI 模式/ })).toBeChecked()
     expect(screen.queryByRole('button', { name: 'Shell 工作台' })).not.toBeInTheDocument()
@@ -309,6 +309,53 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '调整终端字号' }))
     dialog = screen.getByRole('dialog', { name: '工作台设置' })
     expect(group()).toHaveAttribute('open')
+  })
+
+  it('gives the in-place terminal on a computer the local input box and the terminal menu without split or view items', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    expect(screen.queryByRole('button', { name: '本地输入框' })).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '本地输入框' }))
+    expect(screen.getByRole('button', { name: '本地输入框' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument()
+
+    fireEvent.contextMenu(screen.getByTestId('terminal-pane-p1'))
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['复制', '粘贴', '全选', '清除选区', '搜索', '重命名终端', '清除终端名称', '将右键发送给终端（Shift+右键仍打开本菜单）', '关闭终端'])
+  })
+
+  it('creates a terminal from the sidebar new menu or a workspace menu and opens it in place', async () => {
+    call.mockImplementation(async (method: string) => method === 'tab.create' ? { tab: { tab_id: 't2', workspace_id: 'w1', label: '2', number: 2, pane_count: 1, agent_status: 'unknown', focused: false }, root_pane: pane('p3', 't2') } : {})
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: '新建' }))
+    const menu = screen.getByRole('menu', { name: '新建菜单' })
+    await within(menu).findByRole('menuitem', { name: /Claude Code/ })
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['终端Ctrl+B C', 'Claude Code1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /终端/ }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
+    publish({ ...snapshot, tabs: [...snapshot.tabs, { tab_id: 't2', workspace_id: 'w1', label: '2', number: 2, pane_count: 1, agent_status: 'unknown', focused: false }], panes: [...snapshot.panes, pane('p3', 't2', { cwd: '/srv/app' })], layouts: [...snapshot.layouts, layout('t2', ['p3'])] })
+    expect(await screen.findByTestId('terminal-pane-p3')).toHaveAttribute('data-active', 'true')
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+
+    call.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'alpha 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在此工作区新建终端' }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
+  })
+
+  it('offers a new terminal and the terminal display settings from the phone session menu', async () => {
+    phone()
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: '会话操作' }))
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('menuitem', { name: '在此工作区新建终端' })).toBeEnabled()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '工作台设置' }))
+    const dialog = await screen.findByRole('dialog', { name: '工作台设置' })
+    expect(within(dialog).getByText('终端显示').closest('details')).toContainElement(within(dialog).getByLabelText('终端主题'))
   })
 
   it('renames a session from its title and closes it only after confirmation', async () => {

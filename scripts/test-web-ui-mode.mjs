@@ -331,6 +331,15 @@ async function desktop(browser, name) {
     await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
     await expectFits(page, `${name} desktop in-place terminal`)
     await screenshot(page, `${name}-desktop-1280-ui-light-terminal`)
+    // 电脑上的原地终端也有本地输入框：排在终端下面，不盖住终端。
+    await page.getByRole('main').getByRole('button', { name: '本地输入框' }).click()
+    await expect(page.getByRole('region', { name: '本地输入' })).toBeVisible()
+    const terminalBox = await page.locator('.console-terminal').boundingBox()
+    const dockBox = await page.locator('.workbench-dock').boundingBox()
+    assert.ok(terminalBox.y + terminalBox.height <= dockBox.y + 1, `${name}: the local input must sit below the in-place terminal`)
+    await expectFits(page, `${name} desktop in-place terminal with the local input`)
+    await screenshot(page, `${name}-desktop-1280-ui-light-terminal-input`)
+    await page.getByRole('main').getByRole('button', { name: '本地输入框' }).click()
     await page.getByRole('button', { name: '对话', exact: true }).click()
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
     assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'ui')
@@ -342,7 +351,7 @@ async function desktop(browser, name) {
     await page.keyboard.press('Escape')
 
     // 新建会话：输入框优先，列出启动器与开关，提交一次，就绪后首条消息只发一次。
-    await page.locator('.session-new').click()
+    await page.getByRole('button', { name: '新建会话', exact: true }).click()
     const page2 = composer(page)
     const xcc = page2.getByRole('radio', { name: /xcc/ })
     await expect(xcc).toHaveAttribute('aria-checked', 'true')
@@ -380,7 +389,7 @@ async function desktop(browser, name) {
     await sessionList(page).getByRole('button', { name: /^构建\s*example$/ }).click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
     await screenshot(page, `${name}-desktop-1280-ui-dark-screen`)
-    await page.locator('.session-new').click()
+    await page.getByRole('button', { name: '新建会话', exact: true }).click()
     await expect(composer(page).getByRole('radio', { name: /xcc/ })).toBeVisible()
     await expectFits(page, `${name} desktop dark new session`)
     await screenshot(page, `${name}-desktop-1280-new-session-dark`)
