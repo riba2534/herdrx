@@ -214,7 +214,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     if (next) void writeChatCopy(next)
   }, [])
 
-  // 实时记录变了就记下，停 10 秒再写；转入后台、关闭页面或换 pane 时立即写。
+  // 实时记录变了就记下，停 10 秒再写；转入后台或切到别的对话时立即写（pagehide 里的 IndexedDB 写入在 Chromium、WebKit 不落盘）。
   useEffect(() => {
     if (state.session === undefined || !state.sessionID || !state.messages.length) return
     copyPendingRef.current = { login: currentSessionID(), hostID, pane: { pane_id: paneID, agent: pane.agent, cwd: pane.cwd }, sessionID: state.sessionID, records: state.messages }
@@ -224,10 +224,8 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
 
   useEffect(() => {
     const onHidden = () => { if (document.visibilityState === 'hidden') flushCopy() }
-    window.addEventListener('pagehide', flushCopy)
     document.addEventListener('visibilitychange', onHidden)
     return () => {
-      window.removeEventListener('pagehide', flushCopy)
       document.removeEventListener('visibilitychange', onHidden)
       flushCopy()
     }

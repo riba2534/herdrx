@@ -11,7 +11,7 @@ export const CHAT_COPY_SCHEMA = 1
 const MAX_RECORDS = STRUCTURED_CHAT_DEFAULT_PAGE
 const MAX_BYTES = STRUCTURED_CHAT_INITIAL_WINDOW_BYTES
 const MAX_COPIES = 50
-// 防抖：Claude 一直在输出时不频繁写盘，转入后台或关闭页面时另外立即写。
+// 防抖：Claude 一直在输出时不频繁写盘，转入后台或切到别的对话时另外立即写。
 export const CHAT_COPY_WRITE_DELAY_MS = 10_000
 
 export type ChatOfflineCopy = {

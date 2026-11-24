@@ -1376,10 +1376,9 @@ describe('offline copy', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
       expect(writeChatCopy).toHaveBeenCalledTimes(1)
       expect(writeChatCopy).toHaveBeenCalledWith({ login: 'login-session', hostID: 'host', pane: { pane_id: 'p1', agent: 'claude', cwd: '/home/user/project' }, sessionID: 'aaaa1111bbbb', records })
-      // 之后没有新记录就不再写；关页面时也没有待写的。
-      window.dispatchEvent(new Event('pagehide'))
-      expect(writeChatCopy).toHaveBeenCalledTimes(1)
+      // 之后没有新记录就不再写；切到别的对话时也没有待写的。
       view.unmount()
+      expect(writeChatCopy).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
     }
