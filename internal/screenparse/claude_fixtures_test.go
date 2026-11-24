@@ -49,6 +49,14 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 		{"question-multi-submit", KindReview, "Ready to submit your answers?", []string{
 			"←  ☒ 测试框架  ☒ 类型注解  ✔ Submit  →", "Review your answers", "● 测试框架用 pytest 还是 unittest？", "→ pytest", "● 要不要加类型注解？", "→ 要",
 		}, []Option{{1, "Submit answers", true, ""}, {2, "Cancel", false, ""}}, true, false},
+		// Claude Code 2.1.331 本机录制，只留对话框区域：确认页末尾没有“Ready to submit your answers?”，
+		// 有题没答时的提示也换了文案。
+		{"question-multi-submit-v331", KindReview, reviewHeading, []string{
+			"←  ☒ 语言  ☒ 平台  ✔ Submit  →", "● 主要用哪种语言？", "→ Rust", "● 要支持哪些平台？", "→ Linux, Windows, BSD",
+		}, []Option{{1, "Submit answers", true, ""}, {2, "Cancel", false, ""}}, true, false},
+		{"question-multi-submit-v331-unanswered", KindReview, reviewHeading, []string{
+			"←  ☐ 颜色  ☒ 尺寸  ✔ Submit  →", "⚠ Some questions are unanswered", "● 选哪个尺寸？", "→ L",
+		}, []Option{{1, "Submit answers", true, ""}, {2, "Cancel", false, ""}}, true, false},
 		{"question-typesomething", KindQuestion, "输出格式用 json 还是 yaml？", []string{"☐ 输出格式"}, []Option{
 			{1, "json", false, "输出格式用 JSON"}, {2, "yaml", false, "输出格式用 YAML"}, {3, "Type something.", true, ""}, {4, "Chat about this", false, ""},
 		}, true, true},
@@ -119,7 +127,7 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 // 提问框的 header 是标签行里带背景色的那一项；确认页高亮的是“✔ Submit”，没有 header。纯文本
 // 画面认不出高亮，header 为空（指纹一致已在上面的用例里比过）。
 func TestClaudeQuestionHeader(t *testing.T) {
-	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-typesomething": "输出格式", "question-typed": "输出格式", "question-wrapped": "周末安排", "question-emoji": "图标"} {
+	for name, want := range map[string]string{"question-multi": "测试框架", "question-multi-step2": "类型注解", "question-multi-submit": "", "question-multi-submit-v331": "", "question-typesomething": "输出格式", "question-typed": "输出格式", "question-wrapped": "周末安排", "question-emoji": "图标"} {
 		t.Run(name, func(t *testing.T) {
 			text := fixture(t, name)
 			if dialog := ParseDialog(text); dialog == nil || dialog.Header != want {
@@ -133,6 +141,18 @@ func TestClaudeQuestionHeader(t *testing.T) {
 	encoded, _ := json.Marshal(ParseDialog(fixture(t, "question-multi")))
 	if !strings.Contains(string(encoded), `"header":"测试框架"`) {
 		t.Fatalf("json=%s", encoded)
+	}
+}
+
+// 确认页里自己填的回答带问号，也不会被当成标题。
+func TestReviewAnswerWithAQuestionMarkIsNotTheTitle(t *testing.T) {
+	text := Plain(fixture(t, "question-multi-submit-v331"))
+	if !strings.Contains(text, "→ Linux, Windows, BSD") {
+		t.Fatal("answer not on the screen")
+	}
+	dialog := ParseDialog(strings.Replace(text, "→ Linux, Windows, BSD", "→ 还没想好？", 1))
+	if dialog == nil || dialog.Kind != KindReview || dialog.Title != reviewHeading || !slices.Contains(dialog.Lines, "→ 还没想好？") {
+		t.Fatalf("dialog=%+v", dialog)
 	}
 }
 

@@ -733,6 +733,11 @@ func joinLabel(head, tail string) string {
 	return head + " " + tail
 }
 
+// 多题提问确认页的固定文案，以及它逐题列出的 `● 问题`、`→ 回答` 行。
+const reviewHeading = "Review your answers"
+
+var reviewItem = regexp.MustCompile(`^[●→] `)
+
 // build 补上选项上方的说明：一直往上到对话框顶边（横线或边框）为止；找不到顶边时
 // 只取紧挨着选项的那一段，免得把上方 Agent 的回复当成说明。
 func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog {
@@ -774,10 +779,15 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 		previous = line
 	}
 	dialog := &Dialog{Numbered: numbered, Lines: []string{}}
-	// 标题取最后一行问句（信任目录提示末尾是“Security guide”链接），其余作说明行。
+	// 标题取最后一行问句（信任目录提示末尾是“Security guide”链接），其余作说明行。确认页逐题列出的
+	// 问题和回答不算：Claude Code 2.1.331 的确认页末尾没有“Ready to submit your answers?”，标题是
+	// “Review your answers”。
 	question := -1
 	for i := len(context) - 1; i >= 0; i-- {
-		if strings.ContainsAny(context[i], "?？") {
+		if reviewItem.MatchString(context[i]) {
+			continue
+		}
+		if strings.ContainsAny(context[i], "?？") || context[i] == reviewHeading {
 			question = i
 			break
 		}
@@ -836,7 +846,7 @@ func (d *Dialog) classify(plan bool) *Dialog {
 		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) || (!d.Multiple && free.Description == "") {
 			d.FreeIndex = free.Index
 		}
-	case d.Numbered && last == 1 && d.Options[0].Label == "Submit answers" && d.Options[1].Label == "Cancel" && slices.Contains(d.Lines, "Review your answers"):
+	case d.Numbered && last == 1 && d.Options[0].Label == "Submit answers" && d.Options[1].Label == "Cancel" && (d.Title == reviewHeading || slices.Contains(d.Lines, reviewHeading)):
 		d.Kind = KindReview
 	case !d.Numbered && slices.ContainsFunc(d.Options, func(option Option) bool { return option.Label == "Yes, I trust this folder" }):
 		d.Kind = KindTrust
