@@ -15,7 +15,11 @@
 // back button and a menu sheet, and starts new sessions from the list; a
 // question card taller than its limit scrolls inside the card on a phone; the
 // phone chat view shows the question card in place of its input, without the
-// floating dialog card; desktop 1280 and phone 390 widths have no horizontal
+// floating dialog card; a two-page multi-select question is answered from the
+// card on desktop and phone (ticks and free text stay a local draft, one press
+// per page, the review page submits), a terminal change refreshes the card
+// without pressing, and a half-pressed answer offers the terminal instead of
+// pressing again; desktop 1280 and phone 390 widths have no horizontal
 // overflow and single-line buttons.
 //
 //   HERDRX_UI_MODE_ARTIFACTS=/tmp/ui-mode node scripts/test-web-ui-mode.mjs   # with screenshots
@@ -49,6 +53,58 @@ const QUESTION_DIALOG = { fingerprint: 'fp-q1', kind: 'question', title: QUESTIO
   { index: 5, label: 'Type something.', selected: false },
   { index: 6, label: 'Chat about this', selected: false },
 ], free_index: 5, chat_index: 6 }
+// 两道合成的多选题：第一页的动作行是 Next，第二页是 Submit，答完停在确认页。
+const MULTI = [
+  { question: '提交前要跑哪些检查？', header: '检查项', multiSelect: true, options: [
+    { label: '类型检查', description: '运行 tsc，不生成产物。' },
+    { label: '单元测试', description: '运行 vitest，最多两个进程。' },
+    { label: '代码格式', description: '只检查格式，不改文件。' },
+  ] },
+  { question: '要在哪些浏览器里验收？', header: '浏览器', multiSelect: true, options: [
+    { label: 'Chromium', description: '默认的引擎。' },
+    { label: 'WebKit', description: '和手机上的 Safari 是同一个内核。' },
+  ] },
+]
+const MULTI_ASKED = [...QA, { id: 'a3', role: 'assistant', at: '2026-11-02T05:00:03.000Z', blocks: [{ type: 'tool-call', call_id: 'toolu_m1', name: 'AskUserQuestion', input: { questions: MULTI } }] }]
+const MULTI_DONE = { id: 't3', role: 'tool', at: '2026-11-02T05:00:09.000Z', blocks: [{ type: 'tool-result', call_id: 'toolu_m1', output: '已提交回答', is_error: false }] }
+const multiState = () => ({ at: 0, checked: [], text: '', picked: [], posts: [], submitted: false, beforePress: null, stall: false })
+// 假终端上的多选页：勾选和自由项的字是终端当前的状态，指纹只随页变；打了字的自由项显示成那段字。
+function multiDialog(multi) {
+  if (multi.submitted) return null
+  if (multi.at === MULTI.length) return { fingerprint: 'fp-review', kind: 'review', title: 'Ready to submit your answers?', lines: ['Review your answers', ...MULTI.flatMap((question, index) => [`● ${question.question}`, `→ ${multi.picked[index]}`])], options: [
+    { index: 1, label: 'Submit answers', selected: true },
+    { index: 2, label: 'Cancel', selected: false },
+  ] }
+  const question = MULTI[multi.at]
+  const free = question.options.length + 1
+  return { fingerprint: `fp-m${multi.at + 1}`, kind: 'question', title: question.question, lines: [`←  ${MULTI.map((item, index) => `${index < multi.at ? '☒' : '☐'} ${item.header}`).join('  ')}  ✔ Submit  →`], options: [
+    ...question.options.map((option, index) => ({ index: index + 1, label: option.label, selected: index === 0 })),
+    { index: free, label: multi.text || 'Type something', selected: false },
+    { index: free + 1, label: 'Chat about this', selected: false },
+  ], free_index: free, chat_index: free + 1, multiple: true, checked: multi.checked, free_text: multi.text, action: { label: multi.at === MULTI.length - 1 ? 'Submit' : 'Next', selected: false } }
+}
+// 和真实服务端一样先重新读屏：卡片读到的指纹、勾选或字和终端对不上就什么都不按。
+function answerMulti(multi, body) {
+  multi.posts.push(body)
+  multi.beforePress?.()
+  multi.beforePress = null
+  const shown = multiDialog(multi)
+  if (shown?.fingerprint !== body.fingerprint) return [409, { code: 'dialog_changed', error: '对话框已变化，请重新选择' }]
+  if (body.base.free_text !== multi.text || String(body.base.checked) !== String(multi.checked)) return [409, { code: 'dialog_changed', error: '终端里的勾选或文字变了，这次什么都没有按。卡片已按终端刷新，请核对后重新提交' }]
+  if (body.then === 'chat') {
+    multi.submitted = true
+    return [200, { ok: true }]
+  }
+  const question = MULTI[multi.at]
+  if (multi.stall) {
+    // 第一下按好了，第二下之后终端没跟上：按好的留在终端上，剩下的不按。
+    multi.checked = body.checked.slice(0, 1)
+    return [409, { code: 'answer_partial', error: `已经确认按好的：勾选 ${body.checked[0]}。勾选 ${body.checked[1]} 之后终端画面和预期不一致，剩下的没有按。请打开终端查看后接着处理`, done: [`勾选 ${body.checked[0]}`] }]
+  }
+  multi.picked.push([...body.checked.filter((index) => index <= question.options.length).map((index) => question.options[index - 1].label), ...(body.free_text ? [body.free_text] : [])].join(', '))
+  Object.assign(multi, { at: multi.at + 1, checked: [], text: '' })
+  return [200, { ok: true }]
+}
 const LAUNCHERS = { supported: true, launchers: [
   { name: 'cc', bypass: false, fullscreen: false, teammate: false },
   { name: 'xcc', bypass: true, fullscreen: true, teammate: true },
@@ -112,12 +168,20 @@ const server = createServer(async (req, res) => {
   if (req.method === 'POST' && path === `/api/hosts/${HOST}/sessions`) return sendJSON(res, 200, await state.onSession(await readBody(req)))
   if (path === '/api/agents') return sendJSON(res, 200, overviewOf(state.snapshot))
   if (req.method === 'POST' && /^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog\/answer$/.test(path)) {
-    state.answers.push((await readBody(req)).option_index)
+    const index = (await readBody(req)).option_index
+    state.answers.push(index)
+    // 确认页选「Submit answers」后对话框消失。
+    if (state.multi?.at === MULTI.length && index === 1) state.multi.submitted = true
     return sendJSON(res, 200, { ok: true })
   }
-  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: state.question ? QUESTION_DIALOG : null, input_ready: true })
+  if (req.method === 'POST' && /^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog\/multi$/.test(path)) return sendJSON(res, ...answerMulti(state.multi, await readBody(req)))
+  if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/dialog$/.test(path)) return sendJSON(res, 200, { dialog: state.multi ? multiDialog(state.multi) : state.question ? QUESTION_DIALOG : null, input_ready: true })
   if (/^\/api\/hosts\/[^/]+\/panes\/[^/]+\/transcript$/.test(path)) {
-    return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages: url.searchParams.get('cursor') ? [] : state.question ? ASKED : QA, next_cursor: 'c1', has_more: false })
+    const cursor = url.searchParams.get('cursor')
+    // 多选题提交后，下一次增量读到 Claude 写下的结果。
+    const done = cursor === 'c1' && state.multi?.submitted
+    const messages = cursor ? done ? [MULTI_DONE] : [] : state.multi ? MULTI_ASKED : state.question ? ASKED : QA
+    return sendJSON(res, 200, { supported: true, agent: 'claude', session_id: SESSION, binding: 'verified', session: 'candidate-p1', messages, next_cursor: done || cursor === 'c2' ? 'c2' : 'c1', has_more: false })
   }
   const json = path === '/api/bootstrap/status' ? { required: false } : path === '/api/me' ? { user: { id: 'ui-user', email: 'ui@example.test', display_name: 'UI', role: 'admin' }, csrf_token: 'ui-fixture', session_id: 'ui-session' } : path === '/api/me/workbench-session' ? { session: null } : path === '/api/hosts/' ? { hosts: [host] } : path === `/api/hosts/${HOST}/` ? { host } : null
   if (json) return sendJSON(res, 200, json)
@@ -131,7 +195,7 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
 
-async function fixture(browser, options, { appearance, launchers = LAUNCHERS, path = `/h/${HOST}`, question = false } = {}) {
+async function fixture(browser, options, { appearance, launchers = LAUNCHERS, path = `/h/${HOST}`, question = false, multi = false } = {}) {
   const context = await browser.newContext(options)
   if (appearance) await context.addInitScript((value) => localStorage.setItem('herdrx.workbench-appearance.v1', value), appearance)
   const page = await context.newPage()
@@ -144,6 +208,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     launcherReads: 0,
     agentReads: 0,
     question,
+    multi: multi ? multiState() : null,
     answers: [],
     onPrompt: async (paneID, body) => { prompts.push({ pane: paneID, ...body }); return { delivered: 'sent' } },
     onSession: async (body) => {
@@ -191,7 +256,7 @@ async function fixture(browser, options, { appearance, launchers = LAUNCHERS, pa
     })
   })
   await page.goto(`${base}${path}`)
-  return { context, page, messages, errors, prompts, sessions, push, conn, answers: state.answers }
+  return { context, page, messages, errors, prompts, sessions, push, conn, answers: state.answers, multi: state.multi }
 }
 
 async function withFixture(browser, options, settings, body) {
@@ -244,6 +309,73 @@ async function expectFits(page, label) {
 const calls = (messages) => messages.filter((message) => message.t === 'call')
 const sessionList = (page) => page.getByRole('navigation', { name: '会话' })
 const composer = (page) => page.getByRole('region', { name: '新建会话' })
+const multiCard = (page) => page.getByRole('group', { name: /^Claude 在问/ })
+const tick = (card, label) => card.getByRole('checkbox', { name: new RegExp(`^${label}`) })
+function blockClaude(push) {
+  const snapshot = initialSnapshot()
+  push({ ...snapshot, panes: snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, agent_status: 'blocked' } : item) })
+}
+
+// 两页多选题在卡片里答完：勾选和填字只改卡片里的草稿，主按钮一次按好并翻页，最后在确认页提交。
+async function answerMultiInCard({ page, push, answers, multi }, label, shot) {
+  blockClaude(push)
+  const card = multiCard(page)
+  await expect(card).toHaveAccessibleName('Claude 在问：提交前要跑哪些检查？')
+  for (const text of ['可多选', '第 1/2 题', '这题还没选', '运行 tsc，不生成产物。']) await expect(card).toContainText(text)
+  await expect(page.getByRole('textbox', { name: '对话输入内容' })).toHaveCount(0)
+  await tick(card, '类型检查').check()
+  await tick(card, '单元测试').check()
+  await expect(card).not.toContainText('这题还没选')
+  await expectFits(page, `${label} multi-select first page`)
+  await screenshot(page, `${shot}-multi-next`)
+  // 终端里有人勾了「代码格式」：卡片里的草稿作废，按终端刷新，什么都不按。
+  multi.checked = [3]
+  await expect(card.getByText('终端里的勾选有变化，卡片已按终端刷新')).toBeVisible()
+  await expect(tick(card, '代码格式')).toBeChecked()
+  await expect(tick(card, '类型检查')).not.toBeChecked()
+  assert.equal(multi.posts.length, 0, `${label}: ticking in the card must not press anything`)
+  await tick(card, '代码格式').uncheck()
+  await tick(card, '类型检查').check()
+  await tick(card, '单元测试').check()
+  await card.getByRole('button', { name: '下一题' }).click()
+  await expect(card).toHaveAccessibleName('Claude 在问：要在哪些浏览器里验收？')
+  await expect(card).toContainText('第 2/2 题')
+  assert.deepEqual(multi.posts[0], { fingerprint: 'fp-m1', base: { checked: [3], free_text: '' }, checked: [1, 2], free_text: '', then: 'advance' })
+
+  // 卡片读屏之后、按键之前终端里勾了 Chromium：服务端什么都不按，卡片按终端刷新。
+  multi.beforePress = () => { multi.checked = [1] }
+  await tick(card, 'WebKit').check()
+  await card.getByRole('button', { name: '去确认' }).click()
+  await expect(card.getByText(/终端里的勾选或文字变了/)).toBeVisible()
+  await expect(tick(card, 'Chromium')).toBeChecked()
+  await expect(tick(card, 'WebKit')).not.toBeChecked()
+  await expect(card.getByRole('button', { name: '打开终端' })).toHaveCount(0)
+  await tick(card, 'Chromium').uncheck()
+  await tick(card, 'WebKit').check()
+  // 中文和中间的空格原样进终端，首尾空白去掉。
+  await card.getByRole('textbox', { name: '自己填写答案' }).fill('  只在 手机上看 ')
+  await expect(card.getByRole('checkbox', { name: '勾选自己填写答案' })).toBeChecked()
+  await expectFits(page, `${label} multi-select last page`)
+  await screenshot(page, `${shot}-multi-submit`)
+  await card.getByRole('button', { name: '去确认' }).click()
+  const review = page.getByRole('group', { name: '确认你的回答' })
+  await expect(review).toContainText('类型检查, 单元测试')
+  await expect(review).toContainText('WebKit, 只在 手机上看')
+  assert.deepEqual(multi.posts.slice(1), [
+    { fingerprint: 'fp-m2', base: { checked: [], free_text: '' }, checked: [2], free_text: '', then: 'advance' },
+    { fingerprint: 'fp-m2', base: { checked: [1], free_text: '' }, checked: [2, 3], free_text: '只在 手机上看', then: 'advance' },
+  ])
+  await expectFits(page, `${label} multi-select review`)
+  await screenshot(page, `${shot}-multi-review`)
+  await review.getByRole('button', { name: /提交答案/ }).click()
+  await expect.poll(() => answers).toEqual([1])
+  await expect(review).toBeHidden()
+  // Claude 收到回答后继续：卡片换回输入框。
+  push(initialSnapshot())
+  await expect(page.getByRole('textbox', { name: '对话输入内容' })).toBeVisible()
+  await expect(page.getByRole('group', { name: /^Claude 在等你回答/ })).toHaveCount(0)
+  assert.equal(multi.posts.length, 3, `${label}: the review page is answered with one key, not another multi-select press`)
+}
 
 async function desktop(browser, name) {
   const viewport = { width: 1280, height: 800 }
@@ -389,6 +521,8 @@ async function desktop(browser, name) {
       await expect(page.getByText(/Codex 正在启动/)).toBeVisible()
     })
   }
+
+  await withFixture(browser, { viewport }, { path: `/h/${HOST}?pane=p1`, multi: true }, (f) => answerMultiInCard(f, `${name} desktop`, `${name}-desktop-1280`))
 }
 
 async function phone(browser, name) {
@@ -495,6 +629,29 @@ async function phone(browser, name) {
     await screenshot(page, `${name}-phone-390-question`)
     await last.click()
     await expect.poll(() => answers).toEqual([4])
+  })
+  await withFixture(browser, options, { path: `/h/${HOST}?pane=p1`, multi: true }, (f) => answerMultiInCard(f, `${name} phone`, `${name}-phone-390`))
+  // 多选题按到一半终端没跟上：卡片说明按好了哪些、按终端刷新，不重按，给出「打开终端」。
+  await withFixture(browser, options, { path: `/h/${HOST}?pane=p1`, multi: true }, async ({ page, push, multi }) => {
+    blockClaude(push)
+    const card = multiCard(page)
+    await tick(card, '类型检查').check()
+    await tick(card, '代码格式').check()
+    multi.stall = true
+    await card.getByRole('button', { name: '下一题' }).click()
+    await expect(card.getByText(/已经确认按好的：勾选 1/)).toBeVisible()
+    await expect(tick(card, '类型检查')).toBeChecked()
+    await expect(tick(card, '代码格式')).not.toBeChecked()
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 780 })
+      await expectFits(page, `${name} phone ${width} multi-select partial answer`)
+      await screenshot(page, `${name}-phone-${width}-multi-partial`)
+    }
+    // 读屏每 1.5 秒一次：等过两轮也没有再按。
+    await page.waitForTimeout(3_000)
+    assert.equal(multi.posts.length, 1, `${name}: a partial answer must not be pressed again`)
+    await card.getByRole('button', { name: '打开终端' }).click()
+    await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
   })
   // 旧受控端列不出启动器：退回可编辑的 claude，并说明怎么升级。
   await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] }, path: `/h/${HOST}?new=1` }, async ({ page, sessions }) => {
