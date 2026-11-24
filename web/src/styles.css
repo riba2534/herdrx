@@ -657,7 +657,8 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .workbench-short .composer.composer-compact .composer-mode-trigger,
 .workbench-short .composer.composer-compact .composer-send { min-height: 36px; height: 36px; max-height: 36px; }
 .workbench-short .composer.composer-compact .composer-input { padding-block: 6px; overflow: hidden; }
-.workbench-short:has(.keybar) .composer { display: none; }
+/* 正在编辑的输入框不藏：藏起来会失焦，手机键盘随之收起，视口变高又露出来，反复弹收。 */
+.workbench-short:has(.keybar) .composer:not(:focus-within) { display: none; }
 /* 矮视口下，对话输入框与 dock 一样锁成单行，把高度留给输出。 */
 .workbench-short .chat-compose .composer.composer-compact .composer-input,
 .workbench-short .chat-compose .composer.composer-compact .composer-send { min-height: 36px; height: 36px; max-height: 36px; }

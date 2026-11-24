@@ -826,6 +826,23 @@ try {
             const send = await f.page.getByRole('button', { name: '发送', exact: true }).boundingBox()
             assert.ok(composer.y + composer.height <= keybar.y + 1, 'composer covered the auxiliary keys')
             assert.ok(send.y + send.height <= height + 1 && send.x + send.width <= width + 1, 'send button was covered or overflowed')
+            // 辅助键栏开着时点本地输入框：键盘让视口变矮后，输入框仍要显示并保持焦点。
+            const composerInput = f.page.getByRole('textbox', { name: '本地输入内容' })
+            await composerInput.focus()
+            await f.page.evaluate(() => {
+              Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 360 })
+              window.visualViewport.dispatchEvent(new Event('resize'))
+            })
+            await expect(f.page.locator('.workbench')).toHaveClass(/workbench-short/)
+            await expect(composerInput).toBeVisible()
+            // WebKit drops focus from a hidden input only after a few hundred ms.
+            await f.page.waitForTimeout(600)
+            await expect(composerInput).toBeFocused()
+            const keys = await f.page.locator('.keybar').boundingBox()
+            const sendAbove = await f.page.getByRole('button', { name: '发送', exact: true }).boundingBox()
+            assert.ok(keys.y + keys.height <= 361 && sendAbove.y + sendAbove.height <= keys.y + 1, `local box or keys under the keyboard: ${JSON.stringify({ keys, sendAbove })}`)
+            await f.page.evaluate(() => { delete window.visualViewport.height; window.visualViewport.dispatchEvent(new Event('resize')) })
+            await composerInput.blur()
           }
           if (height >= 500) {
             await f.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
