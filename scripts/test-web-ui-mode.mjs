@@ -1,23 +1,22 @@
 #!/usr/bin/env node
-// Isolated browser regression for the workbench Web UI mode (the default) and
-// its switch to Web Shell. A fake website answers the HTTP API and the
-// workbench WebSocket the way the Go server does; it never connects to a real
-// Herdr host, pane, PTY or Claude.
+// Isolated browser regression for the workbench Web UI. A fake website answers
+// the HTTP API and the workbench WebSocket the way the Go server does; it never
+// connects to a real Herdr host, pane, PTY or Claude.
 //
-// Pins: the workbench opens in Web UI mode with sessions grouped by workspace
-// in the sidebar and no tab bar; a Claude pane shows the console chat view and
+// Pins: the workbench opens with sessions grouped by workspace in the sidebar
+// and no tab bar or mode switch; a Claude pane shows the console chat view and
 // another pane the read-only screen with a command line and "打开终端";
-// the title bar opens the session's terminal in place; switching modes keeps
-// the selected pane, sends no Herdr call and survives a reload; the new-session
-// page lists launchers with their flags (or falls back to an editable
-// `claude`), starts the session once and the first message is sent exactly once
-// after Claude turns idle; Shell keeps the tab bar's new menu; a phone starts on
-// the task list, opens a session with a back button and a menu sheet, and
-// starts new sessions from the list; a question card taller than its limit
-// scrolls inside the card on a phone; the phone Shell chat view shows the same
-// question card in place of its input, without the floating dialog card;
-// desktop 1280 and phone 390 widths have no horizontal overflow and single-line
-// buttons.
+// the title bar opens the session's terminal in place; the selected session
+// survives a reload and a narrow window with the sidebar closed; the
+// new-session page lists launchers with their flags (or falls back to an
+// editable `claude`), starts the session once and the first message is sent
+// exactly once after Claude turns idle; the sidebar's new menu lists the
+// installed agents; a phone starts on the task list, opens a session with a
+// back button and a menu sheet, and starts new sessions from the list; a
+// question card taller than its limit scrolls inside the card on a phone; the
+// phone chat view shows the question card in place of its input, without the
+// floating dialog card; desktop 1280 and phone 390 widths have no horizontal
+// overflow and single-line buttons.
 //
 //   HERDRX_UI_MODE_ARTIFACTS=/tmp/ui-mode node scripts/test-web-ui-mode.mjs   # with screenshots
 import assert from 'node:assert/strict'
@@ -216,7 +215,7 @@ async function expectFits(page, label) {
   const report = await page.evaluate(() => {
     const overflow = []
     if (document.documentElement.scrollWidth > window.innerWidth + 1) overflow.push(`document ${document.documentElement.scrollWidth}>${window.innerWidth}`)
-    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .session-sidebar, .task-page, .task-list, .mobile-topbar, .hostbar')) {
+    for (const element of document.querySelectorAll('.console-surface, .console-main, .console-screen, .console-command, .session-header, .new-session, .session-sidebar, .task-page, .task-list, .hostbar')) {
       const rect = element.getBoundingClientRect()
       // 收起的侧栏只是隐藏在 0 宽的列里。
       if (!rect.width || getComputedStyle(element).visibility === 'hidden') continue
@@ -224,7 +223,7 @@ async function expectFits(page, label) {
       if (element.scrollWidth > element.clientWidth + 1 && getComputedStyle(element).overflowX !== 'auto') overflow.push(`${element.className} scrolls ${element.scrollWidth}>${element.clientWidth}`)
     }
     const wrapped = []
-    for (const button of document.querySelectorAll('.console-surface button, .new-session button, .session-sidebar button, .task-page button, .context-menu button, .mode-switch button')) {
+    for (const button of document.querySelectorAll('.console-surface button, .new-session button, .session-sidebar button, .task-page button, .context-menu button')) {
       if (!button.getClientRects().length || getComputedStyle(button).visibility === 'hidden') continue
       // 每段文字自己的行框只能有一行（图标、状态点与文字基线不同，不放在一起比）。
       const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
@@ -242,7 +241,6 @@ async function expectFits(page, label) {
   assert.deepEqual(report.wrapped, [], `${label}: button text wrapped`)
 }
 
-const modeRadio = (page, mode) => page.getByRole('radio', { name: mode === 'ui' ? /Web UI 模式/ : /Web Shell 模式/ }).first()
 const calls = (messages) => messages.filter((message) => message.t === 'call')
 const sessionList = (page) => page.getByRole('navigation', { name: '会话' })
 const composer = (page) => page.getByRole('region', { name: '新建会话' })
@@ -257,9 +255,9 @@ async function desktop(browser, name) {
     await expect(sessionList(page).getByRole('region', { name: '终端' }).getByRole('button', { name: /^构建\s*example$/ })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Claude，点击重命名' })).toBeVisible()
     await expect(page.locator('.tabbar')).toHaveCount(0)
-    await expect(modeRadio(page, 'ui')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByRole('radiogroup', { name: '工作台模式' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Shell 工作台' })).toHaveCount(0)
-    assert.equal(await page.locator('.xterm').count(), 0, 'Web UI mode must not open terminals')
+    assert.equal(await page.locator('.xterm').count(), 0, 'the chat view must not open terminals')
     assert.equal(messages.filter((message) => message.t === 'terminal.open').length, 0)
     await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light')
     await expectFits(page, `${name} desktop chat`)
@@ -292,31 +290,10 @@ async function desktop(browser, name) {
     await expectFits(page, `${name} desktop screen`)
     await screenshot(page, `${name}-desktop-1280-ui-light-screen`)
 
-    // 主机栏的模式开关进 Shell：同一个 pane，不调用 Herdr；刷新后保持。开关在两种模式里位置和大小都不变。
-    const modeSwitchBox = async () => {
-      const box = await page.getByRole('radiogroup', { name: '工作台模式' }).boundingBox()
-      return box && Object.fromEntries(Object.entries(box).map(([key, value]) => [key, Math.round(value)]))
-    }
-    const uiSwitch = await modeSwitchBox()
-    const before = calls(messages).length
-    await modeRadio(page, 'shell').click()
-    await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
-    await expect(page.locator('.terminal-pane-active .terminal-title')).toContainText('构建')
-    assert.equal(calls(messages).length, before, 'switching modes must not call Herdr')
-    assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'shell')
-    assert.deepEqual(await modeSwitchBox(), uiSwitch, `${name}: the mode switch must not move between modes`)
-    await screenshot(page, `${name}-desktop-1280-shell-light`)
-    await page.reload()
-    await expect(modeRadio(page, 'shell')).toHaveAttribute('aria-checked', 'true')
-    await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
-    // 窄窗口收起侧栏：开关仍在两种模式的同一位置。
+    // 窄窗口收起侧栏，会话区不溢出。
     await page.setViewportSize({ width: 800, height: 800 })
     await page.getByRole('button', { name: '收起侧边栏' }).click()
-    const narrowSwitch = await modeSwitchBox()
-    await screenshot(page, `${name}-desktop-800-shell-sidebar-closed`)
-    await modeRadio(page, 'ui').click()
     await expect(page.getByRole('region', { name: '画面视图' })).toContainText('type mismatch')
-    assert.deepEqual(await modeSwitchBox(), narrowSwitch, `${name}: the mode switch must not move between modes in a narrow window`)
     await expectFits(page, `${name} desktop 800 sidebar closed`)
     await screenshot(page, `${name}-desktop-800-ui-sidebar-closed`)
     await page.setViewportSize(viewport)
@@ -326,7 +303,7 @@ async function desktop(browser, name) {
     await sessionList(page).getByRole('button', { name: /Claude/ }).first().click()
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
 
-    // 标题栏的「终端」就地打开这个会话的终端，再点回到对话，不切模式。
+    // 标题栏的「终端」就地打开这个会话的终端，再点回到对话。
     await page.getByRole('main').getByRole('button', { name: '终端', exact: true }).click()
     await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
     await expectFits(page, `${name} desktop in-place terminal`)
@@ -342,7 +319,6 @@ async function desktop(browser, name) {
     await page.getByRole('main').getByRole('button', { name: '本地输入框' }).click()
     await page.getByRole('button', { name: '对话', exact: true }).click()
     await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
-    assert.equal(await page.evaluate(() => localStorage.getItem('herdrx.workbench-mode.v1')), 'ui')
 
     // 会话的 ⋯ 菜单：重命名、打开终端、关闭。
     await sessionList(page).getByRole('button', { name: /^Claude 的操作$/ }).click()
@@ -395,10 +371,10 @@ async function desktop(browser, name) {
     await screenshot(page, `${name}-desktop-1280-new-session-dark`)
   })
 
-  // Shell 模式标签栏的「＋」：和 Herdr App 一样列出终端、已安装的 Agent（编号）、未安装的灰显，以及工作区操作。
+  // 侧栏的「＋」：和 Herdr App 一样列出终端、已安装的 Agent（编号）、未安装的灰显，以及工作区操作。
   for (const appearance of ['light', 'dark']) {
-    await withFixture(browser, { viewport }, { appearance, path: `/h/${HOST}?mode=shell` }, async ({ page, sessions }) => {
-      await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
+    await withFixture(browser, { viewport }, { appearance }, async ({ page, sessions }) => {
+      await expect(page.getByRole('region', { name: '对话视图' })).toBeVisible()
       await page.getByRole('button', { name: '新建', exact: true }).click()
       const menu = page.getByRole('menu', { name: '新建菜单' })
       await expect(menu.getByRole('menuitem', { name: /OpenCode/ })).toContainText('3')
@@ -437,7 +413,7 @@ async function phone(browser, name) {
       await expect(page.getByRole('banner', { name: '工作台导航' })).toHaveCount(0)
       await expectFits(page, `${name} phone ${appearance} chat`)
       await screenshot(page, `${name}-phone-390-ui-${appearance}-chat`)
-      // 标题栏的「终端」在手机上也就地打开终端，本地输入框和辅助键沿用 Shell 的手机布局；360 宽也放得下。
+      // 标题栏的「终端」在手机上也就地打开终端，带本地输入框和辅助键；360 宽也放得下。
       await page.getByRole('button', { name: '终端', exact: true }).click()
       await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
       await expect(page.getByRole('region', { name: '本地输入' })).toBeVisible()
@@ -488,78 +464,22 @@ async function phone(browser, name) {
       await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
     })
   }
-  // 手机 Shell：顶栏的任务入口占了原来设置按钮的 44px，设置从切换面板打开；视图开关只留滑块，
-  // 连接指示只在没连上时出现，宽度留给工作区名。
-  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell` }, async ({ page, push, conn }) => {
-    const topbar = page.getByRole('banner', { name: '工作台导航' })
-    const indicator = topbar.getByLabel(/^(连接中|已连接|连接受限|已断开)$/)
-    await expect(page.locator('.xterm-rows').first()).toContainText('Shell terminal')
-    const snapshot = initialSnapshot()
-    push({ ...snapshot, workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, label: '测试工作区' })) })
-    await expect(topbar.locator('.mobile-location strong')).toHaveText('测试工作区')
-    await expect(topbar.getByRole('radiogroup', { name: '工作台模式' })).toBeVisible()
-    assert.equal(await topbar.getByRole('button', { name: '工作台设置' }).count(), 0, `${name}: the phone Shell top bar has no settings button`)
-    const names = {}
-    for (const connected of [true, false]) {
-      conn(connected ? 'ready' : 'degraded')
-      await expect(indicator).toHaveCount(connected ? 0 : 1)
-      for (const width of [390, 360]) {
-        await page.setViewportSize({ width, height: 780 })
-        await expectFits(page, `${name} phone ${width} shell ${connected ? 'connected' : 'disconnected'}`)
-        assert.equal(Math.round((await topbar.getByRole('link', { name: '任务' }).boundingBox()).width), 44, `${name}: the task link must take the 44px of the settings button it replaces`)
-        assert.equal(Math.round((await topbar.getByRole('switch', { name: '对话视图' }).boundingBox()).width), 44, `${name}: the view switch must show no label at ${width}px`)
-        // 名字的宽度，以及省略号之前完整露出的字数。
-        names[`${width} ${connected}`] = await topbar.locator('.mobile-location strong').evaluate((node) => {
-          const box = node.getBoundingClientRect()
-          if (node.scrollWidth <= node.clientWidth) return { width: box.width, shown: node.textContent.length }
-          const probe = Object.assign(document.createElement('span'), { textContent: '…' })
-          probe.style.font = getComputedStyle(node).font
-          document.body.append(probe)
-          const limit = box.right - probe.getBoundingClientRect().width
-          probe.remove()
-          const range = document.createRange()
-          let shown = 0
-          for (; shown < node.firstChild.length; shown++) {
-            range.setStart(node.firstChild, shown)
-            range.setEnd(node.firstChild, shown + 1)
-            if (range.getBoundingClientRect().right > limit + 0.5) break
-          }
-          return { width: box.width, shown }
-        })
-        // 不比任务入口替换设置按钮之前窄。
-        assert.ok(names[`${width} ${connected}`].width >= 16, `${name}: the truncated workspace name must stay visible at ${width}px, got ${names[`${width} ${connected}`].width}px`)
-        await screenshot(page, `${name}-phone-${width}-shell${connected ? '' : '-disconnected'}`)
-      }
-    }
-    // 连接指示 21px，位置按钮里的状态点会跟着缩一点。
-    for (const width of [390, 360]) assert.ok(names[`${width} true`].width >= names[`${width} false`].width + 15,`${name}: the space of the hidden connection indicator must go to the workspace name at ${width}px`)
-    console.log(`${name}: phone Shell shows ${[390, 360].map((width) => `${names[`${width} true`].shown}/${names[`${width} false`].shown} at ${width}px`).join(', ')} of 测试工作区 (connected/disconnected)`)
-    conn('ready')
-    await expect(indicator).toHaveCount(0)
-    await topbar.getByRole('button', { name: '切换工作区或终端' }).click()
-    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
-    await expect(page.getByRole('dialog', { name: '工作台设置' })).toBeVisible()
-    await page.getByRole('button', { name: '关闭设置' }).click()
-    await topbar.getByRole('link', { name: '任务' }).click()
-    await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
-  })
-  // 手机 Shell 的对话视图：Claude 的提问用和 Web UI 同一张卡片顶替输入框，不再叠终端视图的浮层卡片。
-  await withFixture(browser, options, { path: `/h/${HOST}?mode=shell`, question: true }, async ({ page, push, answers }) => {
+  // 手机的对话视图：Claude 的提问用卡片顶替输入框，不再叠终端视图的浮层卡片。
+  await withFixture(browser, options, { path: `/h/${HOST}?pane=p1`, question: true }, async ({ page, push, answers }) => {
     const snapshot = initialSnapshot()
     push({ ...snapshot, panes: snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, agent_status: 'blocked' } : item) })
-    await expect(page.locator('.workbench-dialog-card')).toBeVisible()
-    await page.getByRole('banner', { name: '工作台导航' }).getByRole('switch', { name: '对话视图' }).click()
     const card = page.getByRole('group', { name: /^Claude 在问/ })
     await expect(card).toBeVisible()
     await expect(page.locator('.workbench-dialog-card')).toHaveCount(0)
     await expect(page.getByRole('textbox', { name: '对话输入内容' })).toHaveCount(0)
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 780 })
-      await expectFits(page, `${name} phone ${width} shell chat question`)
+      // 选项说明本来就会折行，这里只查横向溢出。
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name}: the page must not scroll sideways at ${width}px`)
       const box = await card.boundingBox()
-      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `${name}: the question card must fit the ${width}px Shell chat view, got ${Math.round(box.x)}..${Math.round(box.x + box.width)}`)
-      assert.ok(await page.locator('.chat-view').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `${name}: the Shell chat view must not scroll sideways at ${width}px`)
-      await screenshot(page, `${name}-phone-${width}-shell-chat-question`)
+      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, `${name}: the question card must fit the ${width}px chat view, got ${Math.round(box.x)}..${Math.round(box.x + box.width)}`)
+      assert.ok(await page.locator('.chat-view').evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `${name}: the chat view must not scroll sideways at ${width}px`)
+      await screenshot(page, `${name}-phone-${width}-chat-question`)
     }
     await card.getByRole('listitem').first().getByRole('button').click()
     await expect.poll(() => answers).toEqual([1])
@@ -608,7 +528,7 @@ try {
     try {
       await desktop(browser, name)
       await phone(browser, name)
-      console.log(`${name}: Web UI mode ok`)
+      console.log(`${name}: Web UI ok`)
     } finally { await browser.close() }
   }
 } finally {

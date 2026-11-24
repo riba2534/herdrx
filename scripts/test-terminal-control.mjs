@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createConnection, createServer } from 'node:net'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode } from './browser-controls.mjs'
+import { terminalURL } from './browser-controls.mjs'
 
 assert.ok(process.env.HERDRX_TEST_HERDR, 'HERDRX_TEST_HERDR must point to a verified real binary')
 const binary = resolve(process.argv[2] || 'bin/herdrx-server')
@@ -54,7 +54,6 @@ async function state() { return JSON.parse(await readFile(join(dir, 'state.json'
 const geometry = (value) => ({ cols: value.cols, rows: value.rows })
 const password = 'terminal-control-test-password'
 async function instrument(context) {
-  await enterShellMode(context)
   await context.addInitScript(() => {
     const NativeSocket = window.WebSocket
     window.__terminalWire = { sent: [], received: [], frames: [], socket: null }
@@ -150,7 +149,7 @@ while True:
     for (const page of [a, b]) page.on('pageerror', (error) => errors.push(error.message))
     const before = await state()
     for (const page of [a, b]) {
-      await page.goto(`${base}/h/${hostID}`)
+      await page.goto(terminalURL(base, hostID, paneID))
       await expect(page.locator('.terminal-pane[data-terminal-status="可输入"]')).toHaveCount(1)
       await expect(page.locator('.xterm-rows')).toContainText('真实终端')
       assert.equal((await messages(page, 'sent', 'terminal.control.acquire')).length, 0)

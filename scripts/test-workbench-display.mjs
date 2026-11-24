@@ -7,7 +7,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { chooseOption, enterShellMode } from './browser-controls.mjs'
+import { chooseOption, navigateInApp, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 // A busy machine can take longer than expect's default 5s to show the first frame.
@@ -44,7 +44,6 @@ const base = `http://127.0.0.1:${server.address().port}`
 async function fixture(browser, options, fixtureSnapshot = snapshot, storedDisplay = null) {
   fixtureSnapshot = structuredClone(fixtureSnapshot)
   const context = await browser.newContext(options)
-  await enterShellMode(context)
   const page = await context.newPage()
   const messages = [], errors = []
   let closePane
@@ -108,45 +107,6 @@ async function fixture(browser, options, fixtureSnapshot = snapshot, storedDispl
       } else if (message.t === 'terminal.control.release') {
         leases.delete(message.stream_id)
       } else if (message.t === 'call') {
-        if (message.method === 'workspace.create') {
-          const workspace = { ...fixtureSnapshot.workspaces[0], workspace_id: 'created-workspace', active_tab_id: 'created-tab', number: 2, label: '新建工作区', pane_count: 1, tab_count: 1 }
-          const tab = { ...fixtureSnapshot.tabs[0], tab_id: 'created-tab', workspace_id: workspace.workspace_id, number: 1, label: '新标签页', pane_count: 1 }
-          const root_pane = { ...fixtureSnapshot.panes[0], pane_id: 'created-pane', workspace_id: workspace.workspace_id, tab_id: tab.tab_id }
-          fixtureSnapshot.workspaces.push(workspace); fixtureSnapshot.tabs.push(tab); fixtureSnapshot.panes.push(root_pane)
-          fixtureSnapshot.layouts.push({ ...fixtureSnapshot.layouts[0], tab_id: tab.tab_id, workspace_id: workspace.workspace_id, focused_pane_id: root_pane.pane_id, panes: [{ pane_id: root_pane.pane_id, rect: { x: 0, y: 0, width: 80, height: 40 } }] })
-          ws.send(JSON.stringify({ t: 'result', id: message.id, result: { workspace, tab, root_pane } }))
-          // Exercise the real ordering: the creation result arrives before the
-          // refreshed snapshot, so selection must not revert to the old pane.
-          setTimeout(() => ws.send(JSON.stringify({ t: 'snapshot', snapshot: fixtureSnapshot })), 200)
-          return
-        }
-        if (message.method === 'worktree.list') {
-          const worktrees = (fixtureSnapshot.workspaces || []).filter((workspace) => workspace.worktree).map((workspace) => ({
-            path: workspace.worktree.checkout_path,
-            is_bare: false,
-            is_detached: false,
-            is_prunable: false,
-            is_linked_worktree: Boolean(workspace.worktree.is_linked_worktree),
-            label: workspace.label,
-            open_workspace_id: workspace.workspace_id,
-            branch: workspace.label === 'astergate' ? 'feat/overview-tps-m' : workspace.label === 'codex-reset-cards' ? 'feat/codex-reset-credits' : workspace.label === 'herdrx' ? 'main' : workspace.label.includes('linked-worktree') ? 'feat/very-long-branch-name-should-wrap-完整展示分支名称' : null,
-          }))
-          const sourceWorkspace = fixtureSnapshot.workspaces.find((workspace) => workspace.worktree) || {}
-          ws.send(JSON.stringify({
-            t: 'result', id: message.id, result: {
-              type: 'worktree_list',
-              source: {
-                repo_key: sourceWorkspace.worktree?.repo_key || '/workspace/example/.git',
-                repo_name: sourceWorkspace.worktree?.repo_name || 'example',
-                repo_root: '/workspace/example',
-                source_checkout_path: '/workspace/example',
-                source_workspace_id: message.params?.workspace_id || null,
-              },
-              worktrees,
-            },
-          }))
-          return
-        }
         if (message.method === 'terminal.scroll') emitFrame(message.params.stream_id, `\x1b[2J\x1b[HNative wheel ${message.params.lines}`)
         ws.send(JSON.stringify({ t: 'result', id: message.id, result: message.method === 'pane.read' ? { read: { text: Array.from({ length: 100 }, (_, i) => `history line ${i}`).join('\n') } } : {} }))
       }
@@ -155,7 +115,7 @@ async function fixture(browser, options, fixtureSnapshot = snapshot, storedDispl
   if (storedDisplay) await page.addInitScript((profile) => {
     if (!localStorage.getItem('herdrx.terminal-display.v3')) localStorage.setItem('herdrx.terminal-display.v3', JSON.stringify(profile))
   }, storedDisplay)
-  await page.goto(base + '/h/display-test')
+  await page.goto(terminalURL(base, 'display-test', 'p1'))
   await expect(page.locator('.xterm-rows').first()).toContainText('Terminal', { timeout: FIRST_FRAME_TIMEOUT_MS })
   await expect(page.locator('.terminal-pane').first()).toHaveAttribute('data-terminal-status', '可输入', { timeout: FIRST_FRAME_TIMEOUT_MS })
   return { context, page, messages, errors, closePane: (paneID, reason) => closePane(paneID, reason) }
@@ -173,9 +133,9 @@ async function settledCount(page, count, { quietMs = 2 * RESIZE_SETTLE_MS, limit
   return last
 }
 
-async function assertTerminalRecovery(f, paneID, index = 0) {
-  const pane = f.page.locator('.terminal-pane').nth(index)
-  await closePaneTools(f.page, index)
+async function assertTerminalRecovery(f, paneID) {
+  const pane = f.page.locator('.terminal-pane')
+  await closePaneTools(f.page)
   const terminal = await pane.locator('.xterm').elementHandle()
   const viewportBefore = await pane.locator('.terminal-viewport').boundingBox()
   const before = f.messages.length
@@ -190,9 +150,9 @@ async function assertTerminalRecovery(f, paneID, index = 0) {
   await pane.getByRole('button', { name: '重连终端' }).click()
   await expect(pane.getByRole('alert')).toHaveCount(0)
   await expect(pane).toHaveAttribute('data-terminal-status', '可输入')
-  await openPaneTools(f.page, index)
+  await openPaneTools(f.page)
   await expect(pane.getByRole('button', { name: '聚焦终端输入' })).toBeVisible()
-  await closePaneTools(f.page, index)
+  await closePaneTools(f.page)
   await expect(pane.locator('.xterm-rows')).toContainText('Terminal')
   assert.equal(f.messages.slice(before).filter(m => m.t === 'terminal.open').length, 1)
   assert.equal(f.messages.slice(before).filter(m => m.op === 3 || m.method === 'pane.send_text').length, 0, 'retry replayed input')
@@ -231,27 +191,20 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(process.env.HERDRX_DISPLAY_SCREENSHOTS, name + '.png') })
 }
 
-async function openPaneTools(page, index = 0) {
-  const pane = page.locator('.terminal-pane').nth(index)
-  if (!(await pane.locator('.terminal-titlebar').isVisible())) {
-    const mobileToggle = page.locator('.mobile-topbar').getByRole('button', { name: '终端工具', exact: true })
-    if (await mobileToggle.isVisible()) await mobileToggle.click()
-    else {
-      await pane.hover()
-      await pane.getByRole('button', { name: '终端工具', exact: true }).click()
-    }
-  }
+async function openPaneTools(page) {
+  const pane = page.locator('.terminal-pane')
+  if (!(await pane.locator('.terminal-titlebar').isVisible())) await page.locator('.session-header').getByRole('button', { name: '终端工具', exact: true }).click()
   await expect(pane.locator('.terminal-titlebar')).toBeVisible()
 }
 
-async function closePaneTools(page, index = 0) {
-  const close = page.locator('.terminal-pane').nth(index).getByRole('button', { name: '收起终端工具', exact: true })
+async function closePaneTools(page) {
+  const close = page.locator('.terminal-pane').getByRole('button', { name: '收起终端工具', exact: true })
   if (await close.isVisible()) await close.click()
 }
 
-async function clickPaneTool(page, name, index = 0) {
-  await openPaneTools(page, index)
-  await page.locator('.terminal-pane').nth(index).getByRole('button', { name, exact: true }).click()
+async function clickPaneTool(page, name) {
+  await openPaneTools(page)
+  await page.locator('.terminal-pane').getByRole('button', { name, exact: true }).click()
 }
 
 async function showAuxiliaryKeys(page) {
@@ -275,12 +228,15 @@ async function assertShortKeyboardKeybar(page, keyboard = 360) {
   await expect.poll(() => page.getByRole('button', { name: '发送', exact: true }).evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(keyboard)
 }
 
-// 手机 Shell 顶栏没有设置按钮，设置从切换面板打开。
+// 手机没有主机栏，设置从会话标题栏的菜单打开；「终端显示」一节默认收起。
 async function openSettings(page) {
-  if (await page.locator('.mobile-topbar').count()) {
-    await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
-  } else await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+  if (await page.locator('.hostbar').count()) await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+  else {
+    await page.getByRole('button', { name: '会话操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '工作台设置' }).click()
+  }
+  const terminal = page.locator('.settings-modal details').filter({ has: page.locator('summary', { hasText: '终端显示' }) })
+  if (!(await terminal.evaluate((el) => el.open))) await terminal.locator('summary').click()
 }
 
 async function setDisplayMode(page, mode) {
@@ -316,36 +272,26 @@ async function releaseTaskSize(page) {
 
 async function assertNoReservedHeaders(page) {
   await expect(page.locator('.workbench-main > .display-toolbar')).toHaveCount(0)
-  const panes = await page.locator('.terminal-pane').all()
-  for (const [index, pane] of panes.entries()) {
-    const header = pane.locator('.terminal-titlebar')
-    await expect(header).toBeHidden()
-    const paneBox = await pane.boundingBox()
-    const body = await pane.locator('.pane-body').boundingBox()
-    const content = await pane.locator('.terminal-viewport').boundingBox()
-    if (await pane.locator('.pane-header').count()) {
-      const paneHeader = await pane.locator('.pane-header').boundingBox()
-      assert.ok(paneHeader.height <= 45 && Math.abs(paneHeader.y - paneBox.y) <= 1, `pane switch header exceeded one 44px touch row plus its border: ${JSON.stringify(paneHeader)}`)
-      assert.ok(Math.abs(body.y - paneHeader.y - paneHeader.height) <= 1, 'unexpected gap below pane switch header')
-    } else {
-      // The phone layout moves the view switch to the top bar and gives the row to the terminal.
-      assert.ok(Math.abs(body.y - paneBox.y) <= 1, `compact pane still reserves a header row: ${JSON.stringify({ paneBox, body })}`)
-      await expect(page.locator('.mobile-topbar').getByRole('switch', { name: '对话视图' })).toBeVisible()
-    }
-    assert.ok(Math.abs(content.y - body.y) <= 1, 'hidden terminal tools still reserve a row inside the pane body')
-    await openPaneTools(page, index)
-    assert.deepEqual(await pane.locator('.terminal-viewport').boundingBox(), content, 'opening terminal tools changed terminal geometry')
-    assert.equal(await header.evaluate(el => getComputedStyle(el).position), 'absolute', 'terminal tools must float above the terminal')
-    const box = await header.boundingBox()
-    const children = await header.locator('button, .terminal-title').evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom } }))
-    for (const child of children) {
-      const inside = child.x >= box.x - 1 && child.right <= box.x + box.width + 1 && child.y >= box.y - 1 && child.bottom <= box.y + box.height + 1
-      if (!inside) await screenshot(page, `toolbar-failure-${page.viewportSize().width}x${page.viewportSize().height}`)
-      assert.ok(inside, `control escaped its pane header: ${JSON.stringify({ box, child })}`)
-    }
-    await closePaneTools(page, index)
-    assert.deepEqual(await pane.locator('.terminal-viewport').boundingBox(), content, 'closing terminal tools changed terminal geometry')
+  const pane = page.locator('.terminal-pane')
+  const header = pane.locator('.terminal-titlebar')
+  await expect(header).toBeHidden()
+  const paneBox = await pane.boundingBox()
+  const body = await pane.locator('.pane-body').boundingBox()
+  const content = await pane.locator('.terminal-viewport').boundingBox()
+  assert.ok(Math.abs(body.y - paneBox.y) <= 1, `in-place terminal reserves a header row: ${JSON.stringify({ paneBox, body })}`)
+  assert.ok(Math.abs(content.y - body.y) <= 1, 'hidden terminal tools still reserve a row inside the pane body')
+  await openPaneTools(page)
+  assert.deepEqual(await pane.locator('.terminal-viewport').boundingBox(), content, 'opening terminal tools changed terminal geometry')
+  assert.equal(await header.evaluate(el => getComputedStyle(el).position), 'absolute', 'terminal tools must float above the terminal')
+  const box = await header.boundingBox()
+  const children = await header.locator('button, .terminal-title').evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom } }))
+  for (const child of children) {
+    const inside = child.x >= box.x - 1 && child.right <= box.x + box.width + 1 && child.y >= box.y - 1 && child.bottom <= box.y + box.height + 1
+    if (!inside) await screenshot(page, `toolbar-failure-${page.viewportSize().width}x${page.viewportSize().height}`)
+    assert.ok(inside, `control escaped its pane header: ${JSON.stringify({ box, child })}`)
   }
+  await closePaneTools(page)
+  assert.deepEqual(await pane.locator('.terminal-viewport').boundingBox(), content, 'closing terminal tools changed terminal geometry')
 }
 
 async function touchAndKeyboardChecks(context, page) {
@@ -437,101 +383,6 @@ try {
         assert.deepEqual(restored.errors.filter((message) => name !== 'webkit' || !/\/api\/agents due to access control checks\.?$/.test(message)), [])
         await restored.context.close()
       }
-      const labels = structuredClone(snapshot)
-      labels.workspaces[0].label = 'workspace-with-a-very-long-name-工作区名称应完整展示'
-      labels.workspaces[0].worktree = { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example', is_linked_worktree: false }
-      labels.workspaces.push({
-        workspace_id: 'w2', active_tab_id: 't1', label: 'linked-worktree-with-a-very-long-name-子工作区',
-        number: 2, pane_count: 1, tab_count: 1, agent_status: 'idle',
-        worktree: { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example/.herdr/worktrees/example/feat-long', is_linked_worktree: true },
-      })
-      labels.panes.push({ ...labels.panes[1], pane_id: 'p3', workspace_id: 'w2', cwd: '/workspace/example/.herdr/worktrees/example/feat-long' })
-      labels.agents = [{ pane_id: 'p1', workspace_id: 'w1', tab_id: 't1', agent: 'codex', name: 'Agent-with-a-long-name-中文测试', agent_status: 'blocked' }]
-      const sidebar = await fixture(browser, { viewport: { width: 1024, height: 768 } }, labels)
-      await expect(sidebar.page.getByRole('button', { name: '新建工作区', exact: true })).toBeVisible()
-      await expect(sidebar.page.locator('.workspace-row-child strong')).toContainText('linked-worktree')
-      await expect(sidebar.page.locator('.workspace-branch').first()).toBeVisible()
-      for (const selector of ['.workspace-row strong', '.workspace-branch', '.agent-meta strong', '.agent-meta small', '.agent-state']) {
-        const clipped = await sidebar.page.locator(selector).evaluateAll(els => els.some(el => {
-          const box = el.getBoundingClientRect(), row = el.closest('.sidebar-row').getBoundingClientRect()
-          return el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 || box.right > row.right + 1
-        }))
-        assert.equal(clipped, false, `sidebar text clipped: ${selector}`)
-      }
-      await screenshot(sidebar.page, `${name}-sidebar-long-labels`)
-      await sidebar.page.getByRole('button', { name: '新建工作区', exact: true }).click()
-      await expect.poll(() => sidebar.messages.filter(m => m.t === 'terminal.open').at(-1)?.pane_id).toBe('created-pane')
-      await sidebar.context.close()
-      const treeSnapshot = structuredClone(snapshot)
-      treeSnapshot.workspaces = [
-        { workspace_id: 'w-home', active_tab_id: 't1', label: '~', number: 1, pane_count: 1, tab_count: 1, agent_status: 'idle' },
-        { workspace_id: 'w-parent', active_tab_id: 't1', label: 'astergate', number: 2, pane_count: 1, tab_count: 1, agent_status: 'working', worktree: { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example', is_linked_worktree: false } },
-        { workspace_id: 'w-child', active_tab_id: 't1', label: 'codex-reset-cards', number: 3, pane_count: 1, tab_count: 1, agent_status: 'idle', worktree: { repo_key: '/workspace/example/.git', repo_name: 'example', repo_root: '/workspace/example', checkout_path: '/workspace/example/.herdr/worktrees/example/feat-codex-reset', is_linked_worktree: true } },
-        { workspace_id: 'w-other', active_tab_id: 't1', label: 'herdrx', number: 4, pane_count: 1, tab_count: 1, agent_status: 'idle', worktree: { repo_key: '/workspace/herdrx/.git', repo_name: 'herdrx', repo_root: '/workspace/herdrx', checkout_path: '/workspace/herdrx', is_linked_worktree: false } },
-      ]
-      // A workspace shows its branch only while one of its panes is inside the checkout.
-      treeSnapshot.panes.push(...treeSnapshot.workspaces.filter((workspace) => workspace.worktree).map((workspace) => ({ ...snapshot.panes[0], pane_id: `p-${workspace.workspace_id}`, workspace_id: workspace.workspace_id, cwd: workspace.worktree.checkout_path })))
-      const tree = await fixture(browser, { viewport: { width: 1024, height: 768 } }, treeSnapshot)
-      await expect(tree.page.locator('.workspace-row strong')).toHaveText(['~', 'astergate', 'codex-reset-cards', 'herdrx'])
-      await expect(tree.page.locator('.workspace-row-child strong')).toHaveText('codex-reset-cards')
-      await expect(tree.page.locator('.workspace-branch')).toContainText(['feat/overview-tps-m', 'feat/codex-reset-credits', 'main'])
-      const indent = await tree.page.evaluate(() => {
-        const parent = document.querySelector('[data-tooltip^="astergate"]')
-        const child = document.querySelector('.workspace-row-child')
-        return { parent: parent?.getBoundingClientRect().left ?? 0, child: child?.getBoundingClientRect().left ?? 0 }
-      })
-      assert.ok(indent.child > indent.parent + 8, `linked worktree row is not indented: ${JSON.stringify(indent)}`)
-      await tree.page.getByRole('button', { name: '收起 astergate 的 Worktree 组' }).click()
-      await expect(tree.page.locator('.workspace-row-child')).toHaveCount(0)
-      await tree.page.getByRole('button', { name: '切换工作区或终端' }).click()
-      await expect(tree.page.locator('.switcher').getByText(/feat\/overview-tps-m/)).toBeVisible()
-      await tree.page.keyboard.press('Escape')
-      // Selecting the linked child must never leave the sidebar without an active
-      // row, so its group refuses to collapse while it holds the active workspace.
-      await tree.page.getByRole('button', { name: '展开 astergate 的 Worktree 组' }).click()
-      await tree.page.locator('.workspace-row-child').click()
-      const activeToggle = tree.page.getByRole('button', { name: '收起 astergate 的 Worktree 组' })
-      await expect(activeToggle).toHaveAttribute('aria-disabled', 'true')
-      // aria-disabled marks the control unavailable to automation too, so force the
-      // click to prove the handler itself refuses to hide the active workspace.
-      await activeToggle.click({ force: true })
-      await expect(tree.page.locator('.workspace-row-child')).toHaveCount(1)
-      await expect(tree.page.locator('.workspace-row-child')).toHaveAttribute('aria-current', 'true')
-      await tree.context.close()
-      // The Agent section owns the sidebar's remaining row; capping it leaves a
-      // dead band above the footer and hides most of the list.
-      // The sidebar lists only the current workspace's Agents, so open on theirs.
-      const stress = structuredClone(treeSnapshot)
-      stress.focused_workspace_id = 'w-parent'
-      stress.agents = Array.from({ length: 24 }, (_, i) => ({ pane_id: `sp${i}`, workspace_id: 'w-parent', tab_id: 't1', agent: 'codex', agent_status: 'idle', name: `agent-${i}` }))
-      const density = await fixture(browser, { viewport: { width: 1440, height: 900 } }, stress)
-      const band = await density.page.evaluate(() => {
-        const section = document.querySelector('.workbench-sidebar > .sidebar-section:nth-of-type(2)')
-        const list = section?.querySelector('.sidebar-list')
-        return {
-          sectionBottom: section?.getBoundingClientRect().bottom ?? 0,
-          footerTop: document.querySelector('.sidebar-footer')?.getBoundingClientRect().top ?? 0,
-          rows: list?.querySelectorAll('.agent-row').length ?? 0,
-          scrollable: (list?.scrollHeight ?? 0) > (list?.clientHeight ?? 0),
-        }
-      })
-      assert.ok(band.footerTop - band.sectionBottom <= 1, `sidebar leaves a dead band above the footer: ${JSON.stringify(band)}`)
-      assert.ok(band.scrollable && band.rows === 24, `agent list did not fill the sidebar row: ${JSON.stringify(band)}`)
-      await density.context.close()
-      if (name === 'chromium') {
-        // Coarse pointers only (Chromium honours touch emulation): the worktree
-        // gutter keeps the 44px target and stays aligned with plain rows.
-        const coarse = await fixture(browser, { viewport: { width: 1024, height: 768 }, hasTouch: true }, treeSnapshot)
-        const gutter = await coarse.page.evaluate(() => {
-          const rect = (el) => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height } }
-          const toggle = document.querySelector('.workspace-group-toggle'), spacer = document.querySelector('.workspace-group-spacer')
-          return { reports: matchMedia('(pointer: coarse) and (min-width: 768px)').matches, toggle: toggle ? rect(toggle) : null, spacer: spacer ? rect(spacer) : null }
-        })
-        assert.ok(gutter.reports, 'chromium touch emulation did not report a coarse pointer')
-        assert.ok(gutter.toggle && gutter.toggle.width >= 44 && gutter.toggle.height >= 44, `group toggle is below the 44px touch target: ${JSON.stringify(gutter)}`)
-        assert.equal(gutter.spacer?.width, gutter.toggle.width, `worktree gutter is misaligned: ${JSON.stringify(gutter)}`)
-        await coarse.context.close()
-      }
       const desktop = await fixture(browser, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
       const { page, messages } = desktop
       // Desktop defaults to auto: it shrinks the font to show the complete grid
@@ -548,17 +399,6 @@ try {
       await expect(page.getByRole('button', { name: '完整显示', exact: true })).toHaveAttribute('aria-pressed', 'false')
       await expect(page.locator('.terminal-pane-active > .pane-body > .terminal-titlebar > .display-toolbar')).toHaveCount(1)
       await closePaneTools(page)
-      const originalTerminals = await page.locator('.terminal-host > .xterm').elementHandles()
-      const originalViewports = await page.locator('.terminal-viewport').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }))
-      const focusStart = messages.length
-      await page.locator('.terminal-pane').nth(1).locator('.terminal-viewport').click({ position: { x: 30, y: 30 } })
-      await expect(page.locator('.terminal-pane-active .terminal-title')).toContainText('终端 2')
-      await expect(page.locator('.terminal-pane-active > .pane-body > .terminal-titlebar > .display-toolbar')).toHaveCount(1)
-      await page.locator('.terminal-pane').first().locator('.terminal-viewport').click({ position: { x: 30, y: 30 } })
-      await expect(page.locator('.terminal-pane-active .terminal-title')).toContainText('终端 1')
-      assert.deepEqual(await page.locator('.terminal-viewport').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })), originalViewports, 'pane focus moved or resized terminal content')
-      for (const terminal of originalTerminals) assert.ok(await terminal.evaluate((el) => el.isConnected), 'pane focus replaced the terminal DOM')
-      assert.equal(messages.slice(focusStart).filter((m) => m.t === 'terminal.open' || m.t === 'terminal.close' || m.op === 3 || m.op === 4).length, 0, 'moving display controls changed terminal streams or geometry')
       // Use actual wheel events over rendered terminal rows, including repeated
       // up/down gestures. Button-based history checks do not cover this path.
       const firstPane = page.locator('.terminal-pane').first()
@@ -597,17 +437,19 @@ try {
       assert.ok((await metrics(page)).contentWidth > initial.width)
       await clickPaneTool(page, '缩小终端')
       await expect.poll(async () => Math.abs((await metrics(page)).font - 30.8)).toBeLessThan(0.05)
-      await clickPaneTool(page, '重置终端缩放')
-      await expect.poll(async () => (await metrics(page)).font).toBe(22)
       await closePaneTools(page)
+      // 原地终端比旧分屏宽，22px 下 80 列放得下，横向平移要在放大时检查。
       await page.locator('.terminal-viewport').first().evaluate((el) => { el.scrollLeft = 0; el.scrollTop = 0 })
       await page.locator('.terminal-viewport').first().hover()
       await page.mouse.wheel(200, 12)
       await expect.poll(() => page.locator('.terminal-viewport').first().evaluate((el) => el.scrollLeft)).toBeGreaterThan(40)
-      assert.equal(messages.filter((m) => m.t === 'terminal.open').length, opens, 'display changes reopened terminal')
-      assert.equal(messages.filter((m) => m.op === 3 || m.op === 4 || m.t === 'terminal.close').length, 0, 'display changes sent input/resize/close')
       await page.locator('.terminal-viewport').first().evaluate((el) => { el.scrollLeft = el.scrollWidth; el.scrollTop = el.scrollHeight })
       assert.ok(await page.locator('.terminal-viewport').first().evaluate((el) => el.scrollLeft > 0 && el.scrollTop > 0), 'enlarged frame cannot be panned')
+      await clickPaneTool(page, '重置终端缩放')
+      await expect.poll(async () => (await metrics(page)).font).toBe(22)
+      await closePaneTools(page)
+      assert.equal(messages.filter((m) => m.t === 'terminal.open').length, opens, 'display changes reopened terminal')
+      assert.equal(messages.filter((m) => m.op === 3 || m.op === 4 || m.t === 'terminal.close').length, 0, 'display changes sent input/resize/close')
       await page.reload()
       await expect.poll(async () => (await metrics(page)).font, { timeout: FIRST_FRAME_TIMEOUT_MS }).toBe(22)
       await clickPaneTool(page, '完整显示')
@@ -635,22 +477,23 @@ try {
       const singleSnapshot = { ...snapshot, panes: [{ ...snapshot.panes[0], label: '开发终端', cwd: '/workspace/example' }], layouts: [{ ...snapshot.layouts[0], panes: [{ pane_id: 'p1', rect: { x: 0, y: 0, width: 160, height: 40 } }] }] }
       const single = await fixture(browser, { viewport: { width: 1440, height: 900 } }, singleSnapshot)
       await assertNoReservedHeaders(single.page)
-      const tabbar = await single.page.locator('.tabbar').boundingBox()
-      assert.ok(Math.abs((await single.page.locator('.terminal-pane').boundingBox()).y - tabbar.y - tabbar.height) <= 2, 'single pane reserves an extra row above its mode header')
+      const sessionHeader = await single.page.locator('.session-header').boundingBox()
+      assert.ok(Math.abs((await single.page.locator('.terminal-pane').boundingBox()).y - sessionHeader.y - sessionHeader.height) <= 2, 'in-place terminal reserves an extra row below the session header')
       await screenshot(single.page, `${name}-single-pane`)
       await assertTerminalRecovery(single, 'p1')
       assert.deepEqual(single.errors, [])
       await single.context.close()
 
       const longSnapshot = { ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, label: '很长的终端名称'.repeat(12), cwd: '/workspace/example/'.repeat(12) })) }
-      const narrow = await fixture(browser, { viewport: { width: 900, height: 700 } }, longSnapshot)
+      // 侧栏之外只剩 560px：工具栏收起缩放按钮，字号仍能从设置里调。
+      const narrow = await fixture(browser, { viewport: { width: 780, height: 700 } }, longSnapshot)
       await assertNoReservedHeaders(narrow.page)
       await openPaneTools(narrow.page)
       await expect(narrow.page.getByRole('button', { name: '缩小终端', exact: true })).toBeHidden()
       await clickPaneTool(narrow.page, '调整终端字号')
       await expect(narrow.page.getByRole('slider', { name: '终端缩放', exact: true })).toBeVisible()
       await narrow.page.getByRole('button', { name: '完成', exact: true }).click()
-      await screenshot(narrow.page, `${name}-narrow-split`)
+      await screenshot(narrow.page, `${name}-narrow`)
       assert.deepEqual(narrow.errors, [])
       await narrow.context.close()
 
@@ -796,7 +639,7 @@ try {
           await expect(f.page.locator('.xterm-rows').first()).toContainText('Terminal', { timeout: FIRST_FRAME_TIMEOUT_MS })
           await expect(f.page.locator('.workbench')).not.toHaveClass(/workbench-sidebar-closed/)
         }
-        await expect(f.page.locator('.terminal-pane')).toHaveCount(compact ? 1 : 2)
+        await expect(f.page.locator('.terminal-pane')).toHaveCount(1)
         await assertNoReservedHeaders(f.page)
         if (compact) {
           // Phones default to auto 13 px: the complete grid or its width when that stays
@@ -804,9 +647,8 @@ try {
           const mobileFont = (await metrics(f.page)).font
           assert.ok(mobileFont >= 9 && mobileFont <= 13, `mobile default must remain readable: ${mobileFont}`)
           await expect(f.page.locator('.display-toolbar')).toHaveCount(0)
-          await expect(f.page.locator('.mobile-topbar')).toBeVisible()
-          assert.equal((await f.page.locator('.mobile-topbar').boundingBox()).height, height < 500 ? 32 : 44, 'mobile navigation must remain one row')
-          await expect(f.page.getByRole('button', { name: '切换工作区或终端', exact: true })).toBeVisible()
+          assert.ok((await f.page.locator('.session-header').boundingBox()).height <= 49, 'session header must remain one row')
+          await expect(f.page.getByRole('button', { name: '会话操作', exact: true })).toBeVisible()
           const terminalBox = await f.page.locator('.terminal-viewport').boundingBox()
           await expect(f.page.getByRole('region', { name: '本地输入' })).toBeVisible()
           await expect(f.page.getByRole('button', { name: '发送', exact: true })).toBeVisible()
@@ -845,9 +687,6 @@ try {
             await composerInput.blur()
           }
           if (height >= 500) {
-            await f.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-            await expect(f.page.locator('.switcher').getByRole('button', { name: '新建工作区', exact: true })).toBeVisible()
-            await f.page.getByRole('button', { name: '关闭切换位置', exact: true }).click()
             assert.equal(f.messages.some(m => m.responsive || m.resize_remote || m.op === 4 || m.t === 'terminal.control.acquire' || m.t === 'terminal.resize_v2'), false, 'mobile opening must not claim remote geometry')
             await setDisplayMode(f.page, 'fixed')
             await controlTaskSize(f.page)
@@ -855,9 +694,9 @@ try {
           }
         }
         await openPaneTools(f.page)
-        await assertContained(f.page, ['.hostbar', '.mobile-topbar', '.display-toolbar', '.terminal-titlebar', '.terminal-viewport', '.keybar', '.composer', '.hostbar button', '.mobile-topbar button', '.display-toolbar button', '.terminal-titlebar button', '.composer-send'])
+        await assertContained(f.page, ['.hostbar', '.session-header', '.display-toolbar', '.terminal-titlebar', '.terminal-viewport', '.keybar', '.composer', '.hostbar button', '.session-header button', '.display-toolbar button', '.terminal-titlebar button', '.composer-send'])
         if (touch) {
-          const sizes = await f.page.locator('.mobile-topbar button, .display-toolbar button, .terminal-titlebar button').evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height })))
+          const sizes = await f.page.locator('.session-header button, .display-toolbar button, .terminal-titlebar button').evaluateAll((els) => els.filter((el) => el.getClientRects().length).map((el) => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height })))
           const min = height < 500 ? 32 : 44
           assert.ok(sizes.every((s) => s.height >= min && s.width >= min), `touch target smaller than ${min}px: ${JSON.stringify(sizes)}`)
         }
@@ -886,9 +725,8 @@ try {
           assert.deepEqual(f.errors, [], `${name} ${width}x${height} ${step}: ${f.errors.join(' | ')}`)
         }
         if (compact) {
-          await f.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-          await f.page.locator('.switcher button[aria-pressed]').filter({ hasText: '终端 2' }).click()
-          await expect(f.page.locator('.terminal-title')).toContainText('终端 2')
+          await navigateInApp(f.page, '/h/display-test?pane=p2&terminal=1')
+          await expect(f.page.locator('.session-header')).toContainText('终端 2')
           await clickPaneTool(f.page, '终端操作')
           await expect(f.page.getByRole('menu')).toBeVisible()
           await f.page.keyboard.press('Escape')
@@ -904,17 +742,16 @@ try {
         await assertTerminalRecovery(f, compact ? 'p2' : 'p1')
         assertNoPageError('after terminal recovery')
         if (compact) {
-          // The switcher remains available in landscape and with the keyboard.
-          await f.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-          await f.page.locator('.switcher').getByRole('button', { name: '新建工作区', exact: true }).click()
-          await expect.poll(() => f.messages.filter(m => m.t === 'terminal.open').at(-1)?.pane_id).toBe('created-pane')
-          await expect(f.page.locator('.mobile-location')).toContainText('新标签页')
-          assertNoPageError('after create workspace')
+          // 横屏也能打开会话菜单，手机在这里新建终端。
+          await f.page.getByRole('button', { name: '会话操作', exact: true }).click()
+          await expect(f.page.getByRole('menuitem', { name: '在此工作区新建终端' })).toBeVisible()
+          await f.page.keyboard.press('Escape')
+          await expect(f.page.getByRole('menuitem', { name: '在此工作区新建终端' })).toHaveCount(0)
         }
         assert.deepEqual(f.errors, [], `${name} ${width}x${height} compact loop: ${f.errors.join(' | ')}`)
         await f.context.close()
       }
-      console.log(`${name}: floating tools with bounded mode headers, single pane and narrow splits, stable terminals on pane focus, font/zoom persistence, native application wheel, repeated history wheel, LF snapshots, unchanged terminal connection/grid, 40 rapid responsive rotations, panning, fit, keyboard dialog, phone portrait/landscape, tablet, 200% equivalent layout and touch controls passed`)
+      console.log(`${name}: floating tools over the in-place terminal, single pane and narrow window, font/zoom persistence, native application wheel, repeated history wheel, LF snapshots, unchanged terminal connection/grid, 40 rapid responsive rotations, panning, fit, keyboard dialog, phone portrait/landscape, tablet, 200% equivalent layout and touch controls passed`)
     } finally { await browser.close() }
   }
 } finally { await new Promise((done) => server.close(done)) }

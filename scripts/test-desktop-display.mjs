@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Desktop 295-column dual-pane display/input regression. Synthetic HTTP/WebSocket only.
+// Desktop 295-column display/input regression on a dual-pane Herdr tab. Synthetic HTTP/WebSocket only.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { chooseOption, servePanePrompt, enterShellMode } from './browser-controls.mjs'
+import { chooseOption, servePanePrompt, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_DESKTOP_ARTIFACTS
@@ -57,10 +57,9 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
 
-async function fixture(browser, options, snapshot = splitSnapshot) {
+async function fixture(browser, options, snapshot = splitSnapshot, paneID = 'p1') {
   let live = structuredClone(snapshot)
   const context = await browser.newContext({ hasTouch: false, isMobile: false, ...options })
-  await enterShellMode(context)
   const page = await context.newPage()
   const messages = []
   const errors = []
@@ -123,7 +122,7 @@ async function fixture(browser, options, snapshot = splitSnapshot) {
       }
     })
   })
-  await page.goto(base + '/h/display-test')
+  await page.goto(terminalURL(base, 'display-test', paneID))
   await page.locator('.xterm-rows').first().waitFor({ timeout: 15000 })
   return { context, page, messages, errors, prompts, paneStreams, emitSized: (...args) => emitSized(...args), pushSnapshot: (next) => pushSnapshot(next) }
 }
@@ -205,6 +204,7 @@ function gridReady(g) {
 // explicit fixed-size view, so switch it through the same settings UI a user has.
 async function setDisplayMode(page, mode) {
   await page.getByRole('button', { name: '工作台设置', exact: true }).click()
+  await page.locator('.settings-modal summary', { hasText: '终端显示' }).click()
   await chooseOption(page.getByRole('combobox', { name: '显示方式', exact: true }), mode)
   await page.getByRole('button', { name: '完成', exact: true }).click()
 }
@@ -246,11 +246,10 @@ async function revealClippedTop(page, pane) {
 function opens(messages) { return messages.filter((item) => item.t === 'terminal.open') }
 function resizes(messages) { return messages.filter((item) => item.op === 4) }
 
-async function openPaneTools(page, index = 0) {
-  const pane = page.locator('.terminal-pane').nth(index)
+async function openPaneTools(page) {
+  const pane = page.locator('.terminal-pane')
   if (!(await pane.locator('.terminal-titlebar').isVisible())) {
-    await pane.hover()
-    await pane.getByRole('button', { name: '终端工具', exact: true }).click()
+    await page.locator('.session-header').getByRole('button', { name: '终端工具', exact: true }).click()
   }
   await expect(pane.locator('.terminal-titlebar')).toBeVisible()
 }
@@ -320,7 +319,7 @@ try {
         await f.page.getByRole('button', { name: '收起终端工具', exact: true }).click()
         await expect(f.page.locator('.composer')).toHaveCount(0)
         assert.equal(resizes(f.messages).length, 0, `${c.name} sent remote resize`)
-        assert.equal(opens(f.messages).length, 2, `${c.name} unexpected terminal.open`)
+        assert.equal(opens(f.messages).length, 1, `${c.name} unexpected terminal.open`)
         assert.ok(opens(f.messages).every((item) => !item.responsive), `${c.name} opened responsive`)
         await expect.poll(async () => {
           const g = await gridState(f.page)
@@ -350,7 +349,7 @@ try {
         await f.page.getByRole('button', { name: '完整显示', exact: true }).click()
         await expect.poll(async () => (await metrics(f.page)).font).toBe(14)
         assert.equal(resizes(f.messages).length, 0, `${c.name} fit toggle sent remote resize`)
-        assert.equal(opens(f.messages).length, 2)
+        assert.equal(opens(f.messages).length, 1)
         assert.deepEqual(f.errors, [], `${c.name} page errors: ${f.errors.join(' | ')}`)
         await f.context.close()
       }
@@ -452,8 +451,9 @@ try {
       assert.deepEqual(observed.errors, [])
       await observed.context.close()
 
-      const typing = await fixture(browser, { viewport: { width: 1440, height: 900 } })
-      await typing.page.locator('.terminal-pane').nth(1).locator('.terminal-viewport').click({ position: { x: 30, y: 30 } })
+      // Herdr 聚焦的是 p1，给 p2 原地打开的终端仍要输入到 p2。
+      const typing = await fixture(browser, { viewport: { width: 1440, height: 900 } }, splitSnapshot, 'p2')
+      await typing.page.locator('.terminal-viewport').click({ position: { x: 30, y: 30 } })
       await typing.page.locator('.terminal-pane-active .xterm-helper-textarea').focus()
       const beforeType = typing.messages.filter((item) => item.op === 3).length
       await typing.page.keyboard.type('xyz')
@@ -464,7 +464,9 @@ try {
       assert.equal(resizes(typing.messages).length, 0)
       await typing.context.close()
 
-      const nativeClip = await fixture(browser, { viewport: { width: 1440, height: 900 } })
+      // 终端占满主区，窗口矮一些 38 行才比 pane 高，顶部才会被裁掉。
+      const clipViewport = { width: 1440, height: 560 }
+      const nativeClip = await fixture(browser, { viewport: clipViewport })
       const nativePane = nativeClip.page.locator('.terminal-pane').first()
       const nativeScrolls = () => nativeClip.messages.filter((item) => item.method === 'terminal.scroll').length
       const beforeNative = nativeScrolls()
@@ -484,7 +486,7 @@ try {
 
       const historySnap = structuredClone(splitSnapshot)
       historySnap.panes = historySnap.panes.map((pane) => ({ ...pane, scroll: { max_offset_from_bottom: 80, offset_from_bottom: 0, viewport_rows: 38 } }))
-      const history = await fixture(browser, { viewport: { width: 1440, height: 900 } }, historySnap)
+      const history = await fixture(browser, { viewport: clipViewport }, historySnap)
       const historyPane = history.page.locator('.terminal-pane').first()
       const historyReads = () => history.messages.filter((item) => item.method === 'pane.read').length
       const beforeHistory = historyReads()

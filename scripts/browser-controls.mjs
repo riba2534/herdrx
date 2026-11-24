@@ -48,7 +48,12 @@ export async function servePanePrompt(req, res, path, handler) {
   return true
 }
 
-// 工作台默认打开 Web UI 模式；测终端工作台的脚本用它在页面加载前进入 Web Shell 模式。
-export function enterShellMode(context) {
-  return context.addInitScript(() => localStorage.setItem('herdrx.workbench-mode.v1', 'shell'))
+// 把会话的终端原地打开的深链，和通知、「打开终端」用的是同一个地址。
+export function terminalURL(base, hostID, paneID) {
+  return `${base}/h/${encodeURIComponent(hostID)}?pane=${encodeURIComponent(paneID)}&terminal=1`
+}
+
+// 手机没有侧栏：按地址切到别的会话或主机，走同页前进后退的路径，页面不重新加载。
+export function navigateInApp(page, path) {
+  return page.evaluate((url) => { history.pushState(null, '', url); dispatchEvent(new PopStateEvent('popstate')) }, path)
 }

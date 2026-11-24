@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chooseOption, acceptConfirmation, enterShellMode } from './browser-controls.mjs'
+import { chooseOption, acceptConfirmation, terminalURL } from './browser-controls.mjs'
 // Isolated browser data only; never connects to Herdr or an existing user pane.
 // Chromium uses trusted CDP touch input. WebKit uses TouchEvent dispatch to
 // check routing/cancellation; native iOS scrolling still needs a device check.
@@ -122,7 +122,6 @@ async function controllerChecks(browser, engine) {
 
 async function workbenchChecks(browser, engine, history) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-  await enterShellMode(context)
   const page = await context.newPage()
   // Fixed source geometry is intentional here: this suite tests viewport-edge handoff.
   await page.addInitScript(() => localStorage.setItem('herdrx.terminal-display.v2', JSON.stringify({ mobile: { mode: 'fixed', fontSize: 14, zoom: 100 } })))
@@ -152,12 +151,13 @@ async function workbenchChecks(browser, engine, history) {
     })
   })
   try {
-    await page.goto(base + '/h/mobile-test')
+    await page.goto(terminalURL(base, 'mobile-test', 'p1'))
     await expect(page.locator('.xterm-rows')).toContainText('Mobile live')
     await expect(page.locator('.terminal-pane')).toHaveAttribute('data-terminal-status', '可输入')
-    // 手机 Shell 顶栏没有设置按钮，设置从切换面板打开。
-    await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-    await page.getByRole('dialog', { name: '切换工作区或终端' }).getByRole('button', { name: '设置' }).click()
+    // 手机没有主机栏，设置从会话标题栏的菜单打开。
+    await page.getByRole('button', { name: '会话操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '工作台设置' }).click()
+    await page.locator('.settings-modal summary', { hasText: '终端显示' }).click()
     await chooseOption(page.getByRole('combobox', { name: /显示方式/ }), 'fit')
     await page.getByRole('button', { name: '完成', exact: true }).click()
     const input = await touchInput(context, page, engine, '.terminal-viewport')

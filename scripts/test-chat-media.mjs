@@ -22,7 +22,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { servePanePrompt } from './browser-controls.mjs'
+import { navigateInApp, servePanePrompt } from './browser-controls.mjs'
 import { websiteSecurityPolicy } from './browser-security-policy.mjs'
 
 const security = await websiteSecurityPolicy(process.argv[2] || 'bin/herdrx-server')
@@ -134,8 +134,6 @@ async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDela
   voiceLog.sessions = 0
 
   const context = await browser.newContext(options)
-  // 默认模式是 Web UI；本脚本验收的是 Shell 模式里 pane 上的对话视图。
-  await context.addInitScript(() => localStorage.setItem('herdrx.workbench-mode.v1', 'shell'))
   await context.grantPermissions(['microphone', 'clipboard-read', 'clipboard-write'], { origin: base }).catch(() => {})
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
@@ -211,8 +209,8 @@ async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDela
     async push(frame) { relay.socket?.send(JSON.stringify(frame)) },
     async mic() { return page.evaluate(() => window.__herdrxMic) },
   }
-  await page.goto(base + '/h/media-test')
-  await expect(page.locator('.xterm-rows').first()).toContainText('Media terminal')
+  await page.goto(base + '/h/media-test?pane=p1')
+  await expect(chatRegion(page)).toBeVisible()
   return api
 }
 
@@ -239,25 +237,11 @@ const waitSubmits = async (f, count) => {
   return { pane, text }
 }
 const binaryFrames = (messages) => messages.filter((item) => typeof item.op === 'number')
-const chatRegion = (page, index = 0) => page.getByRole('region', { name: '对话视图' }).nth(index)
+const chatRegion = (page) => page.getByRole('region', { name: '对话视图' })
 const pickButton = (chat) => chat.getByRole('button', { name: '添加图片' })
 const tray = (chat) => chat.locator('.chat-media-tray')
 const input = (chat) => chat.getByRole('textbox', { name: '对话输入内容' })
 const sendButton = (chat) => chat.getByRole('button', { name: '发送', exact: true })
-
-/** 进对话视图：pane header 的开关优先，其次窄屏的移动端入口，最后是面板右键菜单。 */
-async function enterChatView(page, index = 0) {
-  const toggle = page.getByRole('switch', { name: '对话视图' })
-  if (await toggle.count() > index && await toggle.nth(index).isVisible()) { await toggle.nth(index).click(); return }
-  const switcher = page.getByRole('button', { name: '切换工作区或终端', exact: true })
-  if (await switcher.count() > 0 && await switcher.first().isVisible()) {
-    await switcher.first().click()
-    await page.getByRole('button', { name: /切换到对话视图/ }).click()
-    return
-  }
-  await page.locator('.pane-position').nth(index).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '切换到对话视图' }).click()
-}
 
 /** 选图入口（真实文件选择器），走「添加图片」按钮。 */
 async function pickImage(page, chat, name) {
@@ -339,7 +323,6 @@ try {
     try {
       // 1. 选图 / 拖拽 / 粘贴：只落占位 + `inject=false` 上传，绝不向终端打字。
       await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         // 接线前置检查：ChatView 必须把 Composer 换成 ChatMediaComposer（契约 §8.4），
         // 否则整份回归没有任何意义，这里给出比超时更明确的原因。
@@ -402,7 +385,6 @@ try {
 
       // 2. 上传中禁用发送；上传失败阻止发送，失败占位必须保留。
       await withFixture(browser, desktop, { mode: 'slow' }, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         await input(chat).fill('上传中不能发')
         const dataTransfer = await dragOver(f.page, chat.locator('.chat-media-composer'), imageFiles('slow.png'))
@@ -441,31 +423,26 @@ try {
         assert.deepEqual(f.errors, [])
       })
 
-      // 3. 作用域隔离：一个 pane 的附件不会出现、也不会被提交到另一个 pane。
+      // 3. 作用域隔离：一个会话的附件不会出现、也不会被提交到另一个会话。
       await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page, 0)
-        await enterChatView(f.page, 1)
-        const first = chatRegion(f.page, 0)
-        const second = chatRegion(f.page, 1)
-        await pickImage(f.page, first, 'iso.png')
-        await waitStaged(first, 1)
+        const chat = chatRegion(f.page)
+        await pickImage(f.page, chat, 'iso.png')
+        await waitStaged(chat, 1)
         assert.deepEqual(imageLog.map((item) => item.pane), ['p1'], '附件上传没有落在它所属的 pane')
 
-        // 第二个 pane 看不到第一个 pane 的附件。
-        await expect(tray(second)).toHaveCount(0)
-        await expect(second.getByText('iso.png')).toHaveCount(0)
-        await input(second).fill('第二个 pane 的消息')
-        await input(second).press('Enter')
+        // 切到第二个会话：看不到第一个会话的附件。离开会话会丢弃没发出的附件，这里不再回头查第一个会话。
+        await navigateInApp(f.page, '/h/media-test?pane=p2')
+        await expect(f.page.locator('.session-header')).toContainText('终端 2')
+        await expect(tray(chat)).toHaveCount(0)
+        await expect(chat.getByText('iso.png')).toHaveCount(0)
+        await input(chat).fill('第二个 pane 的消息')
+        await input(chat).press('Enter')
         assert.deepEqual(await waitSubmits(f, 1), { pane: 'p2', text: '第二个 pane 的消息' }, '另一个 pane 的图片引用串进了提交文本')
-        // 第一个 pane 的附件仍然完好，且没有被这次发送清掉。
-        await expect(tray(first).locator('.chat-media-item')).toHaveCount(1)
-        await expect(tray(first).locator('.chat-media-item-staged')).toHaveCount(1)
         assert.deepEqual(f.errors, [])
       })
 
       // 4. 语音：能力探测 → 假麦克风 → ready/partial/transcript 写草稿但不发送。
       if (voiceEngine) await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         const micButton = chat.getByRole('button', { name: '开始语音输入' })
         await expect(micButton).toBeVisible()
@@ -504,13 +481,13 @@ try {
         assert.ok((await f.mic()).stops >= 1, '停止语音后麦克风音轨没有被释放')
         assert.equal(await input(chat).inputValue(), '帮我看一下这张图', '停止语音时改动了草稿')
 
-        // 再开一次，然后切回终端视图：连接与麦克风同样必须释放。
+        // 再开一次，然后打开终端：连接与麦克风同样必须释放。
         await chat.getByRole('button', { name: '开始语音输入' }).click()
         await expect.poll(() => f.voice.frames.filter((frame) => frame === 'start').length).toBe(2)
         await expect(chat.getByText('正在聆听，识别结果会写入草稿')).toBeVisible()
         const stopsBefore = (await f.mic()).stops
-        f.page.getByRole('switch', { name: '对话视图' }).first().click()
-        await expect(f.page.getByRole('region', { name: '对话视图' })).toHaveCount(0)
+        await f.page.getByRole('main').getByRole('button', { name: '终端', exact: true }).click()
+        await expect(chat).toHaveCount(0)
         await expect.poll(() => f.voice.frames.filter((frame) => frame === 'stop').length).toBe(2)
         await expect.poll(() => f.voice.closed.length).toBe(2)
         await expect.poll(async () => (await f.mic()).stops).toBeGreaterThan(stopsBefore)
@@ -519,7 +496,6 @@ try {
 
       // 5. 未启用语音：隐藏入口，绝不触碰麦克风（不弹授权）。
       if (voiceEngine) await withFixture(browser, desktop, { voiceOn: false }, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         await expect(pickButton(chat)).toBeVisible()
         assert.ok(voiceLog.capabilities > 0, '未启用语音时也应该探测一次能力')
@@ -532,7 +508,6 @@ try {
       // 6. 窄宽度：占位区、工具栏、输入框与发送按钮互不重叠，也不横向溢出。
       for (const [label, options] of [['390', mobile], ['320', narrow]]) {
         await withFixture(browser, options, {}, async (f) => {
-          await enterChatView(f.page)
           const chat = chatRegion(f.page)
           await pickImage(f.page, chat, `wide${label}.png`)
           await waitStaged(chat, 1)

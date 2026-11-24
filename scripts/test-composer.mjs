@@ -6,7 +6,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode } from './browser-controls.mjs'
+import { navigateInApp, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_COMPOSER_ARTIFACTS
@@ -48,7 +48,6 @@ const promptDialog = { fingerprint: '0123456789abcdef', title: 'Do you want to p
 
 async function fixture(browser, options, { delayMs = 500, failText = 'FORCE_FAIL', closeOnSend = false, receiptError = '', screen = 'idle' } = {}) {
   const context = await browser.newContext(options)
-  await enterShellMode(context)
   const page = await context.newPage()
   const messages = [], errors = [], prompts = [], answers = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -107,7 +106,7 @@ async function fixture(browser, options, { delayMs = 500, failText = 'FORCE_FAIL
       }
     })
   })
-  await page.goto(base + '/h/composer-test')
+  await page.goto(terminalURL(base, 'composer-test', 'p1'))
   await expect(page.locator('.xterm-rows').first()).toContainText('Composer terminal')
   return { context, page, messages, errors, prompts, answers }
 }
@@ -118,10 +117,9 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(artifacts, name + '.png'), fullPage: true })
 }
 
-async function selectMobileHost(page, name) {
-  await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-  await page.locator('.switcher').getByRole('link', { name, exact: true }).click()
-  await expect(page.locator('.mobile-location')).toContainText(name)
+async function selectMobileHost(page, hostID, name) {
+  await navigateInApp(page, `/h/${hostID}`)
+  await expect(page.locator('.session-header')).toContainText(name)
 }
 
 async function showAuxiliaryKeys(page) {
@@ -188,8 +186,8 @@ try {
       await box.fill('切换前再发')
       await f.page.getByRole('button', { name: '发送', exact: true }).click()
       await expect(f.page.locator('.composer-status')).toContainText('发送中')
-      await f.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-      await f.page.locator('.switcher button').filter({ hasText: '终端 2' }).click()
+      await navigateInApp(f.page, '/h/composer-test?pane=p2&terminal=1')
+      await expect(f.page.locator('.session-header')).toContainText('终端 2')
       await box.fill('切换前再发')
       await expect.poll(() => f.prompts.filter((item) => item.text === '切换前再发').length).toBe(1)
       // 提交钉在点击时的 pane，切换终端不会把它送到别处。
@@ -226,8 +224,8 @@ try {
       await hop.page.getByRole('textbox', { name: '本地输入内容' }).fill('host hop draft')
       await hop.page.getByRole('button', { name: '发送', exact: true }).click()
       await expect(hop.page.locator('.composer-status')).toContainText('发送中')
-      await selectMobileHost(hop.page, '另一台主机')
-      await selectMobileHost(hop.page, '输入框测试')
+      await selectMobileHost(hop.page, 'composer-other', '另一台主机')
+      await selectMobileHost(hop.page, 'composer-test', '输入框测试')
       // 发送是独立的 HTTP 请求，不随工作台连接切换而中断：回来时看到它的真实结果。
       await expect(hop.page.locator('.composer-status')).toContainText('已送达', { timeout: 5000 })
       await expect(hop.page.getByRole('textbox', { name: '本地输入内容' })).toHaveValue('')
@@ -241,8 +239,8 @@ try {
       await expect(eof.page.locator('.composer-status')).not.toContainText('发送失败')
       await expect(eof.page.getByRole('textbox', { name: '本地输入内容' })).toHaveValue('EOF_RECEIPT already written')
       assert.equal(eof.prompts.length, 1)
-      await selectMobileHost(eof.page, '另一台主机')
-      await selectMobileHost(eof.page, '输入框测试')
+      await selectMobileHost(eof.page, 'composer-other', '另一台主机')
+      await selectMobileHost(eof.page, 'composer-test', '输入框测试')
       await expect(eof.page.getByRole('textbox', { name: '本地输入内容' })).toHaveValue('EOF_RECEIPT already written')
       await expect(eof.page.locator('.composer-status')).toContainText('结果未知')
       await expect(eof.page.locator('.composer-status')).not.toContainText('发送失败')
@@ -335,7 +333,7 @@ try {
         const keybar = await view.page.locator('.keybar').boundingBox()
         assert.ok(keybar, `missing keybar at ${width}x${height}`)
         if (height < 500) {
-          await expect(view.page.getByRole('region', { name: '本地输入' })).toHaveCount(0)
+          await expect(view.page.getByRole('region', { name: '本地输入', exact: true })).toHaveCount(0)
           assert.ok(Math.abs(keybar.y + keybar.height - height) <= 1, `keybar does not meet viewport bottom at ${width}x${height}`)
         } else {
           const send = await view.page.getByRole('button', { name: '发送', exact: true }).boundingBox()
@@ -351,7 +349,7 @@ try {
           const screenBox = await view.page.locator('.xterm-screen').first().boundingBox()
           await view.page.touchscreen.tap(screenBox.x + screenBox.width / 3, screenBox.y + screenBox.height / 2)
           await expect(view.page.locator('.xterm-helper-textarea')).toBeFocused()
-          await expect(view.page.getByRole('region', { name: '本地输入' })).toBeVisible()
+          await expect(view.page.getByRole('region', { name: '本地输入', exact: true })).toBeVisible()
           await expect(view.page.getByRole('button', { name: '输入方式：直接输入终端', exact: true })).toBeVisible()
           await view.page.keyboard.type('ls')
           await view.page.getByRole('toolbar', { name: '终端辅助键' }).getByRole('button', { name: 'Tab 键', exact: true }).click()
@@ -368,7 +366,8 @@ try {
         const keyboard = Math.min(360, height)
         await expect.poll(() => view.page.locator('.keybar').evaluate((el) => el.getBoundingClientRect().bottom)).toBe(keyboard)
         if (keyboard < 500) {
-          await expect(view.page.getByRole('region', { name: '本地输入' })).toHaveCount(0)
+          // 正在编辑的本地输入框不藏；没在编辑时把位置让给辅助键。
+          await expect(view.page.getByRole('region', { name: '本地输入', exact: true })).toHaveCount(height < 500 ? 0 : 1)
         } else {
           await expect.poll(() => view.page.getByRole('button', { name: '发送', exact: true }).evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(keyboard + 1)
           await expect(view.page.locator('.composer-status')).toHaveCount(0)
@@ -404,7 +403,7 @@ try {
       }
 
       const desktop = await fixture(browser, { viewport: { width: 1440, height: 900 } })
-      await expect(desktop.page.getByRole('region', { name: '本地输入' })).toHaveCount(0)
+      await expect(desktop.page.getByRole('region', { name: '本地输入', exact: true })).toHaveCount(0)
       await desktop.page.getByRole('button', { name: '本地输入框' }).click()
       await desktop.page.getByRole('textbox', { name: '本地输入内容' }).fill('desktop 整段')
       await desktop.page.getByRole('textbox', { name: '本地输入内容' }).press('Control+Enter')

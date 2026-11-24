@@ -7,7 +7,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode } from './browser-controls.mjs'
+import { navigateInApp, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_SPACE_ARTIFACTS
@@ -61,7 +61,6 @@ const results = []
 
 async function fixture(browser, options, fixtureSnapshot = snapshot) {
   const context = await browser.newContext(options)
-  await enterShellMode(context)
   const page = await context.newPage()
   const messages = [], errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -103,7 +102,7 @@ async function fixture(browser, options, fixtureSnapshot = snapshot) {
       }
     })
   })
-  await page.goto(base + '/h/space-test')
+  await page.goto(terminalURL(base, 'space-test', 'p1'))
   await expect(page.locator('.xterm-rows').first()).toContainText('Space')
   await page.waitForTimeout(150)
   return { context, page, messages, errors }
@@ -114,14 +113,14 @@ async function geometry(page) {
     const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom, right: r.right } }
     const visible = (selector) => [...document.querySelectorAll(selector)].filter((el) => el.getClientRects().length).map(box)
     const bench = document.querySelector('.workbench')
-    const topbar = document.querySelector('.mobile-topbar')
+    const header = document.querySelector('.session-header')
     const dock = document.querySelector('.workbench-dock')
-    const topSafe = topbar ? parseFloat(getComputedStyle(topbar).paddingTop) || 0 : 0
+    const topSafe = header ? parseFloat(getComputedStyle(header).paddingTop) || 0 : 0
     const bottomSafe = dock ? parseFloat(getComputedStyle(dock).paddingBottom) || 0 : 0
     return {
       viewport: { width: innerWidth, height: innerHeight, visualHeight: visualViewport.height },
-      workbench: box(bench), hostbar: visible('.hostbar'), topbar: visible('.mobile-topbar'), mobileHeader: visible('.mobile-header'), mobileTabs: visible('.mobile-tabs'), paneChips: visible('.mobile-pane-chips'),
-      paneHeaders: visible('.pane-header'), bodies: visible('.pane-body'),
+      workbench: box(bench), main: box(document.querySelector('.workbench-main')), hostbar: visible('.hostbar'), header: visible('.session-header'),
+      bodies: visible('.pane-body'),
       titlebars: visible('.terminal-titlebar'), terminals: visible('.terminal-viewport'), panes: visible('.terminal-pane'), surface: visible('.terminal-surface'),
       composer: visible('.composer'), keybar: visible('.keybar'), dock: visible('.workbench-dock'),
       horizontalOverflow: document.documentElement.scrollWidth > innerWidth + 1,
@@ -151,19 +150,16 @@ async function assertMobileSpace(page, minimum = .8) {
   assert.equal(g.horizontalOverflow, false, 'workbench overflows horizontally')
   assert.equal(g.terminals.length, 1, 'mobile renders more than the selected pane')
   assert.equal(g.titlebars.length, 0, 'pane titlebar reserves space by default')
-  assert.equal(g.mobileHeader.length + g.mobileTabs.length, 0, 'extra mobile navigation rows remain')
   assert.equal(g.keybar.length, 0, 'auxiliary keyboard is expanded by default')
-  assert.equal(g.topbar.length, 1, 'missing unified mobile navigation')
-  assert.ok(g.topbar[0].height - g.safeArea.top <= 45, `mobile navigation taller than one row: ${JSON.stringify(g.topbar)}`)
+  assert.equal(g.hostbar.length, 0, 'phone shows the desktop host bar')
+  assert.equal(g.header.length, 1, 'missing session header')
+  // 终端的按钮都挂在会话标题栏里，原地终端上方只有这一行。
+  assert.ok(g.header[0].height - g.safeArea.top <= 49, `session header taller than one row: ${JSON.stringify(g.header)}`)
   assert.ok(g.composer[0].height <= 56, `empty/single-line composer grew: ${JSON.stringify(g.composer)}`)
-  const chipHeight = g.paneChips[0]?.height || 0
-  // The view switch lives in the top bar on phones; a pane header row would only
-  // take terminal lines away, so it counts against the terminal, not the budget.
-  assert.equal(g.paneHeaders.length, 0, `phone pane reserves a header row: ${JSON.stringify(g.paneHeaders)}`)
-  const available = g.workbench.height - g.safeArea.top - g.safeArea.bottom - chipHeight
+  const available = g.workbench.height - g.safeArea.top - g.safeArea.bottom
   const ratio = g.terminals[0].height / available
   assert.ok(ratio >= minimum, `terminal only uses ${(100 * ratio).toFixed(1)}% of available height; minimum ${100 * minimum}%`)
-  await contained(page, '.mobile-topbar button, .composer, .composer-send, .composer-input')
+  await contained(page, '.session-header button, .composer, .composer-send, .composer-input')
   return ratio
 }
 
@@ -188,30 +184,17 @@ async function assertOverlayStable(page, toggle) {
   await expect(toggle).toBeFocused()
 }
 
-async function switchTo(page, title, name) {
-  await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '切换工作区或终端', exact: true })
-  await expect(dialog).toBeVisible()
-  const group = dialog.locator('.switcher-group').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
-  await group.getByRole('button', { name: new RegExp(name) }).click()
-  await expect(dialog).toHaveCount(0)
-}
-
 async function mobileNavigation(page) {
-  await switchTo(page, '终端', '下方终端')
-  await expect(page.locator('.xterm-rows')).toContainText('Space p2')
-  await switchTo(page, '标签页', '验证标签')
-  await expect(page.locator('.xterm-rows')).toContainText('Space p3')
-  await switchTo(page, '工作区', '检查工作区')
-  await expect(page.locator('.xterm-rows')).toContainText('Space p4')
-  await switchTo(page, '工作区', '开发工作区')
-  await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-  await page.getByRole('dialog', { name: '切换工作区或终端', exact: true }).getByRole('link', { name: '另一台布局主机', exact: true }).click()
-  await expect(page).toHaveURL(base + '/h/space-other')
-  await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-  await page.getByRole('dialog', { name: '切换工作区或终端', exact: true }).getByRole('link', { name: '布局测试主机', exact: true }).click()
-  await expect(page).toHaveURL(base + '/h/space-test')
-  await expect(page.locator('.xterm-rows')).toContainText('Space')
+  for (const [paneID, title] of [['p2', '下方终端'], ['p3', '验证终端'], ['p4', '检查终端'], ['p1', '上方终端']]) {
+    await navigateInApp(page, `/h/space-test?pane=${paneID}&terminal=1`)
+    await expect(page.locator('.session-header')).toContainText(title)
+    await expect(page.locator('.xterm-rows')).toContainText(`Space ${paneID}`)
+  }
+  await navigateInApp(page, '/h/space-other')
+  await expect(page.locator('.session-header')).toContainText('另一台布局主机')
+  await navigateInApp(page, '/h/space-test?pane=p1&terminal=1')
+  await expect(page.locator('.session-header')).toContainText('布局测试主机')
+  await expect(page.locator('.xterm-rows')).toContainText('Space p1')
 }
 
 async function keyboardStable(page, engine, messages) {
@@ -314,17 +297,16 @@ try {
         const f = await fixture(browser, { viewport: { width, height } }, desktopSnapshot)
         const g = await record(f.page, `${engine}-${baseline ? 'before' : 'after'}-desktop-${width}x${height}-${direction}`)
         if (!baseline) {
-          assert.equal(g.terminals.length, 2)
-          assert.equal(g.titlebars.length, 0, 'desktop panes reserve titlebar rows')
-          const panes = [...g.panes].sort((a, b) => direction === 'vertical' ? a.y - b.y : a.x - b.x)
-          const gap = direction === 'vertical' ? panes[1].y - panes[0].bottom : panes[1].x - panes[0].right
-          assert.ok(gap >= 0 && gap <= 1.5, `desktop divider is ${gap}px`)
-          for (let i = 0; i < g.panes.length; i++) {
-            assert.ok(g.paneHeaders[i].height > 0 && g.paneHeaders[i].height <= 45, 'pane switch header exceeds one 44px touch row plus its border')
-            assert.ok(Math.abs(g.terminals[i].y - g.bodies[i].y) <= 1, 'terminal has a gap inside its body')
-            assert.ok(g.terminals[i].height >= g.panes[i].height - g.paneHeaders[i].height - 2, 'desktop pane reserves unexpected vertical space')
-          }
-          await assertOverlayStable(f.page, f.page.locator('.pane-controls-toggle').first())
+          // Herdr 标签里分了屏，网页也只原地打开所选的那一个终端。
+          assert.equal(g.terminals.length, 1)
+          assert.equal(g.titlebars.length, 0, 'desktop terminal reserves a titlebar row')
+          const [pane] = g.panes, [header] = g.header
+          assert.ok(pane.y - header.bottom >= 0 && pane.y - header.bottom <= 1.5, `terminal starts ${pane.y - header.bottom}px below the session header`)
+          const floor = g.dock[0]?.y ?? g.main.bottom
+          assert.ok(floor - pane.bottom >= 0 && floor - pane.bottom <= 1.5, `terminal stops ${floor - pane.bottom}px above the main area bottom`)
+          assert.ok(Math.abs(g.terminals[0].y - g.bodies[0].y) <= 1, 'terminal has a gap inside its body')
+          assert.ok(g.terminals[0].height >= pane.height - 2, 'desktop pane reserves unexpected vertical space')
+          await assertOverlayStable(f.page, f.page.locator('.session-header').getByRole('button', { name: '终端工具', exact: true }))
           assert.deepEqual(f.errors, [])
         }
         await f.context.close()
@@ -336,7 +318,7 @@ try {
     return {
       label: g.label, terminalHeight: g.terminals.map((t) => t.height), availableHeight,
       terminalPercent: g.terminals.length === 1 ? +(100 * g.terminals[0].height / availableHeight).toFixed(1) : null,
-      topbars: [...g.hostbar, ...g.topbar, ...g.mobileHeader, ...g.mobileTabs, ...g.titlebars].map((b) => b.height),
+      topbars: [...g.hostbar, ...g.header, ...g.titlebars].map((b) => b.height),
       composerHeight: g.composer.map((c) => c.height), keybarHeight: g.keybar.map((k) => k.height),
     }
   }), null, 2))
