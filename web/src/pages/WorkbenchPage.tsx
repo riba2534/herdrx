@@ -579,7 +579,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   useEffect(() => {
     const fromURL = () => {
       const url = new URL(window.location.href)
-      if (url.searchParams.get('new') !== '1') return
+      // 新建页上换主机时，旧主机的页面卸载前也会收到这次 popstate，参数要留给新主机的页面。
+      if (url.pathname !== `/h/${encodeURIComponent(hostID)}` || url.searchParams.get('new') !== '1') return
       url.searchParams.delete('new')
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
       if (readWorkbenchMode() !== 'ui') openWorkbenchMode('ui')
@@ -591,7 +592,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     fromURL()
     window.addEventListener('popstate', fromURL)
     return () => window.removeEventListener('popstate', fromURL)
-  }, [])
+  }, [hostID])
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {

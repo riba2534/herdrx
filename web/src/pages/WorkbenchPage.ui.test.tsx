@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HibernationStatus, Pane, SeenRounds, Snapshot } from '../types'
@@ -78,6 +78,17 @@ const layout = (tab: string, ids: string[]) => ({ workspace_id: 'w1', tab_id: ta
 // 侧栏的会话行：名称后面跟着状态或所在工作区。
 const sessionRow = (name: RegExp) => within(screen.getByRole('navigation', { name: '会话' })).getByRole('button', { name })
 const phone = () => vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+// 照 App 的路由：地址换了主机就按新主机重建页面。
+function RoutedWorkbench() {
+  const [path, setPath] = useState(window.location.pathname)
+  useEffect(() => {
+    const update = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', update)
+    return () => window.removeEventListener('popstate', update)
+  }, [])
+  const id = decodeURIComponent(path.slice('/h/'.length))
+  return <WorkbenchPage key={id} hostID={id}/>
+}
 
 function publish(next: Snapshot) {
   snapshot = next
@@ -100,6 +111,7 @@ beforeEach(() => {
   snapshotListeners.length = 0
   stateListeners.length = 0
   call.mockReset().mockResolvedValue({})
+  vi.mocked(api.hosts).mockReset().mockResolvedValue({ hosts: [{ id: 'host', name: 'Local', transport: 'local', created_at: '', updated_at: '' }] })
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
   vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
   vi.mocked(api.launchers).mockReset().mockResolvedValue({ supported: true, launchers: [{ name: 'xcc', bypass: true, fullscreen: true, teammate: true }] })
@@ -414,6 +426,24 @@ describe('Web UI mode', () => {
     expect(window.location.search).toBe('?mode=ui')
     expect(window.history.state).toEqual({ inApp: true })
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+  })
+
+  it.each([['desktop', false], ['phone', true]] as const)('stays on the new-session page when another host is picked on it (%s)', async (_, onPhone) => {
+    if (onPhone) phone()
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ id: 'host', name: 'Ubuntu', transport: 'ssh', created_at: '', updated_at: '' }, { id: 'mac', name: 'Mac', transport: 'tailcat', created_at: '', updated_at: '' }] })
+    // 电脑从侧栏打开新建页，手机从任务列表的「新建」进来。
+    window.history.replaceState(null, '', onPhone ? '/h/host?new=1' : '/h/host')
+    render(<RoutedWorkbench/>)
+    if (!onPhone) fireEvent.click(within(await screen.findByRole('complementary')).getByRole('button', { name: '新建会话' }))
+    const composer = await screen.findByRole('region', { name: '新建会话' })
+    fireEvent.keyDown(await within(composer).findByRole('combobox', { name: '主机' }), { key: 'ArrowDown' })
+    fireEvent.click(within(document.querySelector('[data-ui-overlay="select"]') as HTMLElement).getByText('Mac'))
+
+    expect(window.location.pathname).toBe('/h/mac')
+    const next = await screen.findByRole('region', { name: '新建会话' })
+    await waitFor(() => expect(within(next).getByRole('combobox', { name: '主机' })).toHaveTextContent('Mac'))
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    expect(window.location.search).toBe('')
   })
 
   it('keeps the restored pane out of the task list new-session page directories', async () => {
