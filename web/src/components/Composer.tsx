@@ -7,6 +7,8 @@ import type { PaneDialog } from '../types'
 import { DialogCard, usePrimaryDialogCard } from './DialogCard'
 import { useConfirm } from './useConfirm'
 import type { ComposerMediaHost } from '../lib/chatMediaTypes'
+import type { SkillTarget } from '../lib/skillCompletion'
+import { useSkillCompletion } from './SkillCompletion'
 import './Composer.css'
 
 function composing(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
@@ -96,7 +98,7 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
   </div>
 }
 
-export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost }: {
+export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills }: {
   hostID: string
   paneID: string
   visible: boolean
@@ -115,6 +117,8 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
    * 见 docs/design/chat-media-contract.md §8.3。
    */
   mediaHost?: ComposerMediaHost
+  /** 给了就在草稿以 / 开头时补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
+  skills?: SkillTarget
 }) {
   const chat = variant === 'chat'
   const [value, setValue] = useState(() => readComposerDraft(hostID, paneID))
@@ -170,6 +174,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
     setValue(text)
     writeComposerDraft(hostID, paneID, text)
   }
+  const skill = useSkillCompletion(skills, value, change)
 
   // 最新的 props：确认框在发送结果回来之后才弹，必须按此刻的上传状态判断，不能用发起时的快照。
   const latest = useRef({ sendDisabled, mediaHost })
@@ -207,6 +212,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (composing(event)) return
+    if (skill.keyDown(event)) return
     if (event.key !== 'Enter') return
     // 长按 Enter 会持续产生 repeat keydown，这里一律不发送；发送中的重入由 composerInFlight 拦截。
     if (event.repeat) return
@@ -244,8 +250,10 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
   </div>
   return <>{dialogCard}<div className={`composer${compact ? ' composer-compact' : ''}${chat ? ' composer-chat' : ''}`} role="region" aria-label={chat ? '对话输入' : '本地输入'}>
     {compact && !chat && <InputModeMenu key={`${hostID}:${paneID}`} directInput={directInput} onDirectInput={onDirectInput} onLocalInput={selectLocalInput}/>}
+    {skill.popup}
     {mediaHost?.tray && <div className="composer-media">{mediaHost.tray}</div>}
     <textarea
+      {...skill.inputProps}
       ref={textareaRef}
       className="input composer-input"
       aria-label={chat ? '对话输入内容' : '本地输入内容'}
@@ -258,8 +266,8 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
       spellCheck={false}
       enterKeyHint={chat && !compact ? 'send' : 'enter'}
       disabled={!canEdit}
-      onChange={(event) => change(event.target.value)}
-      onFocus={onLocalInput}
+      onChange={(event) => { change(event.target.value); skill.track(event.target) }}
+      onFocus={(event) => { skill.track(event.target); onLocalInput() }}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
     />

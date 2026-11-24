@@ -458,6 +458,29 @@ describe('candidate selection', () => {
   })
 })
 
+describe('skill completion', () => {
+  it('completes / with the skills of the bound session and asks only with its token', async () => {
+    const pages = sequence(candidatesPage, boundPage([text('u1', 'user', '问题')]))
+    let transcriptCalls = 0
+    const mock = transcriptServer((url) => url.includes('/skills')
+      ? { skills: [{ name: 'user-alpha', description: 'Synthetic skill.' }] }
+      : pages(url, transcriptCalls++))
+    render(<ChatView {...props()}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    // 还没对上会话记录：说明原因，不发请求。
+    fireEvent.change(box, { target: { value: '/' } })
+    expect(screen.getByText(/对上会话记录后才能列出 skill/)).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '' } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
+    await waitFor(() => expect(screen.getByText('问题')).toBeInTheDocument())
+    fireEvent.change(box, { target: { value: '/us' } })
+    expect(await screen.findByRole('option', { name: /user-alpha/ })).toBeInTheDocument()
+    const skillURLs = mock.mock.calls.map((call) => String(call[0])).filter((url) => url.includes('/skills'))
+    expect(skillURLs).toEqual(['/api/hosts/host/panes/p1/skills?session=cand-1'])
+  })
+})
+
 describe('explicit DSH read source', () => {
   const dshPane: Pane = { ...basePane, agent: '' }
   const dshCandidate = { id: 'cand-dsh', agent: 'dsh' as const, session_id: 'dsh-aaaa1111', updated_at: '2026-09-13T04:00:00Z' }

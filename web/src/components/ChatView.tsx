@@ -416,6 +416,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
           onLocalInput={() => {}}
           stageImage={stageImage}
           readSend={readComposerSend}
+          skills={pane.agent === 'claude' && !dshSelected ? { hostID, paneID, session: state.session ?? '' } : undefined}
           voice={
             <VoiceInput
               hostID={hostID}

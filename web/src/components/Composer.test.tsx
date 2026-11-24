@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APIError, api, invalidateAuthentication } from '../lib/api'
 import { clearComposerDrafts, composerInFlight, readComposerDraft, readComposerSend } from '../lib/composerDrafts'
-import type { PaneDialog, PanePromptInput, PanePromptResult } from '../types'
+import type { PaneDialog, PanePromptInput, PanePromptResult, PaneSkillsResult } from '../types'
 import { Composer } from './Composer'
 
 const user = { id: 'user', email: 'user@example.test', role: 'user', display_name: 'User' }
@@ -545,5 +545,173 @@ describe('Composer chat variant', () => {
     await act(async () => calls[0].resolve())
     await waitFor(() => expect(readComposerSend('host', 'p1').status).toBe('delivered'))
     expect(prompt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Composer skill completion', () => {
+  const skills = { hostID: 'host', paneID: 'p1', session: 'sealed-1' }
+  const listed: PaneSkillsResult = { skills: [
+    { name: 'review-notes', description: 'Synthetic notes skill.' },
+    { name: 'code-review', description: 'Synthetic review skill.' },
+    { name: 'user-alpha' },
+  ] }
+  const optionNames = () => screen.queryAllByRole('option').map((option) => option.querySelector('code')?.textContent)
+  const chatBox = () => screen.getByRole('textbox', { name: '对话输入内容' })
+
+  it('lists matching skills under a leading slash, moves with arrows, and fills with Enter or Tab instead of sending', async () => {
+    const prompt = mockPrompt()
+    const fetchSkills = vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    expect(box).toHaveAttribute('aria-autocomplete', 'list')
+    fireEvent.change(box, { target: { value: '/' } })
+    const list = await screen.findByRole('listbox', { name: 'skill 补全' })
+    expect(fetchSkills).toHaveBeenCalledWith('host', 'p1', 'sealed-1')
+    expect(optionNames()).toEqual(['/review-notes', '/code-review', '/user-alpha'])
+    expect(within(list).getAllByRole('option')[1]).toHaveTextContent('Synthetic review skill.')
+
+    fireEvent.change(box, { target: { value: '/rev' } })
+    expect(optionNames()).toEqual(['/review-notes', '/code-review'])
+    const options = screen.getAllByRole('option')
+    expect(box).toHaveAttribute('aria-controls', list.id)
+    expect(box).toHaveAttribute('aria-activedescendant', options[0].id)
+    expect(fireEvent.keyDown(box, { key: 'ArrowDown' })).toBe(false)
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(box, { key: 'ArrowUp' })
+    expect(box).toHaveAttribute('aria-activedescendant', options[1].id)
+
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
+    expect(box).toHaveValue('/code-review ')
+    expect(readComposerDraft('host', 'p1')).toBe('/code-review ')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    fireEvent.change(box, { target: { value: '/us' } })
+    expect(optionNames()).toEqual(['/user-alpha'])
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(false)
+    expect(box).toHaveValue('/user-alpha ')
+    expect(prompt).not.toHaveBeenCalled()
+
+    // 补全之后 Enter 恢复发送；30 秒内重新打开用的是同一份列表。
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '/user-alpha ', submit: true })
+    expect(fetchSkills).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes Escape for itself so the run is not interrupted, then lets the next one through', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    const seen: boolean[] = []
+    const watch = (event: KeyboardEvent) => { if (event.key === 'Escape') seen.push(event.defaultPrevented) }
+    window.addEventListener('keydown', watch)
+    try {
+      render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+      const box = chatBox()
+      fireEvent.change(box, { target: { value: '/rev' } })
+      await screen.findByRole('listbox')
+      fireEvent.keyDown(box, { key: 'Escape' })
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+      fireEvent.keyDown(box, { key: 'Escape' })
+      expect(seen).toEqual([true, false])
+      // 收起后接着输入会重新打开。
+      fireEvent.change(box, { target: { value: '/re' } })
+      expect(screen.getByRole('listbox')).toBeInTheDocument()
+    } finally {
+      window.removeEventListener('keydown', watch)
+    }
+  })
+
+  it('stays closed during IME composition and opens once it ends', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.compositionStart(box)
+    fireEvent.change(box, { target: { value: '/rev' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(box).toHaveValue('/rev')
+    fireEvent.compositionEnd(box)
+    expect(await screen.findByRole('listbox')).toBeInTheDocument()
+  })
+
+  it('keeps focus in the input when an option is tapped, and closes while the input is not focused', async () => {
+    const prompt = mockPrompt()
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" compact skills={skills}/>)
+    const box = chatBox()
+    box.focus()
+    fireEvent.change(box, { target: { value: '/' } })
+    await screen.findByRole('listbox')
+    fireEvent.blur(box)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    fireEvent.focus(box)
+    const option = screen.getAllByRole('option')[2]
+    // 按下不夺焦：手机矮屏下输入框失焦会被整个隐藏。
+    expect(fireEvent.pointerDown(option)).toBe(false)
+    fireEvent.click(option)
+    expect(box).toHaveValue('/user-alpha ')
+    expect(box).toHaveFocus()
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it('says why nothing is listed and leaves Enter to send', async () => {
+    const prompt = mockPrompt()
+    let resolve!: (result: PaneSkillsResult) => void
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+      .mockReturnValueOnce(new Promise((done) => { resolve = done }))
+      .mockResolvedValueOnce({ skills: [] })
+      .mockRejectedValueOnce(new Error('network down'))
+    const { rerender } = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: '' }}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/' } })
+    expect(screen.getByText('对上会话记录后才能列出 skill，可先发出第一条消息或选择会话记录。')).toBeInTheDocument()
+    expect(fetchSkills).not.toHaveBeenCalled()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    expect(await screen.findByText('正在读取 skill 列表…')).toBeInTheDocument()
+    await act(async () => resolve({ skills: [], reason: 'unsupported_transport' }))
+    expect(screen.getByText('当前接入方式读不到 skill 列表，可打开终端输入 / 查看。')).toBeInTheDocument()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 没有可选项时 Enter 照常发送，内置命令不受影响。
+    fireEvent.change(box, { target: { value: '/compact' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '/compact' })
+    await waitFor(() => expect(box).toHaveValue(''))
+
+    // 每次打开都重读：先是还没写清单，再是读取失败。
+    fireEvent.change(box, { target: { value: '/' } })
+    expect(await screen.findByText('发出第一条消息后才能列出 skill')).toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.change(box, { target: { value: '/a' } })
+    expect(await screen.findByText('读取 skill 列表失败：network down')).toBeInTheDocument()
+    expect(fetchSkills).toHaveBeenCalledTimes(3)
+  })
+
+  it('hides when a full list has no match, and flags a list that may be incomplete', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ ...listed, stale: true })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/rev' } })
+    await screen.findByRole('listbox')
+    expect(screen.getByText('列表可能不全')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '/compact' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.queryByText('列表可能不全')).not.toBeInTheDocument()
+  })
+
+  it('does nothing without a skill target', async () => {
+    const prompt = mockPrompt()
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat"/>)
+    const box = chatBox()
+    expect(box).not.toHaveAttribute('aria-autocomplete')
+    fireEvent.change(box, { target: { value: '/rev' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(fetchSkills).not.toHaveBeenCalled()
   })
 })
