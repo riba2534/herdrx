@@ -102,6 +102,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const dockRef = useRef<HTMLDivElement>(null)
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false)
   const mobileToolsTrigger = useRef<HTMLButtonElement>(null)
+  const [terminalTools, setTerminalTools] = useState<HTMLElement | null>(null)
   const [inputFocusRequest, setInputFocusRequest] = useState(0)
   const [prefix, setPrefix] = useState(false)
   const [terminalInput, setTerminalInput] = useState<((data: string) => void) | null>(null)
@@ -992,6 +993,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const desktopTerminalButtons = <>
     {coarse && <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" data-tooltip="Esc、Ctrl、方向键等辅助键" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => { keysDismissedRef.current = open; return !open })}><Keyboard size={16}/></Button>}
     <Button className="tool-button" aria-label="本地输入框" aria-pressed={composerOpen} data-tooltip="在本地编辑后再整段发送" onClick={() => setDesktopInput((current) => ({ composerOpen: !current.composerOpen, directInput: current.composerOpen }))}>本地输入</Button>
+    <span className="console-terminal-tools" ref={setTerminalTools}/>
   </>
   const sessionHeader = (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => {
     if (!pane) return mobile ? <SessionHeader title={host?.name || '工作台'} compact back={back} items={[{ id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) }]}/> : null
@@ -1022,6 +1024,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     compact={mobile}
     controlsOpen={mobile ? mobileToolsOpen : undefined}
     onControlsOpenChange={mobile ? setMobileToolsOpen : undefined}
+    toolsTarget={mobile ? undefined : terminalTools}
     client={client}
     pane={uiTerminalPane}
     onContextMenu={(event) => openContextMenu(event, { kind: 'pane', pane: uiTerminalPane })}

@@ -195,17 +195,9 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .terminal-pane { width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; container: terminal-pane / inline-size; overflow: hidden; background: var(--terminal); border: 0; border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 .terminal-pane-active { border-color: var(--accent); }
 .terminal-pane-active .terminal-titlebar { background: var(--surface-raised); }
-.terminal-pane-active .pane-header { background: var(--surface-raised); }
-/* 紧凑 header 在布局流里：名称可截断、可隐藏；视图开关 flex:0 0 auto，永远不被名称盖住。 */
-.pane-header { flex: 0 0 auto; min-width: 0; min-height: var(--pane-bar-height); padding: 0 4px 0 6px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 11px; line-height: 1; }
-.pane-header-name { flex: 0 1 auto; min-width: 0; margin-right: auto; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; opacity: .85; color: var(--text); }
-.pane-header-name > span:not(.status-dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pane-header-tools { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; }
-/* 对话覆盖层只覆盖 header 下面的 body；header 在终端和对话视图都可见。 */
 .pane-body { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
 .terminal-titlebar { position: absolute; z-index: 7; top: 0; left: 0; right: 0; height: var(--pane-bar-height); min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 0 8px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--border); font-size: 11px; line-height: 1; }
 .terminal-titlebar[hidden] { display: none; }
-.pane-controls-toggle { flex: 0 0 auto; width: 28px; height: 24px; opacity: 0; background: var(--panel); border: 1px solid var(--border); }
 /* 画面角标：说明远端网格与尺寸控制状态，点开是本地显示与任务尺寸工具。放在右上角，避开 Agent 底部输入行。 */
 .pane-display { position: absolute; z-index: 6; top: 6px; bottom: 6px; right: 6px; max-width: calc(100% - 12px); display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
 .pane-display > * { pointer-events: auto; }
@@ -232,8 +224,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .pane-display-font .tool-button { width: 44px; }
 .pane-display-font output { min-width: 60px; text-align: center; font-variant-numeric: tabular-nums; }
 .pane-display-section > .button { width: 100%; min-height: 36px; justify-content: center; }
-.terminal-pane:hover .pane-controls-toggle, .pane-controls-toggle:focus-visible { opacity: 1; }
-.terminal-pane-tools-open .pane-controls-toggle { opacity: 1; }
 .terminal-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
 .terminal-title > span:not(.status-dot) { flex: 0 1 auto; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .terminal-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
@@ -469,8 +459,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .history-navigation { position: absolute; z-index: 4; right: 8px; bottom: 8px; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
 .pane-menu-button { display: none; }
 .terminal-pane-passthrough .pane-menu-button { display: inline-flex; }
-.pane-menu-standalone { width: 28px; height: 24px; opacity: 0; background: var(--panel); border: 1px solid var(--border); }
-.terminal-pane:hover .pane-menu-standalone, .pane-menu-standalone:focus-visible { opacity: 1; }
 .workbench .modal-backdrop { height: var(--workbench-height, 100dvh); bottom: auto; padding-top: max(16px, env(safe-area-inset-top)); padding-right: max(16px, env(safe-area-inset-right)); padding-left: max(16px, env(safe-area-inset-left)); }
 .workbench .modal { max-height: calc(var(--workbench-height, 100dvh) - 32px); }
 .workbench .settings-modal { scroll-padding-block: 16px; }
@@ -481,7 +469,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench-compact .pane-menu-button { display: inline-flex; }
 .workbench-compact .hostbar { padding-left: max(4px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); }
 .workbench-compact .keybar { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
-.workbench-compact .pane-header { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); }
 /* Margin, not padding: a scroll container paints overflowing text into its padding, which would put terminal text under a landscape notch. */
 .workbench-compact .terminal-viewport { margin-left: env(safe-area-inset-left); margin-right: env(safe-area-inset-right); }
 .workbench-compact .pane-display { right: calc(2px + env(safe-area-inset-right)); }
@@ -512,13 +499,6 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .display-zoom, .display-fit, .terminal-title small, .terminal-titlebar .terminal-title { display: none; }
   .terminal-titlebar { height: auto; min-height: var(--pane-bar-height); }
   .terminal-tools { flex: 1; flex-shrink: 1; flex-wrap: wrap; min-width: 0; justify-content: flex-end; }
-}
-/* 名称先让位：更窄的分屏隐藏 Agent 名称，视图开关始终留在 header 里。 */
-@container terminal-pane (max-width: 480px) {
-  .pane-header-name { display: none; }
-}
-/* 极窄分屏：只收起开关两侧的文字，滑块仍在，开关本身不会被裁掉。 */
-@container terminal-pane (max-width: 220px) {
 }
 @container terminal-pane (max-width: 280px) {
   .display-toolbar { display: none; }
@@ -560,10 +540,6 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .workbench-short .chat-compose .composer.composer-compact .composer-send { min-height: 36px; height: 36px; max-height: 36px; }
 .workbench-short .chat-compose .composer.composer-compact .composer-input { padding-block: 6px; overflow: hidden; }
 .workbench-short .chat-notice { display: none; }
-@media (pointer: coarse) {
-  .pane-controls-toggle { opacity: 1; }
-}
-
 .terminal-pending { position: absolute; z-index: 5; top: 8px; left: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 12px; }
 .switcher-feedback { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--ui-danger); background: var(--ui-danger-bg); color: var(--ui-danger); }
 .switcher-feedback > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

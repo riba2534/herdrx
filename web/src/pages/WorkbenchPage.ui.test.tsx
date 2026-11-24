@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEventHandler, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HibernationStatus, Pane, SeenRounds, Snapshot } from '../types'
@@ -58,7 +59,7 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}</div>,
+  TerminalPane: (props: { pane: Pane; active: boolean; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
   ChatView: (props: { pane: Pane; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode }) => <div role="region" aria-label="对话视图">
@@ -300,7 +301,7 @@ describe('Web UI mode', () => {
     expect(group()).toHaveAttribute('open')
   })
 
-  it('gives the in-place terminal on a computer the local input box and the terminal menu without split or view items', async () => {
+  it('gives the in-place terminal on a computer the local input box, its tools in the session header and the terminal menu without split or view items', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     expect(screen.queryByRole('button', { name: '本地输入框' })).not.toBeInTheDocument()
@@ -309,6 +310,8 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '本地输入框' }))
     expect(screen.getByRole('button', { name: '本地输入框' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument()
+    // 终端自己的工具挂进会话标题栏，终端上面不再有第二行标题。
+    expect(screen.getByRole('button', { name: '终端工具' }).closest('.session-header')).not.toBeNull()
 
     fireEvent.contextMenu(screen.getByTestId('terminal-pane-p1'))
     expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['复制', '粘贴', '全选', '清除选区', '搜索', '重命名终端', '清除终端名称', '将右键发送给终端（Shift+右键仍打开本菜单）', '关闭终端'])
