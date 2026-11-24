@@ -1011,7 +1011,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       compact={mobile}
       back={mobile ? back : undefined}
       onRename={() => renameSession(pane)}
-      terminal={{ open: uiTerminalPanes.has(pane.pane_id), onToggle: () => setUiTerminalOpen(pane.pane_id, !uiTerminalPanes.has(pane.pane_id)) }}
+      terminal={{ open: uiTerminalPanes.has(pane.pane_id), returnsTo: consoleShowsChat(pane) && !showsScreen(pane) ? 'chat' : 'screen', onToggle: () => setUiTerminalOpen(pane.pane_id, !uiTerminalPanes.has(pane.pane_id)) }}
       actions={uiTerminalPanes.has(pane.pane_id) ? mobile ? mobileTerminalButtons : desktopTerminalButtons : extra.actions}
       items={items}
     />

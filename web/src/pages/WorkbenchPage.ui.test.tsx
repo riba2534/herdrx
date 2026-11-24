@@ -263,6 +263,26 @@ describe('Web UI mode', () => {
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
   })
 
+  it('names the screen as where the title bar goes back to from the terminal of a session shown as its screen', async () => {
+    writePaneViewMode('host', 'p1', 'screen')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '画面视图' })
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(await screen.findByTestId('terminal-pane-p2')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '对话' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '画面' })).toHaveAttribute('data-tooltip', '回到画面')
+    fireEvent.click(screen.getByRole('button', { name: '画面' }))
+    expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
+    expect(screen.queryByTestId('terminal-pane-p2')).not.toBeInTheDocument()
+    // Claude 会话改看画面后，同样回到画面。
+    fireEvent.click(sessionRow(/^空闲\s*Claude 会话\s*空闲$/))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-active', 'true')
+    fireEvent.click(screen.getByRole('button', { name: '画面' }))
+    expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p1')
+  })
+
   it('keeps the in-place terminal of each session open across session switches, host switches and a refresh', async () => {
     const first = render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
