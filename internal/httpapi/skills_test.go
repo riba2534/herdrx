@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/riba2534/herdrx/internal/agentlog"
+	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/store"
 )
@@ -237,5 +239,141 @@ func TestSkillsAuditsOnlyDenials(t *testing.T) {
 	details := string(denied[0].Details)
 	if !strings.Contains(details, `"w1:p1"`) || strings.Contains(details, "sealed-token") {
 		t.Fatalf("denied audit details = %s", details)
+	}
+}
+
+// skillDirsTestEndpoint 再加上 skills 目录的列举；没登记的目录按不存在回。
+type skillDirsTestEndpoint struct {
+	skillsTestEndpoint
+	listings map[string]dirlist.Result
+	listErr  error
+	listed   []string
+}
+
+func (e *skillDirsTestEndpoint) Directories(_ context.Context, request dirlist.Request) (dirlist.Result, error) {
+	e.listed = append(e.listed, request.Path)
+	if e.listErr != nil {
+		return dirlist.Unsupported(dirlist.ReasonReadFailed), e.listErr
+	}
+	if listing, ok := e.listings[request.Path]; ok {
+		return listing, nil
+	}
+	return dirlist.Found(dirlist.Listing{Error: "not_found"}), nil
+}
+
+func skillDirListing(dir string, names ...string) dirlist.Result {
+	entries := make([]dirlist.Entry, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, dirlist.Entry{Name: name, Link: true})
+	}
+	return dirlist.Found(dirlist.Listing{Path: dir, Home: "/home/u", Entries: entries})
+}
+
+func skillsPayload(t *testing.T, payload map[string]any) []string {
+	t.Helper()
+	var got []string
+	for _, item := range payload["skills"].([]any) {
+		skill := item.(map[string]any)
+		entry := skill["name"].(string)
+		if skill["manual"] == true {
+			entry += " (manual)"
+		}
+		if description, ok := skill["description"].(string); ok {
+			entry += ": " + description
+		}
+		got = append(got, entry)
+	}
+	return got
+}
+
+// 清单里没有的目录名补在后面、标手动调用、不带描述；用户和项目两处去重，清单里已有的不重复。
+func TestSkillsFillsInManualSkillsFromSkillDirectories(t *testing.T) {
+	endpoint := &skillDirsTestEndpoint{
+		skillsTestEndpoint: skillsTestEndpoint{
+			transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/fallback", "/srv/proj")},
+			result:                 herdr.ClaudeSkillsResult{Skills: []agentlog.ClaudeSkill{{Name: "user-alpha", Description: "Synthetic skill."}, {Name: "example-plugin:review"}}},
+		},
+		listings: map[string]dirlist.Result{
+			"~/.claude/skills":         skillDirListing("/home/u/.claude/skills", "manual-beta", "scratch-space", "user-alpha"),
+			"/srv/proj/.claude/skills": skillDirListing("/srv/proj/.claude/skills", "manual-beta", "project-gamma"),
+		},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+
+	payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	want := []string{"user-alpha: Synthetic skill.", "example-plugin:review", "manual-beta (manual)", "scratch-space (manual)", "project-gamma (manual)"}
+	if got := skillsPayload(t, payload); !slices.Equal(got, want) {
+		t.Fatalf("skills = %q, want %q", got, want)
+	}
+	if !slices.Equal(endpoint.listed, []string{"~/.claude/skills", "/srv/proj/.claude/skills"}) {
+		t.Fatalf("listed = %q", endpoint.listed)
+	}
+	if _, present := payload["manual"]; present {
+		t.Fatalf("payload = %v", payload)
+	}
+
+	// 项目没有自己的 skills 目录是常态，不算没列成。
+	other := &skillDirsTestEndpoint{skillsTestEndpoint: endpoint.skillsTestEndpoint, listings: endpoint.listings}
+	other.snapshot = agentPane(agentlog.AgentClaude, "/srv/other", "")
+	fixture = newTranscriptFixture(t, other)
+	payload = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	if got := skillsPayload(t, payload); len(got) != 4 || got[3] != "scratch-space (manual)" {
+		t.Fatalf("skills = %q", got)
+	}
+	if _, present := payload["manual"]; present || !slices.Equal(other.listed, []string{"~/.claude/skills", "/srv/other/.claude/skills"}) {
+		t.Fatalf("payload = %v listed = %q", payload, other.listed)
+	}
+}
+
+// 读不了会话记录或清单还没写出来时不去列目录。
+func TestSkillsFillsInOnlyWhenTheListingExists(t *testing.T) {
+	endpoint := &skillDirsTestEndpoint{
+		skillsTestEndpoint: skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")}},
+		listings:           map[string]dirlist.Result{"~/.claude/skills": skillDirListing("/home/u/.claude/skills", "manual-beta")},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+	for _, result := range []herdr.ClaudeSkillsResult{{}, {Reason: herdr.ChatReasonSessionUnavailable}, {Reason: herdr.ChatReasonReadDenied}} {
+		endpoint.result = result
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+		if skills := payload["skills"].([]any); len(skills) != 0 {
+			t.Fatalf("%+v: skills = %v", result, skills)
+		}
+	}
+	if len(endpoint.listed) != 0 {
+		t.Fatalf("listed = %q", endpoint.listed)
+	}
+}
+
+// 旧 Tailcat 受控端没有目录命令、传输失败时照常回清单，并说明手动调用的可能没补全。
+func TestSkillsManualFillInDegradesHonestly(t *testing.T) {
+	transcript := herdr.ClaudeSkillsResult{Skills: []agentlog.ClaudeSkill{{Name: "user-alpha"}}}
+	oldDaemon := &skillDirsTestEndpoint{
+		skillsTestEndpoint: skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")}, result: transcript},
+		listings: map[string]dirlist.Result{
+			"~/.claude/skills":         dirlist.Unsupported(dirlist.ReasonUnsupportedAgent),
+			"/srv/proj/.claude/skills": dirlist.Unsupported(dirlist.ReasonUnsupportedAgent),
+		},
+	}
+	broken := &skillDirsTestEndpoint{
+		skillsTestEndpoint: skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")}, result: transcript},
+		listErr:            errors.New("channel closed"),
+	}
+	noLister := &skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")}, result: transcript}
+	for name, test := range map[string]struct {
+		endpoint herdr.Endpoint
+		want     string
+	}{
+		"old daemon":      {oldDaemon, dirlist.ReasonUnsupportedAgent},
+		"transport error": {broken, dirlist.ReasonReadFailed},
+		"no capability":   {noLister, dirlist.ReasonUnsupportedAgent},
+	} {
+		fixture := newTranscriptFixture(t, test.endpoint)
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+		if payload["manual"] != test.want || !slices.Equal(skillsPayload(t, payload), []string{"user-alpha"}) {
+			t.Fatalf("%s: payload = %v", name, payload)
+		}
+		if _, present := payload["reason"]; present {
+			t.Fatalf("%s: payload = %v", name, payload)
+		}
 	}
 }
