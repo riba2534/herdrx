@@ -1,13 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MouseEvent as ReactMouseEvent } from 'react'
-import type { HibernationStatus, Layout, SeenRounds, Snapshot } from '../types'
+import type { HibernationStatus, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS } from '../lib/terminalKeys'
-import { clearPaneViewModes, readPaneViewMode } from '../lib/paneViewMode'
-import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
+import { clearPaneViewModes } from '../lib/paneViewMode'
 import { resetWorkbenchSessionCache } from '../lib/workbenchSession'
 
 const { call, connection, retryNow, snapshotListeners, paneInput } = vi.hoisted(() => ({
@@ -73,37 +71,28 @@ vi.mock('../lib/api', () => ({
   currentSessionID: () => 'workbench-session',
   onAuthEvent: () => () => {},
 }))
-// 用可观察的替身替代真实 xterm 面板：暴露收到的 viewMode / connected，
-// 并提供和真实工具栏一致的“终端 / 对话”切换入口。
+// 用可观察的替身替代真实 xterm 面板：暴露收到的 connected 和直接输入状态。
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: { pane_id: string }; viewMode: string; connected: boolean; active: boolean; directInput?: boolean; sourceCols?: number; sourceRows?: number; hibernation?: string; hibernationMode?: string | null; onViewModeChange: (mode: string) => void; onFocus: () => void; onDirectInput?: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
+  TerminalPane: (props: { pane: { pane_id: string }; connected: boolean; active: boolean; directInput?: boolean; onDirectInput?: () => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
     data-testid={`terminal-pane-${props.pane.pane_id}`}
-    data-view-mode={props.viewMode}
-    data-hibernation={props.hibernation}
-    data-hibernation-mode={props.hibernationMode ?? undefined}
     data-connected={props.connected ? 'true' : 'false'}
     data-active={props.active ? 'true' : 'false'}
     data-direct-input={props.directInput ? 'true' : 'false'}
-    data-source-size={`${props.sourceCols}x${props.sourceRows}`}
-    onContextMenu={props.onContextMenu}
   >
     <button aria-label={`点 ${props.pane.pane_id} 终端直接输入`} onClick={() => props.onDirectInput?.()}>点终端</button>
-    <button aria-label={`聚焦 ${props.pane.pane_id}`} onClick={() => props.onFocus()}>聚焦</button>
     <button aria-label={`${props.pane.pane_id} 接通终端输入`} onClick={() => props.onControlReady?.((data) => { paneInput.push(data) }, (key) => { paneInput.push(`key:${key}`) })}>接通</button>
     {/* 软键盘在 xterm 里键入一个字母：真实组件在 onData 里先过 transformInput 再发送。 */}
     <button aria-label={`${props.pane.pane_id} 软键盘输入 a`} onClick={() => paneInput.push(props.transformInput ? props.transformInput('a') : 'a')}>a</button>
     <button aria-label={`${props.pane.pane_id} 软键盘回车`} onClick={() => { const data = props.transformInput ? props.transformInput('\r') : '\r'; if (data) paneInput.push(data) }}>回车</button>
-    <button aria-label={`${props.pane.pane_id} 切到对话视图`} aria-pressed={props.viewMode === 'chat'} onClick={() => props.onViewModeChange('chat')}>对话</button>
-    <button aria-label={`${props.pane.pane_id} 切回终端视图`} aria-pressed={props.viewMode === 'terminal'} onClick={() => props.onViewModeChange('terminal')}>终端</button>
   </div>,
+}))
+vi.mock('../components/ScreenView', () => ({
+  ScreenView: (props: { pane: { pane_id: string } }) => <div role="region" aria-label="画面视图">{props.pane.pane_id}</div>,
 }))
 
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
-  // 这些用例测的是终端工作台：显式进入 Web Shell 模式（默认是 Web UI）。
-  localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
-  resetWorkbenchModeForTest()
   clearComposerDrafts()
   clearPaneViewModes()
   resetWorkbenchSessionCache()
@@ -143,8 +132,20 @@ afterEach(() => {
 
 async function waitForRestoredWorkbench() {
   await waitFor(() => {
-    expect(document.querySelector('.workspace-row[aria-current="true"]')).toBeTruthy()
+    expect(document.querySelector('.session-row-main[aria-current="true"]')).toBeTruthy()
   })
+}
+
+// 侧栏的会话行：Agent 会话以状态开头，普通终端以名称开头。
+const sessionRow = (name: RegExp) => within(screen.getByRole('navigation', { name: '会话' })).getByRole('button', { name })
+
+// 原地终端按 pane 记在本标签页；要用 xterm、本地输入框或辅助键的用例先把它打开。
+function openTerminalInPlace(...paneIDs: string[]) {
+  sessionStorage.setItem('herdrx.ui-terminal-panes.host', JSON.stringify(paneIDs.length ? paneIDs : ['w1:p1']))
+}
+
+function press(key: string, init: KeyboardEventInit = {}) {
+  fireEvent.keyDown(window, { key, ctrlKey: false, altKey: false, metaKey: false, ...init })
 }
 
 function emitSnapshot(value: Snapshot = snapshot, hibernation?: HibernationStatus) {
@@ -313,18 +314,6 @@ describe('workbench task count', () => {
   })
 })
 
-describe('workbench shell sidebar', () => {
-  it('names a hibernated agent by its hibernation state, like the Web UI rows', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await waitForRestoredWorkbench()
-    const agentRow = () => document.querySelector('.agent-row[aria-current="true"]') as HTMLElement
-    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
-    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: {}, keep_awake: [], closed: [] }))
-    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
-    expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · 1 · 已休眠')
-  })
-})
-
 describe('workbench pane deep link', () => {
   afterEach(() => window.history.replaceState(null, '', '/'))
 
@@ -332,8 +321,7 @@ describe('workbench pane deep link', () => {
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     window.history.replaceState(null, '', '/h/host?pane=w1%3Ap2')
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(screen.getByRole('button', { pressed: true, name: '空闲 2' })).toBeInTheDocument())
-    expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('alpha')
+    await waitFor(() => expect(sessionRow(/^w1:p2\s*alpha$/)).toHaveAttribute('aria-current', 'true'))
     expect(window.location.pathname + window.location.search).toBe('/h/host')
     await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'w1', tab_id: 'w1:t2', pane_id: 'w1:p2' })))
   })
@@ -350,9 +338,8 @@ describe('workbench session restore', () => {
   it('lands on the last workspace after a PC ↔ phone handoff', async () => {
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(screen.getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true'))
-    expect(screen.queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
-    expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta')
+    await waitFor(() => expect(sessionRow(/^空闲\s*agent2/)).toHaveAttribute('aria-current', 'true'))
+    expect(sessionRow(/^空闲\s*agent1/)).not.toHaveAttribute('aria-current')
     await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({
       host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', client_class: 'desktop',
     })))
@@ -363,14 +350,13 @@ describe('workbench session restore', () => {
     localStorage.setItem('herdrx.sidebar-open', 'false')
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta'))
+    await waitFor(() => expect(sessionRow(/^空闲\s*agent2/)).toHaveAttribute('aria-current', 'true'))
     const bench = document.querySelector('.workbench')
     expect(bench).toHaveAttribute('data-window-form', 'large')
     expect(bench).not.toHaveClass('workbench-compact')
     expect(bench).not.toHaveClass('workbench-sidebar-closed')
     expect(screen.getByRole('button', { name: '收起侧边栏' })).toBeInTheDocument()
     expect(document.querySelector('.hostbar')).toBeTruthy()
-    expect(document.querySelector('.mobile-topbar')).toBeNull()
   })
 
   it('uses compact chrome when the attaching client is a phone, even if the snapshot was written on desktop', async () => {
@@ -379,7 +365,7 @@ describe('workbench session restore', () => {
       session: { host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', device_id: 'pc-1', client_class: 'desktop' as const },
     })
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(screen.getByRole('button', { name: '切换工作区或终端' })).toHaveTextContent('beta'))
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('w2:p1')
     const bench = document.querySelector('.workbench')
     expect(bench).toHaveAttribute('data-window-form', 'compact')
     expect(bench).toHaveClass('workbench-compact')
@@ -394,7 +380,7 @@ describe('workbench session restore', () => {
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     render(<WorkbenchPage hostID="host"/>)
     await waitFor(() => expect(api.workbenchSession).toHaveBeenCalled())
-    expect(document.querySelector('.workspace-row[aria-current="true"]')).toBeNull()
+    expect(document.querySelector('.session-row-main[aria-current="true"]')).toBeNull()
     expect(api.saveWorkbenchSession).not.toHaveBeenCalled()
 
     emitSnapshot({
@@ -414,8 +400,7 @@ describe('workbench session restore', () => {
       agents: [1, 2].map((i) => ({ name: `agent${i}`, agent: 'codex', agent_status: 'idle', pane_id: `w${i}:p1`, workspace_id: `w${i}`, tab_id: `w${i}:t1`, focused: i === 1 })),
     })
 
-    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta'))
-    expect(screen.getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true')
+    await waitFor(() => expect(sessionRow(/^空闲\s*agent2/)).toHaveAttribute('aria-current', 'true'))
     await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({
       workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1',
     })))
@@ -426,11 +411,11 @@ describe('workbench session restore', () => {
     let finish!: (value: { session: typeof savedW2 }) => void
     vi.mocked(api.workbenchSession).mockReturnValue(new Promise((resolve) => { finish = resolve }))
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(document.querySelector('.workspace-row')).toBeTruthy())
-    expect(document.querySelector('.workspace-row[aria-current="true"]')).toBeNull()
+    await waitFor(() => expect(document.querySelector('.session-row-main')).toBeTruthy())
+    expect(document.querySelector('.session-row-main[aria-current="true"]')).toBeNull()
     expect(api.saveWorkbenchSession).not.toHaveBeenCalled()
     finish({ session: savedW2 })
-    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta'))
+    await waitFor(() => expect(sessionRow(/^空闲\s*agent2/)).toHaveAttribute('aria-current', 'true'))
     expect(vi.mocked(api.saveWorkbenchSession).mock.calls.every(([payload]) => payload.workspace_id !== 'w1')).toBe(true)
   })
 
@@ -439,9 +424,8 @@ describe('workbench session restore', () => {
     snapshot.focused_tab_id = 'w-gone:t1'
     snapshot.focused_pane_id = 'w-gone:p1'
     render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('alpha'))
-    expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
-    expect(screen.queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(sessionRow(/^空闲\s*agent1/)).toHaveAttribute('aria-current', 'true'))
+    expect(sessionRow(/^空闲\s*agent2/)).not.toHaveAttribute('aria-current')
   })
 })
 
@@ -463,10 +447,10 @@ describe('workbench sidebar context menus', () => {
     expect(api.renameHost).toHaveBeenCalledWith('host', 'Home workstation')
   })
 
-  it('handles blank section space and opens settings from its menu', async () => {
+  it('handles blank sidebar space and opens settings from its menu', async () => {
     const { container } = render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
-    const blank = container.querySelectorAll('.sidebar-section')[1]
+    await waitForRestoredWorkbench()
+    const blank = container.querySelector('.session-sidebar')!
     expect(fireEvent.contextMenu(blank, { clientX: 40, clientY: 400 })).toBe(false)
     expect(screen.getByRole('menu', { name: '侧栏右键菜单' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '新建工作区' })).toBeEnabled()
@@ -476,41 +460,33 @@ describe('workbench sidebar context menus', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('keeps the workspace row menu instead of replacing it with the sidebar fallback', async () => {
+  it('keeps the group and session menus instead of replacing them with the sidebar fallback', async () => {
     const { container } = render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
-    const label = container.querySelector('.workspace-row strong')!
-    expect(fireEvent.contextMenu(label)).toBe(false)
-    expect(screen.getByRole('menu', { name: '工作区右键菜单' })).toBeInTheDocument()
+    await waitForRestoredWorkbench()
+    expect(fireEvent.contextMenu(container.querySelector('.session-group-head strong')!)).toBe(false)
+    expect(screen.getByRole('menu', { name: '工作区操作' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '重命名工作区' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: '新建工作区' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(fireEvent.contextMenu(sessionRow(/^空闲\s*agent1/).querySelector('strong')!)).toBe(false)
+    expect(screen.getByRole('menu', { name: '会话操作' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: '新建工作区' })).not.toBeInTheDocument()
   })
 
-  it('targets the right-clicked Agent pane, not the previously selected pane', async () => {
+  it('targets the right-clicked session, not the previously selected pane', async () => {
     snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
     render(<WorkbenchPage hostID="host"/>)
-    const agent = await screen.findByRole('button', { name: /agent2/ })
-    expect(fireEvent.contextMenu(agent.querySelector('strong')!)).toBe(false)
-    expect(screen.getByRole('menu', { name: '终端右键菜单' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: '与当前终端互换' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitem', { name: '重命名终端' }))
+    await waitForRestoredWorkbench()
+    expect(fireEvent.contextMenu(sessionRow(/^空闲\s*agent2/).querySelector('strong')!)).toBe(false)
+    expect(screen.getByRole('menu', { name: '会话操作' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
     fireEvent.change(screen.getByRole('textbox', { name: '名称' }), { target: { value: 'renamed-agent' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w1:p2', label: 'renamed-agent' }))
+    expect(sessionRow(/^空闲\s*agent1/)).toHaveAttribute('aria-current', 'true')
   })
 
-  it('lists only the current workspace\'s Agents, labelled by tab', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await waitForRestoredWorkbench()
-    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
-    expect(within(sidebar).getByRole('button', { name: /agent1/ })).toHaveTextContent(/agent1\s*1/)
-    expect(within(sidebar).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
-    fireEvent.click(within(sidebar).getByRole('button', { name: /beta/ }))
-    expect(await within(sidebar).findByRole('button', { name: /agent2/ })).toBeInTheDocument()
-    expect(within(sidebar).queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
-  })
-
-  it('shows a finished round the user has seen as idle, up through its tab and workspace', async () => {
+  it('shows a finished round the user has seen as idle in its session row', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
     const finished: Snapshot = {
@@ -520,26 +496,23 @@ describe('workbench sidebar context menus', () => {
       panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p2' ? { ...pane, agent_status: 'done' } : pane),
       agents: [...snapshot.agents, { name: 'agent3', agent: 'claude', agent_status: 'done', pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2', focused: false, state_change_seq: 6 }],
     }
-    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
-    const dots = () => [
-      within(sidebar).getByRole('button', { name: /agent3/ }),
-      within(sidebar).getByRole('button', { name: /alpha/ }),
-      document.querySelectorAll('.tab-select')[1] as HTMLElement,
-    ].map((row) => row.querySelector('.status-dot')?.getAttribute('aria-label'))
+    const dot = () => sessionRow(/^\S+\s*agent3/).querySelector('.status-dot')?.getAttribute('aria-label')
     // The marker is for an earlier round: Herdr's status stays.
     act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 5 }) })
-    expect(dots()).toEqual(['已完成', '已完成', '已完成'])
+    expect(dot()).toBe('已完成')
     act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 6 }) })
-    expect(dots()).toEqual(['空闲', '空闲', '空闲'])
+    expect(dot()).toBe('空闲')
     expect(call).not.toHaveBeenCalledWith('pane.focus', expect.anything())
   })
 
-  it('orders the switcher from workspace down to Agent', async () => {
+  it('orders the switcher from workspace down to host and actions', async () => {
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
+    await waitForRestoredWorkbench()
+    press('b', { ctrlKey: true })
+    press('w')
     const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
     const titles = within(switcher).getAllByRole('heading', { level: 3 }).map((item) => item.textContent)
-    expect(titles.slice(0, 4)).toEqual(['工作区', '标签页', '终端', 'Agent'])
+    expect(titles).toEqual(['工作区', '终端', '主机', '操作'])
     expect(within(switcher).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
   })
 })
@@ -548,8 +521,9 @@ describe('workbench composer', () => {
   it('hides the local composer on desktop until it is opened, then submits the current pane once', async () => {
     const prompt = vi.mocked(api.panePrompt)
     prompt.mockClear()
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await screen.findByTestId('terminal-pane-w1:p1')
     expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '本地输入框' }))
     const box = screen.getByRole('textbox', { name: '本地输入内容' })
@@ -566,7 +540,7 @@ describe('workbench composer', () => {
     vi.mocked(api.paneDialog).mockResolvedValue({ dialog })
     snapshot.panes = snapshot.panes.map((pane) => pane.pane_id === 'w1:p2' ? { ...pane, agent_status: 'blocked' } : pane)
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await waitForRestoredWorkbench()
     // 别的 pane 在等选择时不在当前 pane 上出卡片。
     expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument()
     act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent_status: 'blocked' } : pane) }, {})))
@@ -576,47 +550,20 @@ describe('workbench composer', () => {
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument())
   })
 
-  const singlePaneLayout = { workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false, area: { x: 0, y: 0, width: 80, height: 40 }, panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 80, height: 40 } }] }
-
-  it('leaves the dialog card of a Claude pane in chat view to the chat view', async () => {
-    const dialog = { fingerprint: '0123456789abcdef', title: 'Do you want to proceed?', lines: [], options: [{ index: 1, label: 'Yes', selected: true }, { index: 2, label: 'No', selected: false }] }
-    vi.mocked(api.paneDialog).mockResolvedValue({ dialog })
-    snapshot.panes = snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'claude', agent_status: 'blocked' } : pane)
-    snapshot.layouts = [singlePaneLayout]
-    render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
-    await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).toBeNull())
-    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切回终端视图' }))
-    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
-    // 对话视图只给 Claude 出卡片，其他 Agent 在对话视图里仍用浮层卡片。
-    act(() => emitSnapshot({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'codex' } : pane) }))
-    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
-    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
-  })
-
-  it('hands each pane its hibernation state and the mode recorded before it', async () => {
-    snapshot.layouts = [singlePaneLayout]
-    render(<WorkbenchPage hostID="host"/>)
-    const pane = await screen.findByTestId('terminal-pane-w1:p1')
-    expect(pane).not.toHaveAttribute('data-hibernation')
-    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: { 'w1:p1': 'bypassPermissions' }, keep_awake: [], closed: [] }))
-    expect(pane).toHaveAttribute('data-hibernation', 'hibernated')
-    expect(pane).toHaveAttribute('data-hibernation-mode', 'bypass')
-  })
-
-  it('shows the local composer by default on a compact workbench', async () => {
+  it('shows the local composer by default on a phone', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '本地输入' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
   })
 
-  it('keeps a failed workspace creation visible inside the mobile switcher', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  it('keeps a failed workspace creation visible inside the switcher', async () => {
     call.mockRejectedValueOnce(new Error('没有创建工作区的权限'))
     render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
+    await waitForRestoredWorkbench()
+    press('b', { ctrlKey: true })
+    press('w')
     const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
     fireEvent.click(within(switcher).getByRole('button', { name: '新建工作区' }))
     expect(await within(switcher).findByRole('alert')).toHaveTextContent('没有创建工作区的权限')
@@ -627,8 +574,9 @@ describe('workbench composer', () => {
   it('restores desktop direct input after a compact visit and keeps an explicit desktop composer', async () => {
     const media = { matches: false, listeners: [] as Array<() => void>, addEventListener(_type: string, fn: () => void) { this.listeners.push(fn) }, removeEventListener(_type: string, fn: () => void) { this.listeners = this.listeners.filter((item) => item !== fn) }, set(next: boolean) { this.matches = next; this.listeners.forEach((fn) => fn()) } }
     vi.stubGlobal('matchMedia', () => media)
+    openTerminalInPlace()
     const { rerender } = render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await screen.findByTestId('terminal-pane-w1:p1')
     expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
     await act(async () => { media.set(true); rerender(<WorkbenchPage hostID="host"/>) })
     expect(await screen.findByRole('region', { name: '本地输入' })).toBeInTheDocument()
@@ -652,6 +600,7 @@ describe('workbench composer', () => {
 
   it('lets the user edit a pane draft while the host is still connecting', async () => {
     connection.state = 'connecting'
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: '本地输入框' }))
     const box = screen.getByRole('textbox', { name: '本地输入内容' })
@@ -672,8 +621,9 @@ describe('workbench composer', () => {
     connection.state = 'degraded'
     connection.message = '链路不稳定'
     connection.retryAt = Date.now() + 5000
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await screen.findByTestId('terminal-pane-w1:p1')
     expect(screen.getByRole('status')).toHaveTextContent('连接受限')
     expect(screen.getByRole('status')).toHaveTextContent('链路不稳定')
     expect(screen.queryByRole('heading', { name: '主机暂时不可用' })).not.toBeInTheDocument()
@@ -694,8 +644,10 @@ describe('workbench composer', () => {
 
   it('dismisses an action toast after five seconds', async () => {
     call.mockRejectedValueOnce(new Error('没有创建工作区的权限'))
-    render(<WorkbenchPage hostID="host"/>)
-    const create = await screen.findByRole('button', { name: '新建工作区' })
+    const { container } = render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    fireEvent.contextMenu(container.querySelector('.session-sidebar')!)
+    const create = screen.getByRole('menuitem', { name: '新建工作区' })
     vi.useFakeTimers()
     fireEvent.click(create)
     await act(async () => { await Promise.resolve() })
@@ -705,55 +657,11 @@ describe('workbench composer', () => {
   })
 })
 
-describe('workbench tab and mobile status', () => {
-  it('opens a tab context menu without selecting that tab first', async () => {
-    snapshot.tabs = [
-      { tab_id: 'w1:t1', workspace_id: 'w1', label: '开发', number: 1, pane_count: 1, agent_status: 'idle', focused: true },
-      { tab_id: 'w1:t2', workspace_id: 'w1', label: '日志', number: 2, pane_count: 1, agent_status: 'working', focused: false },
-    ]
-    render(<WorkbenchPage hostID="host"/>)
-    await waitForRestoredWorkbench()
-    const tabbar = document.querySelector('.tabbar') as HTMLElement
-    const logTab = within(tabbar).getByText('日志').closest('.tab')!
-    const logSelect = logTab.querySelector('.tab-select')!
-    expect(logSelect).toHaveAttribute('aria-pressed', 'false')
-    expect(fireEvent.contextMenu(logTab)).toBe(false)
-    expect(screen.getByRole('menu', { name: '标签页右键菜单' })).toBeInTheDocument()
-    expect(logSelect).toHaveAttribute('aria-pressed', 'false')
-    expect(within(tabbar).getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
-  })
-
-  it('shows mobile pane chips when multiple panes exist', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    snapshot.panes = [
-      { pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term1', agent_status: 'working', focused: true, revision: 1, label: '前端' },
-      { pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term2', agent_status: 'blocked', focused: false, revision: 1, label: '审查' },
-    ]
-    snapshot.layouts = [{
-      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false,
-      area: { x: 0, y: 0, width: 80, height: 40 },
-      panes: [
-        { pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 40, height: 40 } },
-        { pane_id: 'w1:p2', focused: false, rect: { x: 40, y: 0, width: 40, height: 40 } },
-      ],
-    }]
-    render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByRole('navigation', { name: '切换终端' })).toBeInTheDocument()
-    // 连上是常态，手机顶栏不显示连接指示。
-    expect(screen.queryByLabelText('已连接')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /审查/ }))
-    expect(screen.getByRole('button', { name: /审查/ })).toHaveAttribute('aria-pressed', 'true')
-  })
-})
-
 describe('workbench prefix keymap and focus', () => {
-  function press(key: string, init: KeyboardEventInit = {}) {
-    fireEvent.keyDown(window, { key, ctrlKey: false, altKey: false, metaKey: false, ...init })
-  }
-
   it('sends 0x02 on Ctrl+B Ctrl+B, ignores Shift cancel, and does not steal composer Ctrl+B', async () => {
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await screen.findByTestId('terminal-pane-w1:p1')
     press('b', { ctrlKey: true })
     expect(screen.getByText('前缀模式 PREFIX')).toBeInTheDocument()
     press('Shift', { shiftKey: true })
@@ -768,8 +676,9 @@ describe('workbench prefix keymap and focus', () => {
   })
 
   it('leaves prefix mode when focus moves into the composer', async () => {
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await screen.findByTestId('terminal-pane-w1:p1')
     press('b', { ctrlKey: true })
     expect(screen.getByText('前缀模式 PREFIX')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '本地输入框' }))
@@ -779,18 +688,27 @@ describe('workbench prefix keymap and focus', () => {
     expect(screen.queryByText('前缀模式 PREFIX')).not.toBeInTheDocument()
   })
 
-  it('switches to tab 2 with Ctrl+B 2', async () => {
+  it('cycles through the sidebar sessions with Ctrl+B Tab, collapsed groups included', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
-    expect(screen.getByRole('button', { pressed: true, name: '空闲 1' })).toBeInTheDocument()
-    press('b', { ctrlKey: true })
-    press('2')
-    expect(screen.getByRole('button', { pressed: true, name: '空闲 2' })).toBeInTheDocument()
+    const cycle = (init: KeyboardEventInit = {}) => { press('b', { ctrlKey: true }); press('Tab', init) }
+    // 侧栏顺序：alpha 组的 agent1、beta 组的 agent2，最后是「终端」组的 w1:p2。
+    cycle()
+    expect(sessionRow(/^空闲\s*agent2/)).toHaveAttribute('aria-current', 'true')
+    cycle()
+    expect(sessionRow(/^w1:p2\s*alpha$/)).toHaveAttribute('aria-current', 'true')
+    cycle()
+    expect(sessionRow(/^空闲\s*agent1/)).toHaveAttribute('aria-current', 'true')
+    cycle({ shiftKey: true })
+    expect(sessionRow(/^w1:p2\s*alpha$/)).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'beta', expanded: true }))
+    cycle({ shiftKey: true })
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('w2:p1')
   })
 
   it('opens shortcut help from the sidebar and settings', async () => {
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await waitForRestoredWorkbench()
     fireEvent.click(screen.getByRole('button', { name: /快捷键/ }))
     expect(screen.getByRole('dialog', { name: '快捷键' })).toBeInTheDocument()
     expect(screen.getByText('向终端发送 Ctrl+B')).toBeInTheDocument()
@@ -800,14 +718,6 @@ describe('workbench prefix keymap and focus', () => {
     expect(screen.getByRole('dialog', { name: '快捷键' })).toBeInTheDocument()
   })
 
-  it('keeps the Agent row as the selected pane after a sidebar click', async () => {
-    snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
-    render(<WorkbenchPage hostID="host"/>)
-    await waitForRestoredWorkbench()
-    const agent2 = await screen.findByRole('button', { name: /agent2/ })
-    fireEvent.click(agent2)
-    expect(agent2).toHaveAttribute('aria-current', 'true')
-  })
 })
 
 describe('workbench workspace groups', () => {
@@ -844,50 +754,14 @@ describe('workbench workspace groups', () => {
     })
   })
 
-  it('indents linked worktrees and shows branch text', async () => {
+  it('lists linked worktrees as plain groups with their branch', async () => {
     const { container } = render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(container.querySelector('.workspace-branch')?.textContent).toBe('feat/overview-tps-m'))
-    expect([...container.querySelectorAll('.workspace-row strong')].map((item) => item.textContent)).toEqual(['~', 'astergate', 'codex-reset-cards', 'herdrx'])
-    expect(container.querySelector('.workspace-row-child strong')).toHaveTextContent('codex-reset-cards')
-    expect(container.querySelector('.workspace-item-child')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '收起 astergate 的 Worktree 组' })).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => expect(screen.getByRole('button', { name: /^astergate/, expanded: true })).toHaveTextContent('feat/overview-tps-m'))
+    expect([...container.querySelectorAll('.session-group-title strong')].map((item) => item.textContent)).toEqual(['~', 'astergate', 'codex-reset-cards', 'herdrx', '终端'])
+    expect(screen.getByRole('button', { name: /^codex-reset-cards/, expanded: true })).toHaveTextContent('feat/codex-reset-credits')
   })
 
-  it('collapses a worktree group from the in-row toggle and persists the key', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(screen.getByText('codex-reset-cards')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: '收起 astergate 的 Worktree 组' }))
-    expect(screen.queryByText('codex-reset-cards')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '展开 astergate 的 Worktree 组' })).toHaveAttribute('aria-expanded', 'false')
-    expect(JSON.parse(localStorage.getItem('herdrx.collapsed-spaces.host') || '[]')).toEqual(['/workspace/example/.git'])
-  })
-
-  it('does not collapse the group that holds the active workspace', async () => {
-    snapshot.focused_workspace_id = 'w3'
-    snapshot.focused_tab_id = 'w3:t1'
-    snapshot.focused_pane_id = 'w3:p1'
-    render(<WorkbenchPage hostID="host"/>)
-    const toggle = await screen.findByRole('button', { name: '收起 astergate 的 Worktree 组' })
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-disabled', 'true'))
-    fireEvent.click(toggle)
-    expect(screen.getByText('codex-reset-cards')).toBeInTheDocument()
-    expect(screen.getByText('codex-reset-cards').closest('button')).toHaveAttribute('aria-current', 'true')
-    // The context menu may not offer the collapse either.
-    fireEvent.contextMenu(screen.getByText('astergate').closest('button')!)
-    expect(await screen.findByRole('menuitem', { name: '重命名工作区' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: /Worktree 组/ })).not.toBeInTheDocument()
-  })
-
-  it('opens the workspace menu from the empty group gutter', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(screen.getByText('codex-reset-cards')).toBeInTheDocument())
-    const spacer = document.querySelector('.workspace-group-spacer')
-    expect(spacer).not.toBeNull()
-    fireEvent.contextMenu(spacer as Element)
-    expect(await screen.findByRole('menuitem', { name: /重命名工作区/ })).toBeInTheDocument()
-  })
-
-  it('retries a failed background worktree.list from the workspace menu', async () => {
+  it('retries a failed background worktree.list from the workspace group menu', async () => {
     call.mockImplementation(async (method: string) => {
       if (method === 'worktree.list') throw new Error('offline')
       return {}
@@ -895,11 +769,11 @@ describe('workbench workspace groups', () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitFor(() => expect(call).toHaveBeenCalledWith('worktree.list', { workspace_id: 'w2' }))
     call.mockClear()
-    fireEvent.contextMenu(screen.getByText('astergate').closest('button')!)
+    fireEvent.click(screen.getByRole('button', { name: 'astergate 的操作' }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('worktree.list', { workspace_id: 'w2' }))
   })
 
-  it('looks up a snapshot branch from the workspace menu', async () => {
+  it('looks up a snapshot branch from the workspace group menu', async () => {
     // 没有 repo_key 的工作区不在轮询里，快照里的分支可能早已过期。
     snapshot.workspaces[0] = { ...snapshot.workspaces[0], branch: 'stale' }
     snapshot.panes[0] = { ...snapshot.panes[0], cwd: '/workspace/scratch' }
@@ -907,24 +781,18 @@ describe('workbench workspace groups', () => {
       if (method === 'worktree.list' && params?.workspace_id === 'w1') return { type: 'worktree_list', worktrees: [{ path: '/workspace/scratch', open_workspace_id: 'w1', branch: 'main' }] }
       return {}
     })
-    const { container } = render(<WorkbenchPage hostID="host"/>)
-    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('stale'))
-    fireEvent.contextMenu(screen.getByText('stale').closest('button')!)
-    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('main'))
+    render(<WorkbenchPage hostID="host"/>)
+    const group = () => screen.getByRole('button', { name: /^~/, expanded: true })
+    await waitFor(() => expect(group()).toHaveTextContent('stale'))
+    fireEvent.contextMenu(group())
+    await waitFor(() => expect(group()).toHaveTextContent('main'))
   })
 
-  it('selects an indented child workspace', async () => {
+  it('shows branch text in the switcher', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
-    const child = await screen.findByRole('button', { name: /codex-reset-cards/ })
-    fireEvent.click(child)
-    expect(child).toHaveAttribute('aria-current', 'true')
-  })
-
-  it('shows branch text in the mobile switcher', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    render(<WorkbenchPage hostID="host"/>)
-    fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
+    press('b', { ctrlKey: true })
+    press('w')
     const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
     await waitFor(() => expect(within(switcher).getByText(/feat\/overview-tps-m/)).toBeInTheDocument())
     expect(within(switcher).getByText(/codex-reset-cards/)).toBeInTheDocument()
@@ -937,6 +805,7 @@ describe('compact short workbench', () => {
     vi.stubGlobal('innerHeight', 390)
     vi.stubGlobal('visualViewport', undefined)
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    openTerminalInPlace()
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '本地输入' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '终端辅助键' }))
@@ -952,13 +821,8 @@ describe('mobile auxiliary keybar paste', () => {
     vi.stubGlobal('innerHeight', 800)
     vi.stubGlobal('visualViewport', undefined)
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    // 辅助键要交给终端面板注册的发送函数，所以这里必须真的渲染 pane 与布局。
-    snapshot.layouts = [{
-      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', zoomed: false,
-      area: { x: 0, y: 0, width: 100, height: 40 },
-      panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 100, height: 40 } }],
-      splits: [],
-    }]
+    // 辅助键要交给终端面板注册的发送函数，所以这里必须真的渲染终端。
+    openTerminalInPlace()
   })
 
   // 只替换 navigator.clipboard 与安全上下文判定，避免整体替换 navigator 影响渲染。
@@ -973,7 +837,7 @@ describe('mobile auxiliary keybar paste', () => {
     return stub
   }
 
-  // 紧凑布局下侧边栏不渲染，等底部输入框出现再操作辅助键栏。
+  // 手机上没有侧栏，等底部输入框出现再操作辅助键栏。
   async function openKeybar() {
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '本地输入' })
@@ -1157,13 +1021,16 @@ describe('mobile auxiliary keybar paste', () => {
     let release: (value: string) => void = () => {}
     const stub = vi.fn(() => new Promise<string>((resolve) => { release = resolve }))
     installClipboard(stub)
+    // 两个 pane 都开着原地终端，切过去后输入框还在。
+    openTerminalInPlace('w1:p1', 'w1:p2')
     await openKeybar()
     call.mockClear()
     fireEvent.click(screen.getByRole('button', { name: '粘贴到终端，不自动回车' }))
     // 剪贴板还没读完就切到另一个 pane；投递目标必须仍是点击那一刻的 w1:p1。
-    fireEvent.click(screen.getByRole('button', { name: '切换工作区或终端' }))
+    fireEvent.click(within(screen.getByRole('toolbar', { name: '终端辅助键' })).getByRole('button', { name: '前缀键 Ctrl+B' }))
+    press('w')
     const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
-    fireEvent.click(within(switcher).getByRole('button', { name: /2 1 个终端/ }))
+    fireEvent.click(within(switcher).getByRole('button', { name: /w1:p2/ }))
     // 切完后 Composer 的草稿键应换成新的 pane，证明选择确实变了。
     const box = screen.getByRole('textbox', { name: '本地输入内容' })
     fireEvent.change(box, { target: { value: 'probe' } })
@@ -1174,181 +1041,8 @@ describe('mobile auxiliary keybar paste', () => {
   })
 })
 
-describe('workbench split resize', () => {
-  function press(key: string, init: KeyboardEventInit = {}) {
-    fireEvent.keyDown(window, { key, ctrlKey: false, altKey: false, metaKey: false, ...init })
-  }
-
-  beforeEach(() => {
-    HTMLElement.prototype.setPointerCapture = vi.fn()
-    HTMLElement.prototype.releasePointerCapture = vi.fn()
-    snapshot.layouts = [{
-      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', zoomed: false,
-      area: { x: 0, y: 0, width: 100, height: 40 },
-      panes: [
-        { pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 50, height: 40 } },
-        { pane_id: 'w1:p2', focused: false, rect: { x: 50, y: 0, width: 50, height: 40 } },
-      ],
-      splits: [{ id: 'split_0_root', direction: 'right', ratio: 0.5, rect: { x: 0, y: 0, width: 100, height: 40 } }],
-    }]
-  })
-
-  it('enters RESIZE mode from prefix+r and resizes the current pane with hjkl', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
-    press('b', { ctrlKey: true })
-    press('r')
-    expect(screen.getByText('调整分屏 RESIZE')).toBeInTheDocument()
-    press('l')
-    expect(call).toHaveBeenCalledWith('pane.resize', { pane_id: 'w1:p1', direction: 'right', amount: 0.05 })
-    press('Escape')
-    expect(screen.queryByText('调整分屏 RESIZE')).not.toBeInTheDocument()
-  })
-
-  it('commits a desktop split drag with layout.set_split_ratio', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    const handle = await screen.findByRole('separator', { name: '左右调整分屏' })
-    const surface = document.querySelector('.terminal-surface') as HTMLElement
-    vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 80, width: 200, height: 80, toJSON() { return {} } })
-    fireEvent.pointerDown(handle, { pointerType: 'mouse', pointerId: 1, clientX: 100, clientY: 20 })
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 140, clientY: 20, bubbles: true }))
-    window.dispatchEvent(new MouseEvent('pointerup', { clientX: 140, clientY: 20, bubbles: true }))
-    expect(call).toHaveBeenCalledWith('layout.set_split_ratio', { tab_id: 'w1:t1', path: [], ratio: 0.7 })
-  })
-
-  it('does not render split handles on a compact workbench', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: '切换工作区或终端' })
-    expect(screen.queryByRole('separator', { name: '左右调整分屏' })).not.toBeInTheDocument()
-  })
-})
-
-describe('workbench pane zoom', () => {
-  function press(key: string, init: KeyboardEventInit = {}) {
-    fireEvent.keyDown(window, { key, ctrlKey: false, altKey: false, metaKey: false, ...init })
-  }
-  // Herdr 放大时仍按分屏给出每个 pane 的 rect，只把 zoomed 置真、focused_pane_id 指向被放大的 pane。
-  function tabLayout(zoomed: boolean, focused = 'w1:p1'): Layout {
-    return {
-      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: focused, zoomed,
-      area: { x: 0, y: 0, width: 120, height: 40 },
-      panes: [
-        { pane_id: 'w1:p1', focused: focused === 'w1:p1', rect: { x: 0, y: 0, width: 60, height: 40 } },
-        { pane_id: 'w1:p2', focused: focused === 'w1:p2', rect: { x: 60, y: 0, width: 60, height: 40 } },
-      ],
-      splits: [{ id: 'split_0_root', direction: 'right', ratio: 0.5, rect: { x: 0, y: 0, width: 120, height: 40 } }],
-    }
-  }
-  const paneCalls = () => call.mock.calls.filter(([method]) => String(method).startsWith('pane.'))
-
-  beforeEach(() => {
-    snapshot.panes = [
-      { pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term1', agent_status: 'idle', focused: true, revision: 1 },
-      { pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term2', agent_status: 'idle', focused: false, revision: 1 },
-    ]
-    snapshot.layouts = [tabLayout(false)]
-  })
-
-  it('shows only the pane Herdr zoomed across the whole tab, and the split again after unzoom', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-active', 'false')
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-active', 'true')
-
-    act(() => emitSnapshot({ ...snapshot, layouts: [tabLayout(true, 'w1:p2')] }))
-    await waitFor(() => expect(screen.queryByTestId('terminal-pane-w1:p1')).not.toBeInTheDocument())
-    const zoomedPane = screen.getByTestId('terminal-pane-w1:p2')
-    expect(zoomedPane).toHaveAttribute('data-active', 'true')
-    expect(zoomedPane).toHaveAttribute('data-source-size', '120x40')
-    expect(zoomedPane.parentElement).toHaveStyle({ left: '0px', top: '0px', width: '100%', height: '100%' })
-    expect(screen.queryByRole('separator', { name: '左右调整分屏' })).not.toBeInTheDocument()
-
-    act(() => emitSnapshot({ ...snapshot, layouts: [tabLayout(false, 'w1:p2')] }))
-    expect(await screen.findByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-active', 'false')
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-active', 'true')
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-source-size', '60x40')
-    expect(screen.getByRole('separator', { name: '左右调整分屏' })).toBeInTheDocument()
-  })
-
-  it('zooms the selected pane with prefix+z', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByTestId('terminal-pane-w1:p2')
-    press('b', { ctrlKey: true })
-    press('z')
-    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.zoom', { pane_id: 'w1:p1' }))
-  })
-
-  it('moves between the panes of a zoomed tab locally without refocusing Herdr', async () => {
-    snapshot.layouts = [tabLayout(true, 'w1:p1')]
-    render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-active', 'true')
-    expect(screen.queryByTestId('terminal-pane-w1:p2')).not.toBeInTheDocument()
-    call.mockClear()
-    press('b', { ctrlKey: true })
-    press('l')
-    const picked = await screen.findByTestId('terminal-pane-w1:p2')
-    expect(picked).toHaveAttribute('data-active', 'true')
-    // Herdr 只把被放大的 pane 调成整块区域，本地换到的 pane 仍是分屏尺寸。
-    expect(picked).toHaveAttribute('data-source-size', '60x40')
-    expect(screen.queryByTestId('terminal-pane-w1:p1')).not.toBeInTheDocument()
-    // pane.zoom / pane.focus 会把原生 Herdr 窗口也切过去，本地换 pane 不该调用。
-    expect(paneCalls()).toEqual([])
-  })
-
-  it('follows the zoom when Herdr moves it to another pane', async () => {
-    snapshot.layouts = [tabLayout(true, 'w1:p1')]
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByTestId('terminal-pane-w1:p1')
-    act(() => emitSnapshot({ ...snapshot, layouts: [tabLayout(true, 'w1:p2')] }))
-    expect(await screen.findByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-active', 'true')
-    expect(screen.queryByTestId('terminal-pane-w1:p1')).not.toBeInTheDocument()
-  })
-
-  it('restores the split from the pane menu of a zoomed tab', async () => {
-    snapshot.layouts = [tabLayout(true, 'w1:p2')]
-    render(<WorkbenchPage hostID="host"/>)
-    fireEvent.contextMenu(await screen.findByTestId('terminal-pane-w1:p2'))
-    expect(screen.queryByRole('menuitem', { name: '最大化终端' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitem', { name: '还原分屏' }))
-    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.zoom', { pane_id: 'w1:p2', mode: 'off' }))
-  })
-
-  it('keeps the phone on its own pane when Herdr zooms another one', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-active', 'true')
-    act(() => emitSnapshot({ ...snapshot, layouts: [tabLayout(true, 'w1:p2')] }))
-    await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-active', 'true'))
-    expect(screen.queryByTestId('terminal-pane-w1:p2')).not.toBeInTheDocument()
-  })
-})
-
-describe('workbench pane view mode', () => {
-  beforeEach(() => {
-    snapshot.panes = [
-      { pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term1', agent_status: 'idle', focused: true, revision: 1 },
-      { pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term2', agent_status: 'idle', focused: false, revision: 1 },
-    ]
-    snapshot.layouts = [{
-      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false,
-      area: { x: 0, y: 0, width: 80, height: 40 },
-      panes: [
-        { pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 40, height: 40 } },
-        { pane_id: 'w1:p2', focused: false, rect: { x: 40, y: 0, width: 40, height: 40 } },
-      ],
-    }]
-  })
-
-  it('puts the terminal and chat switch in the phone top bar instead of a pane header', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    render(<WorkbenchPage hostID="host"/>)
-    const topbar = await screen.findByRole('banner', { name: '工作台导航' })
-    const toggle = await within(topbar).findByRole('switch', { name: '对话视图' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    fireEvent.click(toggle)
-    await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'chat'))
-    expect(within(topbar).getByRole('switch', { name: '对话视图' })).toHaveAttribute('aria-checked', 'true')
-  })
+describe('workbench in-place terminal input', () => {
+  beforeEach(() => openTerminalInPlace())
 
   it('types straight into the terminal on phones while keeping the local box, with the keys a phone keyboard lacks', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
@@ -1365,7 +1059,7 @@ describe('workbench pane view mode', () => {
     act(() => screen.getByRole('textbox', { name: '本地输入内容' }).focus())
     await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-direct-input', 'false'))
     // Keys closed by hand are not forced open again by the next terminal tap.
-    fireEvent.click(within(screen.getByRole('banner', { name: '工作台导航' })).getByRole('button', { name: '终端辅助键' }))
+    fireEvent.click(screen.getByRole('button', { name: '终端辅助键' }))
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: '终端辅助键' })).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '点 w1:p1 终端直接输入' }))
     await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-direct-input', 'true'))
@@ -1382,60 +1076,5 @@ describe('workbench pane view mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'w1:p1 接通终端输入' }))
     fireEvent.click(within(keys).getByRole('button', { name: 'Esc 键' }))
     expect(paneInput).toContain('\x1b')
-  })
-
-  it('keeps the chat view per pane and hides the workbench input box for the pane that is in chat', async () => {
-    render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: '本地输入框' })
-    fireEvent.click(screen.getByRole('button', { name: '本地输入框' }))
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'terminal')
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-view-mode', 'terminal')
-    expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument()
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-connected', 'true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
-    await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'chat'))
-    // 对话视图自带底部输入框，工作台不再渲染第二个输入框。
-    await waitFor(() => expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument())
-    // 另一个 pane 和另一个主机都不受这次切换影响。
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-view-mode', 'terminal')
-    expect(readPaneViewMode('host', 'w1:p1')).toBe('chat')
-    expect(readPaneViewMode('host', 'w1:p2')).toBe('terminal')
-    expect(readPaneViewMode('host-other', 'w1:p1')).toBe('terminal')
-
-    // 切到另一个 pane：它仍是终端视图，输入框回来。
-    fireEvent.click(screen.getByRole('button', { name: '聚焦 w1:p2' }))
-    await waitFor(() => expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument())
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-view-mode', 'terminal')
-    expect(screen.getByTestId('terminal-pane-w1:p2')).toHaveAttribute('data-active', 'true')
-
-    // 回到原 pane：对话视图按 pane 记忆，不需要重新选择。
-    fireEvent.click(screen.getByRole('button', { name: '聚焦 w1:p1' }))
-    await waitFor(() => expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument())
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'chat')
-
-    // 切回终端视图：模式写回终端，输入框恢复。
-    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切回终端视图' }))
-    await waitFor(() => expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'terminal'))
-    expect(screen.getByRole('region', { name: '本地输入' })).toBeInTheDocument()
-    expect(readPaneViewMode('host', 'w1:p1')).toBe('terminal')
-  })
-
-  it('offers the same view switch from the switcher actions and follows the connection state', async () => {
-    connection.state = 'reconnecting'
-    render(<WorkbenchPage hostID="host"/>)
-    await waitForRestoredWorkbench()
-    await screen.findByRole('button', { name: '切换工作区或终端' })
-    // 断线时 pane 收到 connected=false，对话视图据此暂停刷新并禁用发送。
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-connected', 'false')
-    expect(screen.getByTestId('terminal-pane-w1:p1')).toHaveAttribute('data-view-mode', 'terminal')
-
-    fireEvent.click(screen.getByRole('button', { name: '切换工作区或终端' }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: '切换工作区或终端' })).getByRole('button', { name: /切换到对话视图/ }))
-    await waitFor(() => expect(readPaneViewMode('host', 'w1:p1')).toBe('chat'))
-    expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: '切换工作区或终端' }))
-    expect(within(screen.getByRole('dialog', { name: '切换工作区或终端' })).getByRole('button', { name: /切换到终端视图/ })).toHaveAttribute('aria-pressed', 'true')
   })
 })

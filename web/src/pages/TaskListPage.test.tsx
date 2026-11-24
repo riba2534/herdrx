@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../lib/api'
 import { callHost } from '../lib/hostCall'
 import { navigate } from '../lib/navigation'
-import { readWorkbenchMode, resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, rememberHostLocation, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem } from '../types'
 import { TaskListPage } from './TaskListPage'
@@ -39,7 +38,6 @@ const badges = (title: string) => [...row(title).querySelectorAll('.agent-badge'
 
 beforeEach(() => {
   localStorage.clear()
-  resetWorkbenchModeForTest()
   window.history.replaceState(null, '', '/agents')
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   vi.mocked(api.agents).mockResolvedValue(overview)
@@ -95,16 +93,13 @@ describe('TaskListPage', () => {
   it('lists a session whose terminal closed while hibernated and resumes it in a new tab', async () => {
     vi.mocked(api.agents).mockResolvedValue({ ...overview, closed: [closedSession] })
     vi.mocked(api.wake).mockResolvedValue({ state: 'awake', workspace_id: 'w1', tab_id: 'w1:t8', pane_id: 'w1:p8' })
-    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
-    resetWorkbenchModeForTest()
     await renderPage()
     const closed = within(group(/^终端已关闭的会话/))
     expect(closed.getByText('旧会话')).toBeInTheDocument()
     expect(closed.getByText(/休眠时终端跟着关掉了/)).toHaveTextContent('开发机 · 休眠时终端跟着关掉了，会话记录还在，可以在新标签页恢复。')
     fireEvent.click(closed.getByRole('button', { name: '在新标签页恢复' }))
     expect(api.wake).toHaveBeenCalledWith('h1', 'w1:p7', { new_tab: true, retry: undefined })
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap8&mode=ui'))
-    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap8'))
   })
 
   it('drops a dismissed session whose terminal closed on the next read', async () => {
@@ -185,20 +180,13 @@ describe('TaskListPage', () => {
     expect(row('app').querySelector('small')?.textContent).toBe('构建机 · 发布')
   })
 
-  it('opens a session in Web UI, or its terminal in place, without changing the device preference', async () => {
-    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
-    resetWorkbenchModeForTest()
+  it('opens a session, or its terminal in place', async () => {
     await renderPage()
     fireEvent.click(row('修登录'))
-    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1&mode=ui')
-    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
-
-    localStorage.removeItem(WORKBENCH_MODE_STORAGE_KEY)
-    resetWorkbenchModeForTest()
+    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1')
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
-    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&terminal=1&mode=ui')
-    expect(readWorkbenchMode()).toBe('ui')
+    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&terminal=1')
   })
 
   it('renames and closes a session from its menu, closing only after confirmation', async () => {

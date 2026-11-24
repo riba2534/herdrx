@@ -1,14 +1,5 @@
 import type { Pane, Workspace } from '../types'
 
-export type WorkspaceGroup = {
-  key: string
-  parent: Workspace
-  children: Workspace[]
-  collapsible: boolean
-}
-
-export type VisibleWorkspaceGroup = WorkspaceGroup & { collapsed: boolean }
-
 export type WorktreeListItem = {
   path?: string
   branch?: string | null
@@ -22,15 +13,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function workspaceRepoKey(workspace: Workspace): string {
   const key = workspace.worktree?.repo_key
   return typeof key === 'string' ? key.trim() : ''
-}
-
-export function isLinkedWorktree(workspace: Workspace): boolean {
-  return Boolean(workspace.worktree?.is_linked_worktree && workspaceRepoKey(workspace))
-}
-
-export function workspaceGroupKey(workspace: Workspace): string | undefined {
-  const key = workspaceRepoKey(workspace)
-  return key || undefined
 }
 
 export function workspaceGroupHasChildren(workspaces: Workspace[], workspace: Workspace): boolean {
@@ -73,74 +55,6 @@ export function gitWorkspaceFetchKey(workspaces: Workspace[]): string {
     .map((workspace) => JSON.stringify([workspace.workspace_id, workspaceRepoKey(workspace), workspace.worktree?.checkout_path || '', workspace.branch || '']))
     .sort()
     .join('\n')
-}
-
-export function groupWorkspaces(workspaces: Workspace[]): WorkspaceGroup[] {
-  const assigned = new Set<string>()
-  const groups: WorkspaceGroup[] = []
-
-  const standalone = (workspace: Workspace) => {
-    assigned.add(workspace.workspace_id)
-    groups.push({ key: workspace.workspace_id, parent: workspace, children: [], collapsible: false })
-  }
-
-  for (const workspace of workspaces) {
-    if (assigned.has(workspace.workspace_id)) continue
-    const key = workspaceRepoKey(workspace)
-    if (!key) {
-      standalone(workspace)
-      continue
-    }
-    if (workspace.worktree?.is_linked_worktree) {
-      // A parent that is emitted later collects this child when it is visited.
-      const parent = workspaceRepoParent(workspaces, key)
-      if (parent && !assigned.has(parent.workspace_id)) continue
-      standalone(workspace)
-      continue
-    }
-    // Degenerate metadata: several non-linked workspaces share one repo_key. Only
-    // the preferred parent may own the group, otherwise two groups would carry the
-    // same key (shared collapse state) and the children would nest under the wrong
-    // checkout; the others stay standalone rows.
-    if (workspaceRepoParent(workspaces, key)?.workspace_id !== workspace.workspace_id) {
-      standalone(workspace)
-      continue
-    }
-    const children: Workspace[] = []
-    const seenChildren = new Set<string>()
-    for (const item of workspaces) {
-      if (item.workspace_id === workspace.workspace_id || assigned.has(item.workspace_id)) continue
-      if (workspaceRepoKey(item) !== key || !item.worktree?.is_linked_worktree) continue
-      if (seenChildren.has(item.workspace_id)) continue
-      seenChildren.add(item.workspace_id)
-      children.push(item)
-    }
-    assigned.add(workspace.workspace_id)
-    for (const child of children) assigned.add(child.workspace_id)
-    groups.push({ key, parent: workspace, children, collapsible: children.length > 0 })
-  }
-
-  for (const workspace of workspaces) {
-    if (assigned.has(workspace.workspace_id)) continue
-    standalone(workspace)
-  }
-
-  return groups
-}
-
-// `keepVisibleWorkspaceID` never lets a collapsed group hide the workspace the user
-// is looking at: the terminal would keep showing it while the sidebar lost its
-// active row.
-export function visibleWorkspaceGroups(workspaces: Workspace[], collapsedGroups: Iterable<string>, keepVisibleWorkspaceID?: string): VisibleWorkspaceGroup[] {
-  const collapsed = collapsedGroups instanceof Set ? collapsedGroups : new Set(collapsedGroups)
-  const groups = groupWorkspaces(workspaces)
-  const keepKey = keepVisibleWorkspaceID
-    ? groups.find((group) => group.children.some((child) => child.workspace_id === keepVisibleWorkspaceID))?.key
-    : undefined
-  return groups.map((group) => {
-    const isCollapsed = group.collapsible && collapsed.has(group.key) && group.key !== keepKey
-    return { ...group, collapsed: isCollapsed, children: isCollapsed ? [] : group.children }
-  })
 }
 
 export function worktreeListEntries(result: unknown): WorktreeListItem[] {

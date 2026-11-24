@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { ITheme } from '@xterm/xterm'
-import { AArrowDown, AArrowUp, ArrowDownToLine, Copy, SquareTerminal, WrapText } from 'lucide-react'
+import { AArrowDown, AArrowUp, ArrowDownToLine, Copy, WrapText } from 'lucide-react'
 import type { Pane } from '../types'
 import type { WorkbenchClient } from '../lib/workbench'
 import { applyScreenFrame, parseAnsiLine, plainScreenLine, screenStyleCSS, type ScreenFrame } from '../lib/ansiScreen'
@@ -43,17 +43,13 @@ const ScreenLine = memo(function ScreenLine({ line, theme }: { line: string; the
 
 type ScreenState = { lines: string[]; start: number; generation: number; truncated: boolean }
 
-export function ScreenView({ client, pane, title, compact = false, active = true, connected = true, connectionEpoch = 0, theme, onSwitchToTerminal, onFocus, toolsTarget }: {
+export function ScreenView({ client, pane, compact = false, connected = true, connectionEpoch = 0, theme, toolsTarget }: {
   client: WorkbenchClient
   pane: Pane
-  title?: string
   compact?: boolean
-  active?: boolean
   connected?: boolean
   connectionEpoch?: number
   theme: ITheme
-  onSwitchToTerminal?: () => void
-  onFocus?: () => void
   /** 标题栏由工作台画在画面外面时传入：这里不画标题栏，折行、字号、复制挂进它给的位置；null 表示位置还没挂上。 */
   toolsTarget?: HTMLElement | null
 }) {
@@ -79,9 +75,8 @@ export function ScreenView({ client, pane, title, compact = false, active = true
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
 
-  // One watch per visible pane. A hidden page, a background pane on a phone
-  // or a lost connection stops polling on the workbench as well.
-  const watching = connected && visible && (!compact || active)
+  // A hidden page or a lost connection stops polling on the workbench as well.
+  const watching = connected && visible
   useEffect(() => {
     if (!watching) return
     setPhase((current) => (current === 'live' ? current : 'connecting'))
@@ -189,14 +184,13 @@ export function ScreenView({ client, pane, title, compact = false, active = true
     <Button className="tool-button" aria-label="放大文字" data-tooltip="放大文字" disabled={fontSize >= FONT_MAX} onClick={() => changeFont(1)}><AArrowUp size={14}/></Button>
     <Button className="tool-button" aria-label="复制画面文本" data-tooltip="复制画面文本" disabled={empty} onClick={() => void copyAll()}><Copy size={14}/></Button>
   </>
-  return <section className={`screen-view${wrap ? ' screen-view-wrap' : ''}`} role="region" aria-label="画面视图" onPointerDown={onFocus}>
+  return <section className={`screen-view${wrap ? ' screen-view-wrap' : ''}`} role="region" aria-label="画面视图">
     {toolsTarget !== undefined ? toolsTarget && createPortal(tools, toolsTarget) : <header className="screen-head">
       <span className="screen-head-title">
-        <StatusDot status={status}/><strong>{title || sessionTitle(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
+        <StatusDot status={status}/><strong>{sessionTitle(pane)}</strong><small>{agentStatusLabel(status)} · 画面{stateText ? ` · ${stateText}` : ''}</small>
       </span>
       <span className="screen-head-actions">
         {tools}
-        {onSwitchToTerminal && <Button className="tool-button" aria-label="显示终端" data-tooltip="切换回终端视图（终端不中断）" onClick={onSwitchToTerminal}><SquareTerminal size={14}/></Button>}
       </span>
     </header>}
     {(!connected || (phase === 'error' && !empty)) && <div className="screen-banner" role="status">{!connected ? '主机未连接，画面暂停刷新；恢复连接后自动继续。' : `画面可能不是最新：${error}`}</div>}
@@ -214,7 +208,7 @@ export function ScreenView({ client, pane, title, compact = false, active = true
     >
       {windowFull && !empty && (nextStep
         ? <Button className="screen-earlier" onClick={loadEarlier}>加载更早内容（最近 {nextStep} 行）</Button>
-        : <p className="screen-earlier-note">最多显示最近 {requested} 行；更早内容请切回终端查看历史。</p>)}
+        : <p className="screen-earlier-note">最多显示最近 {requested} 行；更早内容请打开终端查看历史。</p>)}
       {empty
         ? <p className="screen-state">{phase === 'error' ? `读不到画面：${error}` : connected ? '正在读取画面…' : '主机未连接'}</p>
         : screen.lines.map((line, index) => <ScreenLine key={`${screen.generation}:${screen.start + index}`} line={line} theme={theme}/>)}

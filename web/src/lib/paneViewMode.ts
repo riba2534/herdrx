@@ -1,13 +1,14 @@
 import { currentSessionID, onAuthEvent } from './api'
 
-// pane 级视图模式（终端 / 画面 / 对话）。键包含登录会话、主机和 pane，
-// 保证同一浏览器的不同登录、不同主机、不同分屏互不影响。
+// Claude 会话显示为对话还是只读画面。键包含登录会话、主机和 pane，
+// 保证同一浏览器的不同登录、不同主机互不影响。
 const STORAGE_PREFIX = 'herdrx.pane-view.v1.'
 
-export type PaneViewMode = 'terminal' | 'screen' | 'chat'
+export type PaneViewMode = 'chat' | 'screen'
 
+// 以前存的「终端」视图已经没有了，按默认的对话读。
 function storedMode(value: string | null): PaneViewMode {
-  return value === 'chat' || value === 'screen' ? value : 'terminal'
+  return value === 'screen' ? 'screen' : 'chat'
 }
 
 const modes = new Map<string, PaneViewMode>()
@@ -61,7 +62,7 @@ export function subscribePaneViewModes(listener: () => void) {
 export function readPaneViewMode(hostID: string, paneID: string): PaneViewMode {
   ensureAuthListener()
   const key = liveKey(hostID, paneID)
-  if (!key) return 'terminal'
+  if (!key) return 'chat'
   const cached = modes.get(key)
   if (cached) return cached
   const sessionID = currentSessionID()
@@ -71,8 +72,8 @@ export function readPaneViewMode(hostID: string, paneID: string): PaneViewMode {
     modes.set(key, mode)
     return mode
   } catch {
-    modes.set(key, 'terminal')
-    return 'terminal'
+    modes.set(key, 'chat')
+    return 'chat'
   }
 }
 
@@ -84,7 +85,7 @@ export function writePaneViewMode(hostID: string, paneID: string, mode: PaneView
   modes.set(key, mode)
   try {
     const stored = storageKey(sessionID, hostID, paneID)
-    if (mode === 'terminal') localStorage.removeItem(stored)
+    if (mode === 'chat') localStorage.removeItem(stored)
     else localStorage.setItem(stored, mode)
   } catch {
     // 存储不可用时只保留内存态。

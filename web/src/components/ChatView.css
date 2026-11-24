@@ -3,8 +3,7 @@
 /* 对话视图样式。
  *
  * 颜色、圆角、动效只用 console-theme.css 的 `--console-*` 设计 token（深浅色已经分好）。
- * 只作用于 `chat-*` 命名空间，不覆盖 pane header、不覆盖 Toggle（`.pane-view-toggle`），
- * 也不改任何全局选择器。外壳类在 styles.css 里也有一份基础声明，这里用带
+ * 只作用于 `chat-*` 命名空间，不改任何全局选择器。外壳类在 styles.css 里也有一份基础声明，这里用带
  * `[data-variant]` 的选择器覆盖，保证样式表加载顺序变化时结果不变。
  *
  * 版式：用户提问是右侧白卡气泡（12 圆角，最宽 488px，窄屏 86%）；助手回复不加气泡，
@@ -12,18 +11,7 @@
 
 .chat-view[data-variant] { background: var(--console-surface); color: var(--console-text); }
 
-/* ── 头部与说明 ── */
-.chat-view .chat-head { flex: 0 0 auto; min-width: 0; }
-.chat-view .chat-head-title { min-width: 0; display: flex; align-items: center; gap: 6px; }
-.chat-view .chat-head-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-view .chat-head-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
-.chat-head-session { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 40vw; overflow: hidden; color: var(--console-text-2); font-size: 11px; }
-.chat-head-session code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.chat-head-session small { flex: 0 0 auto; color: var(--console-text-3); font-size: 10px; }
-/* 显式读取源徽标：只在用户选过 DSH 读取源时出现，提示当前数据的来源。 */
-.chat-head-source { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 0 6px; border: 1px solid var(--console-line); border-radius: var(--console-radius-pill); color: var(--console-text-2); font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
-.chat-view[data-variant="console"] .chat-head { border-bottom: 1px solid var(--console-line); background: var(--console-surface); }
-.chat-view[data-variant="console"] .chat-head-title small { color: var(--console-text-2); }
+/* ── 说明 ── */
 .chat-view[data-variant="console"] .chat-notice { border-bottom-color: var(--console-line); color: var(--console-text-2); }
 
 /* ── 记录区与正文列 ── */
@@ -282,21 +270,15 @@ button.chat-work-head:hover { color: var(--console-text); }
   .chat-view .chat-bubble, .chat-message-assistant .chat-markdown, .chat-ask-question { font-size: var(--console-font-mobile-body); }
 }
 
-/* 窄 pane：消息与按钮不越界，头部按钮换行而不是把标题挤没。 */
+/* 窄屏：消息与按钮不越界。 */
 @container chat-view (max-width: 420px) {
-  .chat-view[data-variant="pane"] .chat-column { padding: 12px 8px 24px; }
-  .chat-view .chat-head { padding: 0 4px 0 8px; }
-  .chat-head-session { max-width: 30vw; }
   .chat-candidates { padding: 10px 8px; }
   .chat-action-raw { padding-left: 8px; }
   .chat-action-detail { margin-left: 0; }
 }
 
 @container chat-view (max-width: 320px) {
-  .chat-head-session { display: none; }
-  .chat-head-source { display: none; }
   .chat-candidate-time { display: none; }
-  .chat-view .chat-head-actions .tool-button { padding: 0 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

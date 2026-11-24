@@ -4,7 +4,7 @@
  * 取自 Cindy（https://github.com/makecindy/cindy，Apache-2.0）docs/design-rules/DESIGN.md 的子集：
  * 暖白底、白卡、1px 细线分层、不用阴影（只有浮层有），圆角只有 8 / 12 / 胶囊三档，
  * 文字四档灰，动效 80 / 150 / 200 / 250ms。Web UI 模式的页面只读这些变量，不写死颜色和尺寸。
- * 终端（Web Shell）配色不受影响。
+ * xterm 终端的配色不受影响。
  */
 :root {
   --console-surface: #1f1f1e;
