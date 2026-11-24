@@ -170,6 +170,13 @@
 
 .console-option-free .console-option-label { color: var(--console-text-2); font-weight: 400; }
 
+/* 多选页：整行是复选框，点哪里都切换；自由项那行是复选框加单行输入框。 */
+.console-check { cursor: pointer; }
+.console-check:has(input:disabled) { cursor: default; opacity: .55; }
+.console-check:has(input:disabled):hover { background: transparent; }
+.console-check .console-free-input { flex: 1; min-width: 0; }
+.console-multi-empty { align-self: center; color: var(--console-text-3); font-size: var(--console-font-meta); }
+
 .console-free-entry {
   display: grid;
   gap: var(--console-space-2);

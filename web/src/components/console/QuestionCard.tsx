@@ -6,7 +6,7 @@ import { answeringAt, CardStatus, FreeTextEntry, KeyBadge, typingAt, type CardPr
 import { InteractionCardShell } from './InteractionCardShell'
 import { useDigitShortcuts } from './shortcuts'
 
-/** 多选题网页卡片不能作答（勾选要在终端里按空格），只说明并引导去终端。 */
+/** 读屏认不出的多选题只能说明并引导去终端；认出的由 MultiQuestionCard 作答。 */
 export function MultiSelectNotice({ openTerminal }: { openTerminal?: OpenTerminal }) {
   return <div className="console-card-note">
     <p>这道题可以多选，需要到终端里勾选后提交，处理完这里会自动更新。</p>

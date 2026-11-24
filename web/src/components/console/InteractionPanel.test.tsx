@@ -417,7 +417,7 @@ describe('InteractionPanel', () => {
     expect(view.onDialogChange).toHaveBeenLastCalledWith(false)
   })
 
-  it('guides multi-select questions to the terminal, with the button the caller names', async () => {
+  it('guides a multi-select question the screen does not show as one to the terminal, and answers it once it does', async () => {
     const onOpen = vi.fn()
     const view = mount({ records: ask('multi', { questions: [{ ...questions[0], multiSelect: true }] }), status: 'blocked', openTerminal: { label: '切回终端', onOpen } })
     await settle()
@@ -425,6 +425,12 @@ describe('InteractionPanel', () => {
     expect(view.onActiveChange).toHaveBeenLastCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: '切回终端' }))
     expect(onOpen).toHaveBeenCalledTimes(1)
+    // 读屏认出了多选页（有动作行）：换成能作答的卡片。
+    shown = { ...q1, fingerprint: 'fp-multi', options: options(['pytest', 'unittest', 'Type something', 'Chat about this']), multiple: true, checked: [], free_text: '', action: { label: 'Submit', selected: false } }
+    await settle(INTERACTION_POLL_MS)
+    expect(screen.queryByText(/这道题可以多选/)).toBeNull()
+    expect(screen.getByRole('checkbox', { name: /^pytest/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '去确认' })).toBeInTheDocument()
   })
 
   it('points to the terminal when the screen looks like a dialog but no card can be built', async () => {

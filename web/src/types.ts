@@ -218,7 +218,13 @@ export type PaneDialogOption = { index: number; label: string; selected: boolean
 //   plan: ExitPlanMode approval           trust: "Do you trust this folder"
 export type PaneDialogKind = 'question' | 'review' | 'plan' | 'trust'
 // free_index / chat_index: option numbers of a question's free-text item and "Chat about this" (omitted when none).
-export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind; header?: string; free_index?: number; chat_index?: number }
+// multiple / checked / free_text / action: a Claude multi-select page. checked lists the ticked numbers (an empty
+// free item never counts), free_text is what was typed into the free item, action is the unnumbered row under it.
+export type PaneDialogAction = { label: 'Submit' | 'Next'; selected: boolean }
+export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind; header?: string; free_index?: number; chat_index?: number; multiple?: boolean; checked?: number[]; free_text?: string; action?: PaneDialogAction }
+// Answer to a Claude multi-select page (POST .../dialog/multi). base is what the card read; the server presses
+// nothing when the screen no longer matches it. then: "advance" presses Submit/Next, "chat" picks Chat about this.
+export type PaneMultiAnswer = { fingerprint: string; base: { checked: number[]; free_text: string }; checked: number[]; free_text: string; then: 'advance' | 'chat' }
 
 // Claude launchers discovered on the remote host (GET /api/hosts/{id}/launchers).
 // Only alias names and three flags leave the host: alias bodies carry gateway

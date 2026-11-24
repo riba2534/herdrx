@@ -9,6 +9,7 @@ import { DialogCard } from '../DialogCard'
 import type { OpenTerminal } from './cardParts'
 import { ReviewCard, TrustCard } from './ChoiceCards'
 import { InteractionCardShell } from './InteractionCardShell'
+import { MultiQuestionCard } from './MultiQuestionCard'
 import { PlanCard } from './PlanCard'
 import { MultiSelectNotice, QuestionCard } from './QuestionCard'
 import './console.css'
@@ -23,7 +24,7 @@ export type InteractionPanelProps = {
   live: ConsoleLive
   /** 有展开的卡片时为 true：ChatView 收起输入框，由卡片顶替；卡片收成 44px 的条时为 false，输入框回来。 */
   onActiveChange: (active: boolean) => void
-  /** 多选题、认不出的情况引导去终端；不传时只显示文字说明。 */
+  /** 认不出的多选题、按键停在半路等情况引导去终端；不传时只显示文字说明。 */
   openTerminal?: OpenTerminal
   /** 有卡片（展开或收起）或读屏认出对话框时为 true：这时不能往终端按 Esc、Shift+Tab。 */
   onDialogChange?: (present: boolean) => void
@@ -90,7 +91,8 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, ope
   const folded = fallback ? fallbackFolded === fallback.fingerprint : collapsed
 
   let card: ReactNode = null
-  if (dialog?.kind === 'question') card = <QuestionCard dialog={dialog} questions={questions} draftScope={interaction} openTerminal={openTerminal} {...common}/>
+  if (dialog?.kind === 'question' && dialog.action) card = <MultiQuestionCard key={dialog.fingerprint} dialog={dialog} action={dialog.action} questions={questions} draftScope={interaction} openTerminal={openTerminal} {...common}/>
+  else if (dialog?.kind === 'question') card = <QuestionCard dialog={dialog} questions={questions} draftScope={interaction} openTerminal={openTerminal} {...common}/>
   else if (dialog?.kind === 'review') card = <ReviewCard dialog={dialog} {...common}/>
   else if (dialog?.kind === 'plan') {
     // 只用还没有结果的那次 ExitPlanMode：旧计划配上屏幕上新计划的按钮，会批准一份没看过的计划。
@@ -104,7 +106,7 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, ope
       ? <InteractionCardShell label="终端在等你选择" collapsed onCollapsedChange={() => setFallbackFolded('')} barTitle={`终端在等你选择：${fallback.title || '对话框'}`} header={null}/>
       : <DialogCard key={fallback.fingerprint} hostID={hostID} paneID={paneID} initial={fallback} primary onClose={() => setFallbackFolded(fallback.fingerprint)}/>
   } else if (session.loaded && multiSelect.length > 0) {
-    // 多选题的对话框服务端不出卡片（不能一键作答），只能按对话记录说明。
+    // 读屏认不出这页多选题（版式不同等）：只能按对话记录说明，引导去终端。
     card = <InteractionCardShell
       label="Claude 在等你回答多选题"
       collapsed={collapsed}

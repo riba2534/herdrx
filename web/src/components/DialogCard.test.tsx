@@ -79,6 +79,23 @@ describe('DialogCard', () => {
     expect(screen.getByRole('button', { name: /^csv/ })).toHaveTextContent('表格软件能打开')
   })
 
+  it('offers no one-click answer for a Claude multi-select page', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-multi', kind: 'question', title: '提交前要跑哪些检查？', lines: [], free_index: 3, chat_index: 4, multiple: true, checked: [1], free_text: '', action: { label: 'Submit', selected: false }, options: [
+      { index: 1, label: '类型检查', selected: true },
+      { index: 2, label: '单元测试', selected: false },
+      { index: 3, label: 'Type something', selected: false },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+    const answer = vi.spyOn(api, 'answerPaneDialog').mockResolvedValue({ ok: true })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    const card = await screen.findByRole('group', { name: question.title })
+    expect(card).toHaveTextContent('这是多选题，请在对话视图里作答或打开终端。')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['收起对话框卡片'])
+    expect(answer).not.toHaveBeenCalled()
+  })
+
   it('refreshes the card and explains in Chinese when the dialog changed before the answer', async () => {
     const changed = { ...dialog, fingerprint: 'fedcba9876543210', title: 'Would you like to proceed?' }
     vi.spyOn(api, 'paneDialog').mockResolvedValueOnce({ dialog }).mockResolvedValue({ dialog: changed })

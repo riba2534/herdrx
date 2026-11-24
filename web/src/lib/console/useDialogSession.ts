@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { APIError, api } from '../api'
 import { useVisiblePoll } from '../useVisiblePoll'
 import { createClientID } from '../workbench'
-import type { PaneDialog } from '../../types'
+import type { PaneDialog, PaneMultiAnswer } from '../../types'
 
 /** 有待处理交互时读屏的间隔。 */
 export const INTERACTION_POLL_MS = 1500
@@ -13,6 +13,8 @@ export const RECEIPT_TIMEOUT_MS = 15_000
 //   idle → answering（按键请求中）→ confirming（等读屏看到对话框变化或消失）→ idle
 //   选自由填写项时 confirming 等的是光标停到该项，确认后进入 typing（卡片里出现输入框），
 //   typing → sending（panePrompt 中）→ confirming → idle。
+//   Claude 多选页一次作答：answering → confirming（等翻页或对话框消失）→ idle；index 是 0（动作行没有编号），
+//   选「Chat about this」时是它的编号。
 // 只有在作答之后才开始的读屏才能确认结果（按读屏序号判断），作答前发出、作答后才回来的旧读屏不算。
 export type DialogPhase =
   | { kind: 'idle' }
@@ -35,10 +37,14 @@ export type DialogSession = {
   busy: boolean
   /** 给用户看的结果说明（失败、超时、对话框已变化）。 */
   notice: string
+  /** notice 说的是按键停在半路或结果不确定，要到终端里看。 */
+  stuck: boolean
   /** 按编号作答；`typing` 表示这是自由填写项，确认后进入输入状态。 */
   answer: (index: number, options?: { typing?: boolean }) => Promise<void>
   /** 在 typing 状态下把文字送进对话框自己的输入框并回车；返回是否已送达。 */
   submitText: (text: string) => Promise<boolean>
+  /** Claude 多选页一次作答（指纹取当前对话框）；返回服务端是否已按完。 */
+  answerMulti: (input: Omit<PaneMultiAnswer, 'fingerprint'>) => Promise<boolean>
   cancelTyping: () => void
   refresh: () => void
 }
@@ -63,6 +69,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
   const [misses, setMisses] = useState(0)
   const [phase, setPhaseState] = useState<DialogPhase>(IDLE)
   const [notice, setNotice] = useState('')
+  const [stuck, setStuck] = useState(false)
   const phaseRef = useRef<DialogPhase>(IDLE)
   const dialogRef = useRef<PaneDialog | null>(null)
   // 同一段文字重试时沿用同一个 client_msg_id，服务端据此认出已送达的那次。
@@ -157,6 +164,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
       if (phaseRef.current !== phase) return
       setPhase(IDLE)
       setNotice('没有确认到结果，请查看终端后再决定')
+      setStuck(true)
     }, Math.max(0, phase.since + RECEIPT_TIMEOUT_MS - Date.now()))
     return () => window.clearTimeout(timer)
   }, [phase, setPhase])
@@ -166,6 +174,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     if (!current || isBusy(phaseRef.current)) return
     const title = current.title || ''
     setNotice('')
+    setStuck(false)
     if (options.typing && current.options.some((option) => option.index === index && option.selected)) {
       // 光标已经在自由填写项上，不用再按键。
       setPhase({ kind: 'typing', fingerprint: current.fingerprint, title, index })
@@ -189,6 +198,7 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     if (messageRef.current?.text !== text) messageRef.current = { text, id: createClientID() }
     const id = messageRef.current.id
     setNotice('')
+    setStuck(false)
     setPhase({ ...current, kind: 'sending' })
     try {
       await api.panePrompt(hostID, paneID, { text, submit: true, client_msg_id: id })
@@ -210,9 +220,30 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
     }
   }, [confirm, hostID, paneID, setPhase])
 
+  const answerMulti = useCallback(async (input: Omit<PaneMultiAnswer, 'fingerprint'>) => {
+    const current = dialogRef.current
+    if (!current || isBusy(phaseRef.current)) return false
+    const index = input.then === 'chat' ? current.chat_index || 0 : 0
+    setNotice('')
+    setStuck(false)
+    setPhase({ kind: 'answering', index })
+    try {
+      await api.answerPaneMultiDialog(hostID, paneID, { fingerprint: current.fingerprint, ...input })
+      confirm({ fingerprint: current.fingerprint, title: current.title || '', index }, 'change')
+      return true
+    } catch (error) {
+      setPhase(IDLE)
+      // 服务端的说明比 answerErrors 具体：终端里哪里变了、哪几步已经按好。
+      setNotice(error instanceof APIError ? error.message : '没有收到服务端的回应，请查看终端后再决定')
+      setStuck(!(error instanceof APIError) || error.code === 'answer_partial' || error.code === 'answer_unknown')
+      refresh()
+      return false
+    }
+  }, [confirm, hostID, paneID, refresh, setPhase])
+
   const cancelTyping = useCallback(() => {
     if (phaseRef.current.kind === 'typing') setPhase(IDLE)
   }, [setPhase])
 
-  return { dialog, looksLikeDialog, loaded, misses, phase, busy: isBusy(phase), notice, answer, submitText, cancelTyping, refresh }
+  return { dialog, looksLikeDialog, loaded, misses, phase, busy: isBusy(phase), notice, stuck, answer, submitText, answerMulti, cancelTyping, refresh }
 }

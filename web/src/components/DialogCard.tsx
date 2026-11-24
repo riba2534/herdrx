@@ -177,7 +177,7 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
       <ScrollArea className="dialog-card-body">
         {view.header && <span className="dialog-card-chip">{view.header}</span>}
         {view.lines.length > 0 && <div className="dialog-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
-        <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
+        {!dialog.multiple && <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
           {view.options.map((option, position) => {
             const label = option.role === 'answer' ? option.label : questionOptionLabels[option.role]
             const { selected } = dialog.options[position]
@@ -199,10 +199,11 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
               </button>
             </div>
           })}
-        </div>
+        </div>}
       </ScrollArea>
       <span id={`${titleID}-current`} hidden>终端光标当前所在</span>
-      <p className="dialog-card-hint">选择后会直接按下对应的键。认不出的对话框请回终端操作。</p>
+      {/* 多选要逐个勾选再翻页，一键按不了。 */}
+      <p className="dialog-card-hint">{dialog.multiple ? '这是多选题，请在对话视图里作答或打开终端。' : '选择后会直接按下对应的键。认不出的对话框请回终端操作。'}</p>
     </section>
     {toastNode}
   </>

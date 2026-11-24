@@ -30,6 +30,12 @@ export const questionOptionLabels = {
   chat: '不选，直接和 Claude 聊',
 } as const
 
+// 多选页自由项下面那行动作的卡片文案：`Next` 进下一题，`Submit` 只翻到确认页，不直接提交。
+export const multiActionLabels = {
+  Next: '下一题',
+  Submit: '去确认',
+} as const
+
 const contextMenuLabels = {
   sidebar: '侧栏右键菜单',
   pane: '终端右键菜单',
