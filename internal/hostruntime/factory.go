@@ -377,6 +377,18 @@ func (h *sharedHandle) ClaudeLog(ctx context.Context, cwd, sessionID string, off
 	return value, err
 }
 
+func (h *sharedHandle) ClaudeSkills(ctx context.Context, scope herdr.TranscriptScope, session string) (herdr.ClaudeSkillsResult, error) {
+	endpoint, ok := herdr.AsClaudeSkillsEndpoint(h.entry.endpoint)
+	if !ok {
+		return herdr.ClaudeSkillsResult{Reason: herdr.ChatReasonUnsupportedTransport}, nil
+	}
+	value, err := endpoint.ClaudeSkills(ctx, scope, session)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
 // Launchers forwards the optional launcher discovery. An endpoint without it
 // reports unsupported_agent; a failed discovery is a result, and only a broken
 // transport drops the shared connection.

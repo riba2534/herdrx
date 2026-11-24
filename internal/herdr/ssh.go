@@ -83,6 +83,8 @@ type SSHEndpoint struct {
 	transcriptHome        string
 	transcriptHomeReal    string
 	transcriptHomeProbed  bool
+
+	skills claudeSkillsCache
 }
 
 func DialSSHEndpoint(ctx context.Context, options SSHOptions) (*SSHEndpoint, error) {
