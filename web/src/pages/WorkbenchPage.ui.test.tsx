@@ -12,7 +12,7 @@ import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessa
 import { resetWakesForTest } from '../lib/wake'
 import { rememberDirectory } from '../components/workbench-ui/DirectoryField'
 
-const { call, snapshotListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void> }))
+const { call, snapshotListeners, stateListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void>, stateListeners: [] as Array<(state: string) => void> }))
 let snapshot: Snapshot
 // 首份快照同一条消息里带的休眠状态。
 let firstHibernation: HibernationStatus | undefined
@@ -27,7 +27,11 @@ vi.mock('../lib/workbench', () => ({
       handler(snapshot, {}, firstHibernation)
       return () => { snapshotListeners.splice(snapshotListeners.indexOf(handler), 1) }
     }
-    onState(handler: (state: string) => void) { handler(connectionState); return () => {} }
+    onState(handler: (state: string) => void) {
+      stateListeners.push(handler)
+      handler(connectionState)
+      return () => { stateListeners.splice(stateListeners.indexOf(handler), 1) }
+    }
     onEpoch() { return () => {} }
     connect() {}
     retryNow() {}
@@ -105,6 +109,7 @@ beforeEach(() => {
   firstHibernation = undefined
   connectionState = 'ready'
   snapshotListeners.length = 0
+  stateListeners.length = 0
   call.mockReset().mockResolvedValue({})
   vi.mocked(api.hosts).mockReset().mockResolvedValue({ hosts: [{ id: 'host', name: 'Local', transport: 'local', created_at: '', updated_at: '' }] })
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
@@ -274,6 +279,27 @@ describe('Web UI mode', () => {
     expect(banner).toHaveTextContent('已断开')
     expect(within(banner).getByRole('button', { name: '立即重连' })).toBeInTheDocument()
     expect(within(banner).getByRole('button', { name: '返回主机' })).toBeInTheDocument()
+  })
+
+  it('keeps the conversation read-only through reconnect attempts until the host is ready', async () => {
+    connectionState = 'offline'
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    const emit = (state: string) => act(() => { for (const handler of stateListeners) handler(state) })
+    const readOnly = () => screen.getByRole('region', { name: '对话视图' }).getAttribute('data-read-only')
+    // 每次重试先报 connecting，失败回到 offline；连上了但主机还不可用时报 degraded。
+    for (const state of ['connecting', 'offline', 'connecting', 'degraded']) {
+      emit(state)
+      expect(readOnly(), state).toBe('true')
+      expect(screen.getByRole('status')).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /正在连接主机|主机暂时不可用/ })).not.toBeInTheDocument()
+    }
+    emit('ready')
+    expect(readOnly()).toBe('false')
+    // 从 ready 直接重连（比如回前台发现连接半开）不加只读。
+    emit('connecting')
+    expect(readOnly()).toBe('false')
+    expect(screen.getByRole('status')).toBeInTheDocument()
   })
 
   it('still covers the in-place terminal and the screen view with the offline overlay', async () => {

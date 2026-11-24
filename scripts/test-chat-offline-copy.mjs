@@ -7,7 +7,8 @@
 // IndexedDB from the live transcript, shown on the next visit until the first read
 // settles, never turns a pending question into an answerable card, belongs to one login
 // session, and is cleared on sign-out. While the host is disconnected the conversation stays
-// readable under the reconnect banner; the header and composer stay locked until it reconnects.
+// readable under the reconnect banner; the header and composer stay locked through reconnect
+// attempts until the host is ready again.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
@@ -103,28 +104,34 @@ async function fixture(browser, options, { noIndexedDB = false } = {}) {
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
   const errors = [], warnings = [], sockets = []
-  const ws = { down: false, attempts: 0 }
+  const ws = { down: false, hold: false, held: null, attempts: 0 }
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => { if (message.type() === 'warning' || message.type() === 'warn') warnings.push(message.text()) })
   await context.routeWebSocket('**/api/hosts/*/ws', (socket) => {
     ws.attempts++
     if (ws.down) { socket.close(); return }
     sockets.push(socket)
+    const welcome = () => {
+      socket.send(JSON.stringify({ t: 'server_info' }))
+      socket.send(JSON.stringify({ t: 'conn', state: 'ready' }))
+      socket.send(JSON.stringify({ t: 'snapshot', snapshot }))
+    }
     socket.onMessage((raw) => {
       if (typeof raw !== 'string') return
       const message = JSON.parse(raw)
-      if (message.t === 'hello') {
-        socket.send(JSON.stringify({ t: 'server_info' }))
-        socket.send(JSON.stringify({ t: 'conn', state: 'ready' }))
-        socket.send(JSON.stringify({ t: 'snapshot', snapshot }))
-      } else if (message.t === 'call' || message.t === 'screen.watch') socket.send(JSON.stringify({ t: 'result', id: message.id, result: {} }))
+      if (message.t === 'hello' && ws.hold) {
+        socket.send(JSON.stringify({ t: 'conn', state: 'connecting' }))
+        ws.held = welcome
+      } else if (message.t === 'hello') welcome()
+      else if (message.t === 'call' || message.t === 'screen.watch') socket.send(JSON.stringify({ t: 'result', id: message.id, result: {} }))
     })
   })
   await page.goto(`${base}/h/chat-test?pane=p1`)
-  // 断开工作台连接并拒绝重连，reconnect 之后才放行。
+  // disconnect 断开工作台连接并拒绝重连；hold 之后接通但停在连接中，release 才补发 snapshot。
   const disconnect = () => { ws.down = true; for (const socket of sockets.splice(0)) socket.close() }
-  const reconnect = () => { ws.down = false }
-  return { context, page, errors, warnings, disconnect, reconnect, attempts: () => ws.attempts }
+  const hold = () => { ws.down = false; ws.hold = true }
+  const release = () => { ws.hold = false; ws.held?.(); ws.held = null }
+  return { context, page, errors, warnings, disconnect, hold, release, attempts: () => ws.attempts }
 }
 
 // Every fixture closes its own browser context on success and on failure so a
@@ -289,7 +296,7 @@ try {
         })
 
         // 断线：横幅代替遮罩，对话能读能滚，卡片不能答；重新连上后卡片照常能答。
-        await withFixture(browser, options, {}, async ({ page, errors, warnings, disconnect, reconnect, attempts }) => {
+        await withFixture(browser, options, {}, async ({ page, errors, warnings, disconnect, hold, release, attempts }) => {
           const chat = page.getByRole('region', { name: '对话视图' })
           const log = chat.getByRole('log', { name: '对话记录' })
           const card = page.getByRole('group', { name: /^Claude 在/ })
@@ -325,13 +332,21 @@ try {
           assert.ok(await noOverflow(page), `${name} ${label}: the banner overflows horizontally`)
           await screenshot(page, `${name}-${label}-banner`)
           assert.equal(answers(), 0, `${name} ${label}: the card was answered offline`)
-          // 立即重连点得动：还在拒绝时点一下，马上多一次连接尝试。放行后由下一次重试连上，免得和自动重试抢。
+          // 立即重连点得动：还在拒绝时点一下，马上多一次连接尝试。
           const tried = attempts()
           await banner.getByRole('button', { name: '立即重连' }).click()
           await expect.poll(attempts).toBeGreaterThan(tried)
           await expect(banner).toContainText('已断开')
-          // 重连成功后立刻去掉 inert，卡片能聚焦、能作答。
-          reconnect()
+          // 重试接通了、还没拿到 snapshot：停在连接中，只读不解除。
+          hold()
+          await banner.getByRole('button', { name: '立即重连' }).click()
+          await expect(banner).toContainText('连接中')
+          assert.ok(await inert(card), `${name} ${label}: the card unlocks while reconnecting`)
+          assert.equal(await focusable(option), false, `${name} ${label}: a card option takes focus while reconnecting`)
+          await clickCenter(page, option)
+          assert.equal(answers(), 0, `${name} ${label}: the card was answered while reconnecting`)
+          // 回到 ready 后立刻去掉 inert，卡片能聚焦、能作答。
+          release()
           await expect(banner).toHaveCount(0)
           await expect(page.locator('[inert]')).toHaveCount(0)
           assert.equal(await focusable(option), true, `${name} ${label}: the card stays locked after reconnecting`)

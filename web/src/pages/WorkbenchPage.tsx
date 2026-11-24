@@ -72,6 +72,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [hibernation, setHibernation] = useState<HibernationStatus | null>(null)
   const snapshot = useMemo(() => herdrSnapshot && withSeenRounds(herdrSnapshot, [seenRounds, pageSeen]), [herdrSnapshot, seenRounds, pageSeen])
   const [connection, setConnection] = useState('connecting')
+  const [offlineUntilReady, setOfflineUntilReady] = useState(false)
   const [message, setMessage] = useState('')
   const [retryAt, setRetryAt] = useState(0)
   const [now, setNow] = useState(() => Date.now())
@@ -404,7 +405,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       if (attentionKey !== undefined && nextAttentionKey !== attentionKey) refreshAgentAttention()
       attentionKey = nextAttentionKey
     })
-    const offState = client.onState((state, detail, nextRetry) => { setConnection(state); setMessage(detail || ''); setRetryAt(nextRetry || 0) })
+    // 断线以后到重新 ready 之前都算断线：每次重试先报 connecting，不能让只读一会儿去掉一会儿加上。
+    let offline = false
+    const offState = client.onState((state, detail, nextRetry) => { offline = state === 'offline' || (offline && state !== 'ready'); setConnection(state); setOfflineUntilReady(offline); setMessage(detail || ''); setRetryAt(nextRetry || 0) })
     const offEpoch = client.onEpoch(setConnectionEpoch)
     client.connect()
     return () => {
@@ -945,7 +948,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const herdrMayBeDown = host?.transport === 'ssh' && client.errorCode() === 'snapshot_failed'
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === paneID)
   // 断线时内存里的对话还在：对话视图改用横幅，只留阅读和滚动；要启动 Herdr 时仍用遮罩。
-  const chatReadOnly = connection === 'offline' && !herdrMayBeDown && !newSessionOpen && !uiTerminalOpen && Boolean(selectedPane && consoleShowsChat(selectedPane) && !showsScreen(selectedPane))
+  // 从 ready 直接重连不加只读：inert 会让输入框失焦、收起手机键盘。
+  const chatReadOnly = offlineUntilReady && !herdrMayBeDown && !newSessionOpen && !uiTerminalOpen && Boolean(selectedPane && consoleShowsChat(selectedPane) && !showsScreen(selectedPane))
   const showBanner = connection === 'degraded' || (connection === 'connecting' && Boolean(snapshot)) || chatReadOnly
   const showOverlay = !chatReadOnly && (connection === 'offline' || (connection === 'connecting' && !snapshot && Boolean(message)))
   // 侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
