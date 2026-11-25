@@ -602,7 +602,12 @@ describe('Composer skill completion', () => {
 
   it('completes a /segment mid-sentence, keeps the rest of the draft, and leaves paths and URLs alone', async () => {
     const prompt = mockPrompt()
-    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [...listed.skills, { name: 'manual-beta', manual: true }] })
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [
+      ...listed.skills,
+      { name: 'manual-beta', manual: true },
+      { name: 'project-docs' },
+      { name: 'example-plugin:docs-lint' },
+    ] })
     render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
     const box = chatBox() as HTMLTextAreaElement
     box.focus()
@@ -610,6 +615,11 @@ describe('Composer skill completion', () => {
     fireEvent.change(box, { target: { value: '请按 /re' } })
     await screen.findByRole('listbox')
     expect(optionNames()).toEqual(['/review-notes'])
+    // 只靠包含才对上的 project-docs 句中不列，插件冒号后面的前缀照样算。
+    fireEvent.change(box, { target: { value: '看下 /docs' } })
+    expect(optionNames()).toEqual(['/example-plugin:docs-lint'])
+    fireEvent.change(box, { target: { value: '/docs' } })
+    expect(optionNames()).toEqual(['/example-plugin:docs-lint', '/project-docs'])
     fireEvent.change(box, { target: { value: '请按 /view' } })
     expect(document.querySelector('.skill-completion')).toBeNull()
     fireEvent.change(box, { target: { value: '/view' } })
@@ -753,6 +763,10 @@ describe('Composer skill completion', () => {
     const { rerender } = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: '' }}/>)
     const box = chatBox()
     // 未对上会话记录、正在读取、读取失败的说明行只在开头显示，句中打路径时不挡视线。
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    fireEvent.change(box, { target: { value: '/re' } })
+    expect(screen.getByText('对上会话记录后才能列出 skill，可先发出第一条消息或选择会话记录。')).toBeInTheDocument()
     fireEvent.change(box, { target: { value: '看下 /re' } })
     expect(document.querySelector('.skill-completion')).toBeNull()
 

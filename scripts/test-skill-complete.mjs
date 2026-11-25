@@ -281,6 +281,15 @@ try {
         await box.press('Enter')
         await expect.poll(() => f.prompts.length).toBe(2)
         assert.deepEqual(f.prompts[1], { pane: 'p1', text: '帮我看一下 /re', submit: true })
+        await expect(box).toHaveValue('')
+
+        // notes 只是 release-notes、review-notes 名字中间的一段，句中不弹，回车直接原样发出。
+        await box.pressSequentially('再整理 /notes')
+        await f.page.waitForTimeout(300)
+        await expect(chat.locator('.skill-completion')).toHaveCount(0)
+        await box.press('Enter')
+        await expect.poll(() => f.prompts.length).toBe(3)
+        assert.deepEqual(f.prompts[2], { pane: 'p1', text: '再整理 /notes', submit: true })
         assert.equal(interrupts(f), 0, '收起补全的 Esc 被当成了中断')
         assert.deepEqual(f.errors, [])
       })
