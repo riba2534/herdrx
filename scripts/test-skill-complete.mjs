@@ -232,22 +232,32 @@ try {
         assert.deepEqual(f.errors, [])
       })
 
-      // 电脑句中：只换这一段、路径不弹、紧贴中文时前面补空格、Esc 后回车原样发出。
+      // 电脑句中：只按前缀匹配、没有匹配项不弹、只换这一段、紧贴中文时前面补空格、Esc 后回车原样发出。
       await withFixture(browser, desktop, async (f) => {
         const chat = chatRegion(f.page)
         const box = input(chat)
+        // 没对上会话记录时，句中不显示开头那条说明行。
+        await box.click()
+        await box.pressSequentially('看下 /tmp')
+        await f.page.waitForTimeout(300)
+        await expect(chat.locator('.skill-completion')).toHaveCount(0)
+        await box.fill('')
+
         await bind(chat, false)
         await box.click()
         await box.pressSequentially('请按 /re')
-        await expect.poll(() => optionNames(chat)).toEqual(['/release-notes', '/review-notes', '/code-review'])
+        // 开头的 /re 还会列出包含 re 的 code-review，句中不列。
+        await expect.poll(() => optionNames(chat)).toEqual(['/release-notes', '/review-notes'])
         assertPlaced(await geometry(f.page), `${name} 电脑句中`)
         await screenshot(f.page, `${name}-skill-midline`)
         await box.press('Enter')
+        // 前面已经有空格，不再补。
         await expect(box).toHaveValue('请按 /release-notes ')
+        assert.equal(await box.evaluate((element) => element.selectionStart), '请按 /release-notes '.length, '填入后光标没有停在名字后面的空格之后')
         await expect(listbox(chat)).toHaveCount(0)
 
         await box.pressSequentially('的说明，再看 /tmp/a')
-        await expect(listbox(chat)).toHaveCount(0)
+        await expect(chat.locator('.skill-completion')).toHaveCount(0)
         await box.press('Enter')
         await expect.poll(() => f.prompts.length).toBe(1)
         assert.deepEqual(f.prompts[0], { pane: 'p1', text: '请按 /release-notes 的说明，再看 /tmp/a', submit: true })
