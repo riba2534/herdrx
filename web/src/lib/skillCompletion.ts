@@ -92,15 +92,15 @@ export function fillSkill(draft: string, { start, end }: SkillQuery, name: strin
   return { text: head + rest, caret: head.length + (/^[^\S\n]/.test(rest) ? 1 : 0) }
 }
 
-/** 不分大小写，前缀匹配在前、包含匹配在后；插件 skill 冒号后面那段也算前缀。各组保持原顺序。 */
-export function filterSkills(skills: PaneSkill[], query: string, limit = SKILL_LIMIT): PaneSkill[] {
+/** 不分大小写，前缀匹配在前、包含匹配在后（prefixOnly 时不要包含匹配）；插件 skill 冒号后面那段也算前缀。各组保持原顺序。 */
+export function filterSkills(skills: PaneSkill[], query: string, prefixOnly = false, limit = SKILL_LIMIT): PaneSkill[] {
   const needle = query.toLowerCase()
   const prefix: PaneSkill[] = []
   const contains: PaneSkill[] = []
   for (const skill of skills) {
     const name = skill.name.toLowerCase()
     if (name.startsWith(needle) || name.slice(name.indexOf(':') + 1).startsWith(needle)) prefix.push(skill)
-    else if (name.includes(needle)) contains.push(skill)
+    else if (!prefixOnly && name.includes(needle)) contains.push(skill)
   }
   return [...prefix, ...contains].slice(0, limit)
 }

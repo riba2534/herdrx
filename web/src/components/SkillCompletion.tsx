@@ -36,9 +36,11 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
 
   const current = loaded?.key === key ? loaded : undefined
   const result = (target && cachedPaneSkills(target)) || current?.result
-  const options = query !== null && result ? filterSkills(result.skills, query.query) : []
+  // 句中的 / 多半是路径：只按前缀匹配，免得句末的词被包含匹配误填；没有匹配项就整个不弹，说明行也会挡住输入框旁的按钮。
+  const midline = query !== null && query.start > 0
+  const options = query !== null && result ? filterSkills(result.skills, query.query, midline) : []
   let note = ''
-  if (query !== null) {
+  if (query !== null && (!midline || options.length > 0)) {
     if (!session) note = UNBOUND_NOTE
     // 有列表但一个都没对上（比如输入的是内置命令）就不弹，免得挡住视线。
     else if (result?.skills.length) note = options.length ? skillsNote(result) : ''

@@ -606,9 +606,15 @@ describe('Composer skill completion', () => {
     render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
     const box = chatBox() as HTMLTextAreaElement
     box.focus()
+    // 句中只按前缀匹配：开头的 /re 还会列出包含 re 的 code-review，句中不列。
     fireEvent.change(box, { target: { value: '请按 /re' } })
     await screen.findByRole('listbox')
+    expect(optionNames()).toEqual(['/review-notes'])
+    fireEvent.change(box, { target: { value: '请按 /view' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    fireEvent.change(box, { target: { value: '/view' } })
     expect(optionNames()).toEqual(['/review-notes', '/code-review'])
+    fireEvent.change(box, { target: { value: '请按 /re' } })
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
     // 前面已经有空格，不再补。
     expect(box).toHaveValue('请按 /review-notes ')
@@ -737,6 +743,33 @@ describe('Composer skill completion', () => {
     fireEvent.change(box, { target: { value: '/a' } })
     expect(await screen.findByText('读取 skill 列表失败：network down')).toBeInTheDocument()
     expect(fetchSkills).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows nothing mid-sentence until a skill matches, then keeps the incomplete-list note', async () => {
+    let resolve!: (result: PaneSkillsResult) => void
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+      .mockReturnValueOnce(new Promise((done) => { resolve = done }))
+      .mockRejectedValueOnce(new Error('network down'))
+    const { rerender } = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: '' }}/>)
+    const box = chatBox()
+    // 未对上会话记录、正在读取、读取失败的说明行只在开头显示，句中打路径时不挡视线。
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    await waitFor(() => expect(fetchSkills).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    await act(async () => resolve({ ...listed, stale: true }))
+    expect(optionNames()).toEqual(['/review-notes'])
+    expect(screen.getByText('列表可能不全')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '看下 /tmp' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: 'sealed-2' }}/>)
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    await waitFor(() => expect(fetchSkills).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(document.querySelector('.skill-completion')).toBeNull()
   })
 
   it('hides when a full list has no match, and flags a list that may be incomplete', async () => {

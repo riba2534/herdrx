@@ -186,10 +186,16 @@ describe('filterSkills', () => {
     expect(filterSkills(skills, 'missing')).toEqual([])
   })
 
+  it('drops contains matches when asked for prefixes only', () => {
+    expect(names(filterSkills(skills, 'rev', true))).toEqual(['example-plugin:review', 'Review-Notes'])
+    expect(filterSkills(skills, 'view', true)).toEqual([])
+    expect(names(filterSkills(skills, '', true))).toEqual(names(skills))
+  })
+
   it('shows at most 50', () => {
     const many = Array.from({ length: 60 }, (_, index) => ({ name: `skill-${index}` }))
     expect(filterSkills(many, 'skill')).toHaveLength(50)
-    expect(filterSkills(many, 'skill', 3)).toHaveLength(3)
+    expect(filterSkills(many, 'skill', false, 3)).toHaveLength(3)
   })
 })
 
