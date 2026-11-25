@@ -232,6 +232,49 @@ try {
         assert.deepEqual(f.errors, [])
       })
 
+      // 电脑句中：只换这一段、路径不弹、紧贴中文时前面补空格、Esc 后回车原样发出。
+      await withFixture(browser, desktop, async (f) => {
+        const chat = chatRegion(f.page)
+        const box = input(chat)
+        await bind(chat, false)
+        await box.click()
+        await box.pressSequentially('请按 /re')
+        await expect.poll(() => optionNames(chat)).toEqual(['/release-notes', '/review-notes', '/code-review'])
+        assertPlaced(await geometry(f.page), `${name} 电脑句中`)
+        await screenshot(f.page, `${name}-skill-midline`)
+        await box.press('Enter')
+        await expect(box).toHaveValue('请按 /release-notes ')
+        await expect(listbox(chat)).toHaveCount(0)
+
+        await box.pressSequentially('的说明，再看 /tmp/a')
+        await expect(listbox(chat)).toHaveCount(0)
+        await box.press('Enter')
+        await expect.poll(() => f.prompts.length).toBe(1)
+        assert.deepEqual(f.prompts[0], { pane: 'p1', text: '请按 /release-notes 的说明，再看 /tmp/a', submit: true })
+        await expect(box).toHaveValue('')
+
+        // 在已有的中文中间插入：段尾停在中文前，填入只换 /man，前后各补一个空格。
+        await box.fill('请按的要求')
+        await box.evaluate((element) => element.setSelectionRange(2, 2))
+        await box.pressSequentially('/man')
+        await expect.poll(() => optionNames(chat)).toEqual(['/manual-draft'])
+        await expect(listbox(chat).locator('.skill-completion-manual')).toHaveText('手动调用')
+        await box.press('Enter')
+        await expect(box).toHaveValue('请按 /manual-draft 的要求')
+        assert.equal(await box.evaluate((element) => element.selectionStart), '请按 /manual-draft '.length, '填入后光标没有停在名字后面的空格之后')
+        await expect(listbox(chat)).toHaveCount(0)
+
+        await box.fill('帮我看一下 /re')
+        await expect(listbox(chat)).toBeVisible()
+        await box.press('Escape')
+        await expect(listbox(chat)).toHaveCount(0)
+        await box.press('Enter')
+        await expect.poll(() => f.prompts.length).toBe(2)
+        assert.deepEqual(f.prompts[1], { pane: 'p1', text: '帮我看一下 /re', submit: true })
+        assert.equal(interrupts(f), 0, '收起补全的 Esc 被当成了中断')
+        assert.deepEqual(f.errors, [])
+      })
+
       // 手机：点选不让输入框失焦；矮视口下弹层和输入框都留在可视区里。
       await withFixture(browser, phone, async (f) => {
         const chat = chatRegion(f.page)
@@ -276,10 +319,17 @@ try {
         await expect(box).toHaveValue('/code-review ')
         await expect(box).toBeFocused()
         await expect(box).toBeVisible()
+
+        // 句中点选同样只换这一段。
+        await box.fill('看下 ')
+        await f.page.keyboard.type('/rel')
+        await listbox(chat).getByRole('option', { name: /release-notes/ }).tap()
+        await expect(box).toHaveValue('看下 /release-notes ')
+        await expect(box).toBeFocused()
         assert.equal(f.prompts.length, 0)
         assert.deepEqual(f.errors, [])
       })
-      console.log(`${name}: skill completion keyboard flow, Esc without interrupt, phone tap, short viewport and placement passed`)
+      console.log(`${name}: skill completion keyboard flow, mid-sentence fill, Esc without interrupt, phone tap, short viewport and placement passed`)
     } finally { await browser.close() }
   }
 } finally { await new Promise((done) => server.close(done)) }
