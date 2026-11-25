@@ -82,12 +82,14 @@ export function skillQuery(draft: string, caret: number): SkillQuery | null {
 /**
  * 把这一段换成 /名字，返回新草稿和填入后的光标位置。后面不是空白就补一个空格；
  * 前面不是开头或空白也补一个：Claude Code 只认前面是开头或空白的 /名字，紧贴中文时只能手动调用的 skill 会被拒。
+ * 光标落在名字后面的空格之后；后面是换行时留在行尾。
  */
 export function fillSkill(draft: string, { start, end }: SkillQuery, name: string): { text: string; caret: number } {
   const before = start > 0 && !/\s/.test(draft[start - 1]) ? ' ' : ''
-  const after = /^\s/.test(draft.slice(end)) ? '' : ' '
+  const rest = draft.slice(end)
+  const after = /^\s/.test(rest) ? '' : ' '
   const head = `${draft.slice(0, start)}${before}/${name}${after}`
-  return { text: head + draft.slice(end), caret: head.length }
+  return { text: head + rest, caret: head.length + (/^[^\S\n]/.test(rest) ? 1 : 0) }
 }
 
 /** 不分大小写，前缀匹配在前、包含匹配在后；插件 skill 冒号后面那段也算前缀。各组保持原顺序。 */

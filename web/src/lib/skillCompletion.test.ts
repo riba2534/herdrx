@@ -152,18 +152,20 @@ describe('skillQuery', () => {
 describe('fillSkill', () => {
   const fill = (draft: string, caret: number, name: string) => fillSkill(draft, skillQuery(draft, caret)!, name)
 
-  it('replaces only the segment and adds a space after it unless whitespace follows', () => {
+  it('replaces only the segment, adds a space after it unless whitespace follows, and puts the caret after that space', () => {
     expect(fill('/re', 3, 'review-notes')).toEqual({ text: '/review-notes ', caret: 14 })
     expect(fill('请按 /re', 6, 'review-notes')).toEqual({ text: '请按 /review-notes ', caret: 17 })
-    expect(fill('请按 /re 的要求', 6, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 16 })
-    expect(fill('请按 /re\n下一行', 6, 'review-notes')).toEqual({ text: '请按 /review-notes\n下一行', caret: 16 })
+    expect(fill('请按 /re 的要求', 6, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 17 })
     expect(fill('请按 /re的要求', 6, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 17 })
-    expect(fill('/re topic', 2, 'review-notes')).toEqual({ text: '/review-notes topic', caret: 13 })
+    expect(fill('/re topic', 2, 'review-notes')).toEqual({ text: '/review-notes topic', caret: 14 })
+    // 后面是换行：不补空格，光标留在行尾。
+    expect(fill('请按 /re\n下一行', 6, 'review-notes')).toEqual({ text: '请按 /review-notes\n下一行', caret: 16 })
   })
 
-  it('adds a space before the / when it follows a non-ASCII character', () => {
+  it('adds a space before the / only when it follows a non-ASCII character', () => {
     expect(fill('请按/re', 5, 'review-notes')).toEqual({ text: '请按 /review-notes ', caret: 17 })
-    expect(fill('请按/re 的要求', 5, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 16 })
+    expect(fill('请按/re 的要求', 5, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 17 })
+    expect(fill('请按\n/re', 6, 'review-notes')).toEqual({ text: '请按\n/review-notes ', caret: 17 })
   })
 })
 

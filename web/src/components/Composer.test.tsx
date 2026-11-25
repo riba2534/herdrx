@@ -610,11 +610,12 @@ describe('Composer skill completion', () => {
     await screen.findByRole('listbox')
     expect(optionNames()).toEqual(['/review-notes', '/code-review'])
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
+    // 前面已经有空格，不再补。
     expect(box).toHaveValue('请按 /review-notes ')
     expect(box.selectionStart).toBe(17)
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    // 光标挪回句中再打：只换这一段，后面已有空白就不再补，光标停在名字后面。
+    // 光标挪回句中再打：只换这一段，前后已有空格就都不再补，光标落在原有的空格后面。
     fireEvent.change(box, { target: { value: '请按 /co 的要求' } })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     box.setSelectionRange(6, 6)
@@ -622,7 +623,7 @@ describe('Composer skill completion', () => {
     expect(optionNames()).toEqual(['/code-review'])
     fireEvent.keyDown(box, { key: 'Tab' })
     expect(box).toHaveValue('请按 /code-review 的要求')
-    expect(box.selectionStart).toBe(15)
+    expect(box.selectionStart).toBe('请按 /code-review '.length)
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     // 紧贴中文也弹，只能手动调用的照样列出；填入时前面补空格，Claude Code 才认得出是用户打的。
@@ -630,6 +631,7 @@ describe('Composer skill completion', () => {
     expect(screen.getByRole('option')).toHaveTextContent('手动调用')
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(box).toHaveValue('请按 /manual-beta ')
+    expect(box.selectionStart).toBe('请按 /manual-beta '.length)
 
     for (const text of ['看下 /tmp/a', '看下 ./x', '看下 ~/x', '打开 http://example.test', 'a/b']) {
       fireEvent.change(box, { target: { value: text } })

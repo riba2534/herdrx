@@ -52,7 +52,7 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
   const pick = (skill: PaneSkill) => {
     if (query === null) return
     const next = fillSkill(draft, query, skill.name)
-    // 后面本来就是空白时光标停在名字后面，不收起的话这一段还会被当成查询再弹出来。
+    // 后面是换行时光标停在名字后面，不收起的话这一段还会被当成查询再弹出来。
     setCaret(next.caret)
     setDismissed(true)
     fill(next.text, next.caret)
