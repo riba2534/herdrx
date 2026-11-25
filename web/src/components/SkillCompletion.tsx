@@ -1,15 +1,15 @@
 import { useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
-import { cachedPaneSkills, filterSkills, loadPaneSkills, skillQuery, skillsNote, type SkillTarget } from '../lib/skillCompletion'
+import { cachedPaneSkills, fillSkill, filterSkills, loadPaneSkills, skillQuery, skillsNote, type SkillTarget } from '../lib/skillCompletion'
 import type { PaneSkill, PaneSkillsResult } from '../types'
 import './SkillCompletion.css'
 
 const UNBOUND_NOTE = '对上会话记录后才能列出 skill，可先发出第一条消息或选择会话记录。'
 
 /**
- * 对话输入框以 / 开头时弹出 skill 补全。弹层从不拿走焦点：手机矮屏下输入框一失焦就会被隐藏。
- * target 缺席时什么都不做；Composer 负责把返回的处理函数接到 textarea 上。
+ * 光标在开头或句中的 /xxx 上时弹出 skill 补全（规则见 skillQuery）。弹层从不拿走焦点：手机矮屏下输入框一失焦就会被隐藏。
+ * target 缺席时什么都不做；Composer 负责把返回的处理函数接到 textarea 上，并在填入后把光标放到 caret。
  */
-export function useSkillCompletion(target: SkillTarget | undefined, draft: string, fill: (text: string) => void) {
+export function useSkillCompletion(target: SkillTarget | undefined, draft: string, fill: (text: string, caret: number) => void) {
   const listID = useId()
   const hostID = target?.hostID ?? ''
   const paneID = target?.paneID ?? ''
@@ -36,7 +36,7 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
 
   const current = loaded?.key === key ? loaded : undefined
   const result = (target && cachedPaneSkills(target)) || current?.result
-  const options = query !== null && result ? filterSkills(result.skills, query) : []
+  const options = query !== null && result ? filterSkills(result.skills, query.query) : []
   let note = ''
   if (query !== null) {
     if (!session) note = UNBOUND_NOTE
@@ -49,7 +49,14 @@ export function useSkillCompletion(target: SkillTarget | undefined, draft: strin
   const selected = Math.min(active, options.length - 1)
   const optionID = (index: number) => `${listID}-${index}`
 
-  const pick = (skill: PaneSkill) => fill(`/${skill.name} `)
+  const pick = (skill: PaneSkill) => {
+    if (query === null) return
+    const next = fillSkill(draft, query, skill.name)
+    // 后面本来就是空白时光标停在名字后面，不收起的话这一段还会被当成查询再弹出来。
+    setCaret(next.caret)
+    setDismissed(true)
+    fill(next.text, next.caret)
+  }
 
   /** 弹层接管了这个按键时返回 true。 */
   const keyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {

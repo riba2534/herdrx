@@ -600,6 +600,52 @@ describe('Composer skill completion', () => {
     expect(fetchSkills).toHaveBeenCalledTimes(1)
   })
 
+  it('completes a /segment mid-sentence, keeps the rest of the draft, and leaves paths and URLs alone', async () => {
+    const prompt = mockPrompt()
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [...listed.skills, { name: 'manual-beta', manual: true }] })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox() as HTMLTextAreaElement
+    box.focus()
+    fireEvent.change(box, { target: { value: '请按 /re' } })
+    await screen.findByRole('listbox')
+    expect(optionNames()).toEqual(['/review-notes', '/code-review'])
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
+    expect(box).toHaveValue('请按 /review-notes ')
+    expect(box.selectionStart).toBe(17)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 光标挪回句中再打：只换这一段，后面已有空白就不再补，光标停在名字后面。
+    fireEvent.change(box, { target: { value: '请按 /co 的要求' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    box.setSelectionRange(6, 6)
+    fireEvent.focus(box)
+    expect(optionNames()).toEqual(['/code-review'])
+    fireEvent.keyDown(box, { key: 'Tab' })
+    expect(box).toHaveValue('请按 /code-review 的要求')
+    expect(box.selectionStart).toBe(15)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 紧贴中文也弹，只能手动调用的照样列出；填入时前面补空格，Claude Code 才认得出是用户打的。
+    fireEvent.change(box, { target: { value: '请按/man' } })
+    expect(screen.getByRole('option')).toHaveTextContent('手动调用')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(box).toHaveValue('请按 /manual-beta ')
+
+    for (const text of ['看下 /tmp/a', '看下 ./x', '看下 ~/x', '打开 http://example.test', 'a/b']) {
+      fireEvent.change(box, { target: { value: text } })
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    }
+    expect(prompt).not.toHaveBeenCalled()
+
+    // Esc 收起后 Enter 照常发送，句中的 /前缀原样发出。
+    fireEvent.change(box, { target: { value: '帮我看一下 /re' } })
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '帮我看一下 /re', submit: true })
+  })
+
   it('takes Escape for itself so the run is not interrupted, then lets the next one through', async () => {
     vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
     const seen: boolean[] = []

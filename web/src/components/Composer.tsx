@@ -117,7 +117,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
    * 见 docs/design/chat-media-contract.md §8.3。
    */
   mediaHost?: ComposerMediaHost
-  /** 给了就在草稿以 / 开头时补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
+  /** 给了就在开头或句中的 / 后面补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
   skills?: SkillTarget
 }) {
   const chat = variant === 'chat'
@@ -174,7 +174,17 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
     setValue(text)
     writeComposerDraft(hostID, paneID, text)
   }
-  const skill = useSkillCompletion(skills, value, change)
+  // 受控 textarea 改值后光标会跳到末尾，句中填入要放回原处。不带依赖：填入的字和原来一样时 value 不变，靠收起弹层那次渲染。
+  const fillCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const caret = fillCaret.current
+    fillCaret.current = null
+    if (caret !== null) textareaRef.current?.setSelectionRange(caret, caret)
+  })
+  const skill = useSkillCompletion(skills, value, (text, caret) => {
+    fillCaret.current = caret
+    change(text)
+  })
 
   // 最新的 props：确认框在发送结果回来之后才弹，必须按此刻的上传状态判断，不能用发起时的快照。
   const latest = useRef({ sendDisabled, mediaHost })

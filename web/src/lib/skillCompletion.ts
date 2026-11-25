@@ -1,7 +1,7 @@
 import { api, currentSessionID, onAuthEvent } from './api'
 import type { PaneSkill, PaneSkillsResult } from '../types'
 
-// 对话视图输入框的 skill 补全：取数、缓存、触发判断和过滤。
+// 对话视图输入框的 skill 补全：取数、缓存、触发判断、过滤和填入。
 
 /** 弹层再次打开时，离上次读取超过这么久就重读；服务端只读新增的字节，代价很小。 */
 export const SKILL_REFRESH_MS = 30_000
@@ -62,10 +62,32 @@ export function loadPaneSkills(target: SkillTarget, now = Date.now()): Promise<P
   return pending
 }
 
-/** 草稿以 / 开头、还没有空白、光标在这一段里时，返回 / 后面已经打的部分；否则 null。 */
-export function skillQuery(draft: string, caret: number): string | null {
-  if (!/^\/\S*$/.test(draft) || caret < 1 || caret > draft.length) return null
-  return draft.slice(1)
+/** 光标所在的那段 /xxx：start 是 / 的位置，end 是段尾，query 是 / 后面到段尾的部分。 */
+export type SkillQuery = { query: string; start: number; end: number }
+
+/**
+ * 离光标最近的 / 前面是开头、空白或非 ASCII 字符（比如中文），并且 / 到光标之间只有 ASCII 可见字符时，返回这一段；否则 null。
+ * 前面是 ASCII 可见字符时不算，a/b、http://、./x、~/x 都不弹。段尾同样到空白或非 ASCII 字符为止，`/re的要求` 只取 re。
+ */
+export function skillQuery(draft: string, caret: number): SkillQuery | null {
+  if (caret < 1 || caret > draft.length) return null
+  const start = draft.lastIndexOf('/', caret - 1)
+  if (start < 0 || !/^[!-~]*$/.test(draft.slice(start + 1, caret))) return null
+  if (start > 0 && /[!-~]/.test(draft[start - 1])) return null
+  const rest = draft.slice(caret).search(/[^!-~]/)
+  const end = rest < 0 ? draft.length : caret + rest
+  return { query: draft.slice(start + 1, end), start, end }
+}
+
+/**
+ * 把这一段换成 /名字，返回新草稿和填入后的光标位置。后面不是空白就补一个空格；
+ * 前面不是开头或空白也补一个：Claude Code 只认前面是开头或空白的 /名字，紧贴中文时只能手动调用的 skill 会被拒。
+ */
+export function fillSkill(draft: string, { start, end }: SkillQuery, name: string): { text: string; caret: number } {
+  const before = start > 0 && !/\s/.test(draft[start - 1]) ? ' ' : ''
+  const after = /^\s/.test(draft.slice(end)) ? '' : ' '
+  const head = `${draft.slice(0, start)}${before}/${name}${after}`
+  return { text: head + draft.slice(end), caret: head.length }
 }
 
 /** 不分大小写，前缀匹配在前、包含匹配在后；插件 skill 冒号后面那段也算前缀。各组保持原顺序。 */

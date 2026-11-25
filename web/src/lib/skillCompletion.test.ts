@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, invalidateAuthentication } from './api'
-import { SKILL_REFRESH_MS, cachedPaneSkills, filterSkills, loadPaneSkills, skillQuery, skillsNote } from './skillCompletion'
+import { SKILL_REFRESH_MS, cachedPaneSkills, fillSkill, filterSkills, loadPaneSkills, skillQuery, skillsNote } from './skillCompletion'
 import type { PaneSkill, PaneSkillsResult } from '../types'
 
 const user = { id: 'user', email: 'user@example.test', role: 'user', display_name: 'User' }
@@ -103,17 +103,67 @@ describe('loadPaneSkills', () => {
 })
 
 describe('skillQuery', () => {
-  it('triggers only while the whole draft is one /segment and the caret is in it', () => {
-    expect(skillQuery('/', 1)).toBe('')
-    expect(skillQuery('/rev', 4)).toBe('rev')
-    expect(skillQuery('/rev', 2)).toBe('rev')
-    expect(skillQuery('/rev', 0)).toBeNull()
-    expect(skillQuery('/rev ', 5)).toBeNull()
-    expect(skillQuery('/rev topic', 4)).toBeNull()
-    expect(skillQuery('/rev\n', 4)).toBeNull()
-    expect(skillQuery('rev', 3)).toBeNull()
-    expect(skillQuery(' /rev', 5)).toBeNull()
-    expect(skillQuery('', 0)).toBeNull()
+  const query = (draft: string, caret = draft.length) => skillQuery(draft, caret)?.query ?? null
+
+  it('triggers on a leading /segment while the caret is in it', () => {
+    expect(skillQuery('/', 1)).toEqual({ query: '', start: 0, end: 1 })
+    expect(query('/rev')).toBe('rev')
+    expect(query('/rev', 2)).toBe('rev')
+    expect(query('/rev', 0)).toBeNull()
+    expect(query('/rev ')).toBeNull()
+    expect(query('rev')).toBeNull()
+    expect(query('')).toBeNull()
+  })
+
+  it('triggers mid-sentence after whitespace or a non-ASCII character', () => {
+    expect(skillQuery('请按 /rev 的要求', 7)).toEqual({ query: 'rev', start: 3, end: 7 })
+    expect(query(' /rev')).toBe('rev')
+    expect(query('第一行\n/rev')).toBe('rev')
+    expect(query('请按/rev')).toBe('rev')
+    expect(query('看下（/rev')).toBe('rev')
+    // 段尾到下一个空白为止，光标在段中间也算这一整段。
+    expect(skillQuery('/rev topic', 2)).toEqual({ query: 'rev', start: 0, end: 4 })
+    expect(query('请按 /rev 的要求', 5)).toBe('rev')
+    // 中文和空白一样算分隔：在已有的中文前面插入 / 也能弹。
+    expect(skillQuery('请按 /re的要求', 6)).toEqual({ query: 're', start: 3, end: 6 })
+  })
+
+  it('ignores a / after an ASCII character, paths and URLs', () => {
+    expect(query('a/b')).toBeNull()
+    expect(query('看下 /tmp/a')).toBeNull()
+    expect(query('看下 ./x')).toBeNull()
+    expect(query('看下 ~/x')).toBeNull()
+    expect(query('打开 http://example.test')).toBeNull()
+    expect(query('打开 http:/')).toBeNull()
+    expect(query('1/2')).toBeNull()
+    expect(query('a-/x')).toBeNull()
+    expect(query('a_/x')).toBeNull()
+    expect(query('//x')).toBeNull()
+  })
+
+  it('needs only ASCII between the / and the caret', () => {
+    expect(query('请按 /rev 的要求')).toBeNull()
+    expect(query('/rev\n')).toBeNull()
+    expect(query('/rev topic', 6)).toBeNull()
+    expect(query('看下 /tmp的文件')).toBeNull()
+  })
+})
+
+describe('fillSkill', () => {
+  const fill = (draft: string, caret: number, name: string) => fillSkill(draft, skillQuery(draft, caret)!, name)
+
+  it('replaces only the segment and adds a space after it unless whitespace follows', () => {
+    expect(fill('/re', 3, 'review-notes')).toEqual({ text: '/review-notes ', caret: 14 })
+    expect(fill('请按 /re', 6, 'review-notes')).toEqual({ text: '请按 /review-notes ', caret: 17 })
+    expect(fill('请按 /re 的要求', 6, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 16 })
+    expect(fill('请按 /re\n下一行', 6, 'review-notes')).toEqual({ text: '请按 /review-notes\n下一行', caret: 16 })
+    expect(fill('请按 /re的要求', 6, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 17 })
+    expect(fill('/re topic', 2, 'review-notes')).toEqual({ text: '/review-notes topic', caret: 13 })
+  })
+
+  it('adds a space before the / when it follows a non-ASCII character', () => {
+    expect(fill('请按/re', 5, 'review-notes')).toEqual({ text: '请按 /review-notes ', caret: 17 })
+    expect(fill('请按/re 的要求', 5, 'review-notes')).toEqual({ text: '请按 /review-notes 的要求', caret: 16 })
   })
 })
 
