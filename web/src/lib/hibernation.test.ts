@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { hibernationMode, noHibernation, withHibernationMarks } from './hibernation'
+import { closedSessionTitle, hibernationMode, noHibernation, withHibernationMarks } from './hibernation'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
-import type { HibernationEvent } from '../types'
+import type { ClosedHibernation, HibernationEvent } from '../types'
 
 function text(id: string, role: ChatRecord['role'], body: string, at: string): ChatRecord {
   return { id, role, at, blocks: [{ type: 'text', text: body }] }
@@ -61,5 +61,13 @@ describe('hibernationMode', () => {
     const status = { ...noHibernation, panes: { p1: 'hibernated' as const, p2: 'hibernated' as const, p3: 'hibernated' as const }, modes: { p1: 'bypassPermissions', p2: 'acceptEdits', p3: 'dontAsk' } }
     expect(['p1', 'p2', 'p3', 'p4'].map((paneID) => hibernationMode(status, paneID))).toEqual(['bypass', 'acceptEdits', null, null])
     expect(hibernationMode(null, 'p1')).toBeNull()
+  })
+})
+
+describe('closedSessionTitle', () => {
+  it('names a closed session by its pane label first, like an open one', () => {
+    const session: ClosedHibernation = { pane_id: 'w1:p7', workspace_id: 'w1', session_id: 'session-7', name: 'agent-7', title: '修登录', closed_at: '2026-11-20T08:00:00Z' }
+    expect(closedSessionTitle(session)).toBe('agent-7')
+    expect(closedSessionTitle({ ...session, label: '登录修复' })).toBe('登录修复')
   })
 })

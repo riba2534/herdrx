@@ -151,7 +151,7 @@ export type SeenRounds = Record<string, number>
 // 空闲休眠：Claude 退出后快照仍按原会话显示，panes 给出每个休眠 pane 的状态，modes 是休眠前的 `--permission-mode` 取值。
 export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
 // 休眠时终端跟着关掉的会话（pane 的根进程不是交互 shell）：只能在新标签页恢复，或忽略。
-export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; name?: string; title?: string; cwd?: string; closed_at: string }
+export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; label?: string; name?: string; title?: string; cwd?: string; closed_at: string }
 export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; modes: Record<string, string>; keep_awake: string[]; closed: ClosedHibernation[] }
 export type HibernationSettings = { enabled: boolean; idle_minutes: number; collab_hours: number; allow_unknown_launcher: boolean; updated_at: string }
 // 一个会话休眠、恢复的时间（GET /api/hosts/{id}/sessions/{session}/hibernations），取自审计。

@@ -1084,6 +1084,7 @@ type closedHibernation struct {
 	PaneID      string    `json:"pane_id"`
 	WorkspaceID string    `json:"workspace_id"`
 	SessionID   string    `json:"session_id"`
+	Label       string    `json:"label,omitempty"`
 	Name        string    `json:"name,omitempty"`
 	Title       string    `json:"title,omitempty"`
 	CWD         string    `json:"cwd,omitempty"`
@@ -1099,7 +1100,7 @@ func (a *API) closedHibernations(ctx context.Context, hostID string) []closedHib
 	}
 	for _, row := range rows {
 		if row.State == store.HibernationFailed && row.ErrorCode == hibernationPaneClosed {
-			closed = append(closed, closedHibernation{PaneID: row.PaneID, WorkspaceID: row.WorkspaceID, SessionID: row.SessionID, Name: row.Name, Title: row.Title, CWD: row.CWD, ClosedAt: row.UpdatedAt})
+			closed = append(closed, closedHibernation{PaneID: row.PaneID, WorkspaceID: row.WorkspaceID, SessionID: row.SessionID, Label: row.PaneLabel, Name: row.Name, Title: row.Title, CWD: row.CWD, ClosedAt: row.UpdatedAt})
 		}
 	}
 	slices.SortFunc(closed, func(left, right closedHibernation) int { return right.ClosedAt.Compare(left.ClosedAt) })

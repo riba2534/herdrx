@@ -62,7 +62,7 @@ export function hibernationBanner(state: HibernationState, wake: WakeState) {
 }
 
 export function closedSessionTitle(session: ClosedHibernation) {
-  return overviewTitle({ name: session.name, agent: 'claude', title: session.title, pane_id: session.pane_id })
+  return overviewTitle({ label: session.label, name: session.name, agent: 'claude', title: session.title, pane_id: session.pane_id })
 }
 
 /** 终端已关闭的会话：在新标签页恢复（唤醒和原处恢复共用一份状态），或忽略（只删休眠记录）。 */

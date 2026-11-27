@@ -1041,6 +1041,7 @@ func TestAPaneClosedWithClaudeIsListedUntilDismissed(t *testing.T) {
 	shortenHibernationWaits(t, 2*time.Second)
 	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
 	f.endpoint.exitTo = "closed"
+	f.endpoint.snapshot.Panes[0].Label = "Login fix"
 	if got := f.hibernate(hibernateOn); got != store.HibernationFailed {
 		t.Fatalf("outcome %q", got)
 	}
@@ -1050,7 +1051,7 @@ func TestAPaneClosedWithClaudeIsListedUntilDismissed(t *testing.T) {
 		t.Fatalf("overview %v", overview)
 	}
 	if item := closed[0].(map[string]any); item["host_id"] != f.host.ID || item["host_name"] != f.host.Name || item["pane_id"] != "w1:p2" || item["workspace_id"] != "w1" ||
-		item["session_id"] != hibernateTestSession || item["title"] != "Fix login" || item["cwd"] != "/srv/proj" || item["closed_at"] == "" {
+		item["session_id"] != hibernateTestSession || item["label"] != "Login fix" || item["title"] != "Fix login" || item["cwd"] != "/srv/proj" || item["closed_at"] == "" {
 		t.Fatalf("closed %v", item)
 	}
 
