@@ -182,12 +182,14 @@ describe('NewSessionComposer', () => {
     expect(api.startSession).not.toHaveBeenCalled()
   })
 
-  it('falls back to an editable claude launcher on an old controlled host and says how to upgrade', async () => {
+  it('falls back to an editable claude launcher on an old controlled host and asks for an upgrade', async () => {
     vi.mocked(api.launchers).mockResolvedValue({ supported: false, reason: 'unsupported_agent', launchers: [] })
     open()
     const field = await screen.findByLabelText('启动器')
     expect(field).toHaveValue('claude')
-    expect(screen.getByText(/herdrx update/)).toBeInTheDocument()
+    expect(screen.getByText(/升级受控端/)).toBeInTheDocument()
+    // herdrx update 装的是上游发布版，会换掉自建受控端。
+    expect(screen.queryByText(/herdrx update/)).not.toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: '启动器' })).not.toBeInTheDocument()
     submit()
     await waitFor(() => expect(sentInput().launcher).toBe('claude'))
@@ -461,7 +463,8 @@ describe('NewSessionComposer', () => {
     await screen.findByRole('radio', { name: /xcc/ })
     fireEvent.click(screen.getByRole('button', { name: '浏览' }))
     const dialog = await screen.findByRole('dialog', { name: '选择目录' })
-    expect(await within(dialog).findByText(/herdrx update/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/升级受控端/)).toBeInTheDocument()
+    expect(within(dialog).queryByText(/herdrx update/)).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '选择此目录' })).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(cwdField()).toHaveValue('/srv/app')
