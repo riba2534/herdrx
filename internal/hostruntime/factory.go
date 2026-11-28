@@ -15,6 +15,7 @@ import (
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/config"
 	"github.com/riba2534/herdrx/internal/dirlist"
+	"github.com/riba2534/herdrx/internal/fileview"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/secure"
@@ -435,6 +436,19 @@ func (h *sharedHandle) Directories(ctx context.Context, request dirlist.Request)
 		return dirlist.Unsupported(dirlist.ReasonUnsupportedAgent), nil
 	}
 	value, err := endpoint.Directories(ctx, request)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+// File forwards the optional file preview the same way.
+func (h *sharedHandle) File(ctx context.Context, request fileview.Request) (fileview.Result, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.FileEndpoint)
+	if !ok {
+		return fileview.Unsupported(fileview.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.File(ctx, request)
 	if ctx.Err() == nil && isTransportError(err) {
 		h.invalidate()
 	}
