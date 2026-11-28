@@ -168,6 +168,8 @@ Claude 的日志目录名编码规则是「每个非字母数字字符替换为�
   tool-result 块，它就仍然是 `user`。
 - 不输出图片引用、编辑补丁、token 用量、请求 id、原始 provider 帧等 provider 内部字段。
 - 记录可带可选的 `queued: true`：Agent 工作中用户插入、被并入当前轮的消息（只出现在 `user` 上）。
+- 记录可带可选的 `starts_turn: true`：不是用户提问、却让 Agent 另起一轮的系统记录（只出现在 `system` 上），
+  目前只有 Claude 空闲时到达的后台任务通知。
 
 ### 5.1 Claude 事件
 
@@ -180,7 +182,7 @@ Claude 的日志目录名编码规则是「每个非字母数字字符替换为�
 | `<pasted_content id=…>` 包装 | 去掉包装，保留用户粘贴的正文 |
 | `<command-name>` / `<command-message>` / `<command-args>` | `user`，正文为 `/命令 参数`；新版写成 `system{subtype:local_command}` 的同样处理 |
 | `<local-command-stdout>` / `<local-command-stderr>` | `system`，去掉 ANSI 转义 |
-| `<task-notification>` 用户行 | `system`「后台任务：<summary>」 |
+| `<task-notification>` 用户行 | `system`「后台任务：<summary>」+ `starts_turn:true`。Claude 空闲时后台任务跑完才写成用户行，Claude 接着它另起一轮；工作中到达的是上面省略的 `queued_command` |
 | `<system-reminder>` / `<local-command-caveat>` | 从用户文本里删除 |
 | `[Request interrupted by user]` 文本 | `system` 中断提示 |
 | `system{subtype:compact_boundary}` | `system`「上下文已压缩」 |
@@ -411,7 +413,9 @@ pane 处于 working / blocked 时最新一轮不折叠。打开会话仍然滚�
    `herdr:antigravity_cli` 来源取自源码，没有对真实集成复核。
 8. **Claude 事件形状**（queued_command、api_error 的 retryAttempt/maxRetries、away_summary、
    local_command）只对照过字段名，fixture 是合成的；Codex 顶层 `compacted` 与注入前缀表同样未经
-   多版本样本验证。
+   多版本样本验证。`<task-notification>` 用户行在 Claude Code 2.1.326 上用隔离会话加假接口实测过：
+   content 是以该标签开头的字符串，不带 `isMeta`，Claude Code 给它记了新的 `turnPosition.turnIndex`；
+   其他版本没测。
 9. **DSH `isSeeded` 不变式只强制了一半**——seeded header 在读路径上（含从尾部开始的分页）
    一律拒绝；"未 seeded 的 header 却带继承标记"只有读完所有帧才能发现，与有界读取预算冲突，
    **未强制**。不得声称该不变式已完整验证。

@@ -96,16 +96,40 @@ func TestClaudeUserTextUnwrapsPastes(t *testing.T) {
 		"普通 <b>标签</b> 保留":                                         "普通 <b>标签</b> 保留",
 	}
 	for input, want := range cases {
-		if got, system := claudeUserText(input); got != want || system {
+		if got, system, _ := claudeUserText(input); got != want || system {
 			t.Fatalf("claudeUserText(%q) = %q/%v, want %q", input, got, system, want)
 		}
 	}
-	if got, system := claudeUserText("<task-notification><summary>构建完成</summary></task-notification>"); got != "后台任务：构建完成" || !system {
-		t.Fatalf("task notification = %q/%v", got, system)
+	if got, system, task := claudeUserText("<task-notification><summary>构建完成</summary></task-notification>"); got != "后台任务：构建完成" || !system || !task {
+		t.Fatalf("task notification = %q/%v/%v", got, system, task)
 	}
 	// 带图的插入消息只保留文字：契约不输出图片引用。
 	record, _ := DecodeLine(claudeContext(0), `{"type":"attachment","uuid":"q","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"带图"},{"type":"image","source":{}}]}}`)
 	if record == nil || !record.Queued || len(record.Blocks) != 1 || record.Blocks[0].Text != "带图" {
 		t.Fatalf("queued record = %+v", record)
+	}
+}
+
+// Claude 空闲时后台任务跑完，Claude Code 写一条 task-notification 用户行另起一轮；
+// 本地命令输出同样记成 system，却落在当前轮里。
+func TestClaudeTaskNotificationStartsTurn(t *testing.T) {
+	cases := []struct{ line, want string }{
+		{
+			`{"type":"user","uuid":"u-1","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"make\" completed (exit code 0)</summary>\n</task-notification>"}}`,
+			`{"id":"u-1","role":"system","blocks":[{"type":"text","text":"后台任务：Background command \"make\" completed (exit code 0)"}],"starts_turn":true}`,
+		},
+		{
+			`{"type":"user","uuid":"u-2","message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}}`,
+			`{"id":"u-2","role":"system","blocks":[{"type":"text","text":"ok"}]}`,
+		},
+	}
+	for _, test := range cases {
+		record, _ := DecodeLine(claudeContext(0), test.line)
+		if record == nil {
+			t.Fatalf("DecodeLine(%s) = nil", test.line)
+		}
+		if got := string(mustJSON(t, record)); got != test.want {
+			t.Fatalf("record = %s, want %s", got, test.want)
+		}
 	}
 }
