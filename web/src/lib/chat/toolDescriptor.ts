@@ -43,7 +43,7 @@ function readText(value: unknown): string | undefined {
 }
 
 /** 远端路径的文件名部分；同时认 `/` 与 `\`。 */
-function basename(path: string) {
+export function basename(path: string) {
   const parts = path.split(/[\\/]+/).filter(Boolean)
   return parts[parts.length - 1] || path
 }

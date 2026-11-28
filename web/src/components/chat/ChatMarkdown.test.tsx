@@ -2,9 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatMarkdown } from './ChatMarkdown'
 import { CODE_COLLAPSE_LINES } from './ChatCodeBlock'
+import { FileRefContext } from './FileRefContext'
 
 function stubClipboard(writeText: (text: string) => Promise<void>) {
   Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true })
+}
+
+function renderInChat(text: string, cwd = '/srv/proj') {
+  const open = vi.fn()
+  const view = render(<FileRefContext.Provider value={{ cwd, open }}><ChatMarkdown text={text}/></FileRefContext.Provider>)
+  return { ...view, open }
 }
 
 afterEach(() => {
@@ -41,6 +48,51 @@ describe('markdown safety', () => {
     expect(link).toHaveAttribute('href', 'https://example.test/doc')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+})
+
+describe('file references', () => {
+  it('turns an inline path into a preview button in the chat view', () => {
+    const { container, open } = renderInChat('见 `docs/web-ui.md:88-93`，`pane.cwd` 和 `/clear` 不是文件。')
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '预览 web-ui.md' }))
+    expect(open).toHaveBeenCalledWith({ path: 'docs/web-ui.md', lines: { start: 88, end: 93 } })
+    expect(container.querySelector('.chat-file-ref > code')).toHaveTextContent('docs/web-ui.md:88-93')
+  })
+
+  it('keeps paths as code outside the chat view, without a session directory and in code blocks', () => {
+    const outside = render(<ChatMarkdown text="`/srv/proj/a.md`"/>)
+    expect(outside.container.querySelector('code')).toHaveTextContent('/srv/proj/a.md')
+    expect(screen.queryByRole('button')).toBeNull()
+    outside.unmount()
+    renderInChat('`docs/a.md` 与 `~/b.md`\n\n```\n/srv/proj/c.md\n```', '')
+    expect(screen.getAllByRole('button', { name: /^预览/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['预览 b.md'])
+  })
+
+  it('previews local and file: links and leaves web and blocked links as they were', () => {
+    const { container, open } = renderInChat('[方案](./deployment-prep/plan.md)、[绝对](file:///srv/a.md)、[文档](https://example.test/doc)、[危险](javascript:alert(1))')
+    fireEvent.click(screen.getByRole('button', { name: '预览 plan.md' }))
+    expect(open).toHaveBeenLastCalledWith({ path: './deployment-prep/plan.md' })
+    fireEvent.click(screen.getByRole('button', { name: '预览 a.md' }))
+    expect(open).toHaveBeenLastCalledWith({ path: '/srv/a.md' })
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+    expect(container.querySelector('a')).toHaveAttribute('href', 'https://example.test/doc')
+    expect(screen.getByText('危险')).toHaveAttribute('data-tooltip', '已阻止不安全的链接协议')
+  })
+
+  it('does not nest a path button inside a link', () => {
+    const { container, open } = renderInChat('[`App.tsx`](web/src/App.tsx) 与 [`App.tsx`](https://example.test/App.tsx)')
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '预览 App.tsx' }))
+    expect(open).toHaveBeenCalledWith({ path: 'web/src/App.tsx' })
+    expect(container.querySelector('a button, button button')).toBeNull()
+  })
+
+  it('says a local link is not a web link where it cannot be previewed', () => {
+    render(<ChatMarkdown text="[方案](./plan.md) 与 [段落](#usage)"/>)
+    expect(screen.getByText('方案')).toHaveAttribute('data-tooltip', '不是网页链接')
+    expect(screen.getByText('段落')).toHaveAttribute('data-tooltip', '不是网页链接')
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })
 

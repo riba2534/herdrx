@@ -70,6 +70,9 @@
 .chat-markdown a { color: var(--console-info); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .chat-markdown a svg { margin-left: 2px; vertical-align: -1px; }
 .chat-link-blocked { color: var(--console-text-3); text-decoration: line-through; }
+.chat-file-ref { max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: start; text-decoration: underline dashed var(--console-text-3); text-underline-offset: 2px; transition: color var(--console-motion-fast) var(--console-ease-out); }
+.chat-file-ref:hover { color: var(--console-info); }
+.chat-file-ref svg { margin-left: 2px; vertical-align: -1px; color: var(--console-text-3); }
 .chat-media-omitted { display: inline-flex; align-items: center; gap: 4px; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-table-wrap { max-width: 100%; margin: 0 0 0.75em; overflow-x: auto; }
 .chat-markdown table { border-collapse: collapse; font-size: 0.93em; }

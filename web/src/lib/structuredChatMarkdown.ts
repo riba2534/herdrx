@@ -39,7 +39,7 @@ export function safeLinkHref(raw?: string | null) {
   if (!href) return undefined
   const scheme = href.toLowerCase().match(/^([a-z][a-z0-9+.-]*):/)
   if (scheme) return SAFE_SCHEMES.includes(`${scheme[1]}:`) ? href : undefined
-  // 无协议（相对地址）的链接没有可信基准，一律不放行。
+  // 无协议（相对地址）的链接没有可信基准，一律不放行；其中的文件路径由 ChatMarkdown 换成预览按钮。
   return undefined
 }
 
