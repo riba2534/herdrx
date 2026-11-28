@@ -114,12 +114,22 @@ describe('queued messages', () => {
     expect(screen.preview).toEqual(['⏺ Bash(sleep 8)', '  ⎿ \xa0Running…'])
   })
 
-  it('only takes the whole hint right above the spinner', () => {
+  it('reads the queue right above the input box while Claude streams text without a spinner', () => {
+    // 去掉 spinner 行就是输出正文时的样子。
+    const screen = parse(['⏺ 一', '  二', '  三', '', queuedRow('排队甲'), hint, ...bottom.slice(2)])
+    expect(screen.spinner).toBeNull()
+    expect(screen.queued).toEqual(['排队甲'])
+    // 正文的续行同样缩进两格，不算进排队的消息。
+    expect(screen.preview).toEqual(['⏺ 一', '  二', '  三'])
+  })
+
+  it('only takes the whole hint right above the spinner or the input box', () => {
     expect(parse([queuedRow('Queued · ctrl+enter to send now 是什么意思'), hint, ...bottom]).queued).toEqual(['Queued · ctrl+enter to send now 是什么意思'])
-    // 工具输出也用 ⎿；提示和 spinner 之间夹着别的内容、或者没有 spinner，都不算排队。
+    // 工具输出也用 ⎿；提示和 spinner 或输入框之间夹着别的内容、两样都没有，都不算排队。
     expect(parse(['⏺ Bash(jobs)', '  ⎿  Queued · 3 jobs', ...bottom]).queued).toBeNull()
     expect(parse([queuedRow('排队甲'), hint, '⏺ 新的输出', ...bottom]).queued).toBeNull()
-    expect(parse([queuedRow('排队甲'), hint, '', '─'.repeat(40), '❯ ', '─'.repeat(40)]).queued).toBeNull()
+    expect(parse([queuedRow('排队甲'), hint, '⏺ 新的输出', '', '─'.repeat(40), '❯ ', '─'.repeat(40)]).queued).toBeNull()
+    expect(parse([queuedRow('排队甲'), hint]).queued).toBeNull()
   })
 
   it('reports a queue it cannot read as empty and keeps those lines in the preview', () => {

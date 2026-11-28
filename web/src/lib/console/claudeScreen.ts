@@ -1,7 +1,7 @@
 import { parseAnsiLine } from '../ansiScreen'
 
 // 从 Claude Code 全屏界面的读屏纯文本里取四样东西：输入框上方的 spinner 行、屏幕底部的模式行、
-// spinner 上方排队中的消息，以及再往上最近的几行正文（给「实时画面」折叠条）。读屏只用于展示状态，
+// spinner 或输入框上方排队中的消息，以及再往上最近的几行正文（给「实时画面」折叠条）。读屏只用于展示状态，
 // 不代替对话记录；认不出的一律返回空值，不猜。输入是去掉 ANSI 的行（见 ansiScreen.plainScreenLine）；
 // 排队的消息和本轮刚提交的提示只差颜色，另看同一屏的 ANSI 原文。
 
@@ -112,9 +112,9 @@ function queuedRow(line: string | undefined) {
   return Boolean(first?.text.startsWith('❯') && first.text.slice(1).trim())
 }
 
-/** spinner 上方紧挨着排队提示时，取排队的消息（按屏幕顺序）和最上面一条的行号；没有排队提示时返回 null。 */
-function queuedAt(lines: readonly string[], raw: readonly string[], spinner: number) {
-  let anchor = spinner - 1
+/** 第 `below` 行（spinner，没有时是输入框上边线）上方紧挨着排队提示时，取排队的消息（按屏幕顺序）和最上面一条的行号；没有排队提示时返回 null。 */
+function queuedAt(lines: readonly string[], raw: readonly string[], below: number) {
+  let anchor = below - 1
   while (anchor >= 0 && !lines[anchor].trim()) anchor--
   if (anchor < 0 || !QUEUED.test(lines[anchor])) return null
   const queued: string[] = []
@@ -174,7 +174,8 @@ export function parseClaudeScreen(input: readonly string[], raw: readonly string
   const top = promptTop(lines)
   const end = top < 0 ? lines.length : top
   const found = spinnerAt(lines, end)
-  const queue = found ? queuedAt(lines, raw, found.index) : null
+  // 输出正文时 Claude 有时不画 spinner（2.1.326 实测），排队提示就直接在输入框上方。
+  const queue = found ? queuedAt(lines, raw, found.index) : top >= 0 ? queuedAt(lines, raw, top) : null
   return {
     spinner: found?.spinner || null,
     // 没有模式行但有 Claude 的输入框：默认模式。被对话框挡住（没有输入框）时认不出，返回 null。

@@ -205,6 +205,13 @@ describe('ConsoleStatusBar', () => {
     expect(screen.queryByRole('region', { name: '排队中的消息' })).toBeNull()
   })
 
+  it('picks up a queue read without a spinner, as while Claude streams text', () => {
+    const view = render(<ConsoleStatusBar live={live({ spinner: null })} working onInterrupt={noop} onCycleMode={noop} onSendNow={noop}/>)
+    expect(screen.queryByRole('region', { name: '排队中的消息' })).toBeNull()
+    view.rerender(<ConsoleStatusBar live={live({ spinner: null, queued: ['先跑一遍测试'] })} working onInterrupt={noop} onCycleMode={noop} onSendNow={noop}/>)
+    expect(screen.getByRole('region', { name: '排队中的消息' })).toHaveTextContent('先跑一遍测试')
+  })
+
   it('lets an empty composer send the queue now only while something is queued and nothing is locked', async () => {
     const onSendNow = vi.fn(noop)
     const ref = createRef<() => void>()

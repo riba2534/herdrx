@@ -83,9 +83,9 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
   // 读屏偶尔有一帧没有 spinner（重绘中）：工作中保留上一次读到的内容。
   const [spinner, setHeld] = useState<ConsoleSpinner | null>(live.spinner)
   if (live.spinner && live.spinner !== spinner) setHeld(live.spinner)
-  // 排队的消息挨着 spinner 读出来，没有 spinner 的那一帧同样保留上一次的。
+  // 没有 spinner 的帧（输出正文时、重绘中）读到排队就更新，没读到时保留上一次的。
   const [queued, setQueued] = useState(live.queued)
-  if (live.spinner && live.queued !== queued) setQueued(live.queued)
+  if ((live.spinner || live.queued) && live.queued !== queued) setQueued(live.queued)
   // tail：运行刚结束的 linger（不透明）与 fading（淡出）阶段。
   const [previousActive, setPreviousActive] = useState(active)
   const [tail, setTail] = useState<'linger' | 'fading' | null>(null)
