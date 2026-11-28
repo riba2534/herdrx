@@ -6,7 +6,7 @@ import { Button } from './ui'
 // WebKit 点按钮不给按钮焦点，打开弹窗时 activeElement 是 BODY：退而用刚按下的按钮归还焦点。
 let pressed: HTMLElement | null = null
 document.addEventListener('pointerdown', (event) => { pressed = (event.target as Element).closest?.<HTMLElement>('button, a[href], [role="button"]') ?? null }, true)
-const opener = () => {
+export const opener = () => {
   const active = document.activeElement as HTMLElement | null
   return active && active !== document.body ? active : pressed
 }

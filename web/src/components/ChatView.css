@@ -156,6 +156,9 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-action-detail { min-width: 0; margin: 4px 0 6px 8px; padding: 10px 12px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); display: grid; gap: 8px; color: var(--console-text); }
 .chat-detail-input, .chat-output-pre { margin: 0; min-width: 0; font: calc(var(--console-font-code) - 1px)/1.55 var(--console-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .chat-detail-path { margin: 0; min-width: 0; color: var(--console-text-2); font: calc(var(--console-font-code) - 1px)/1.5 var(--console-font-mono); overflow-wrap: anywhere; }
+.chat-detail-file { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+.chat-detail-file > :first-child { flex: 1 1 auto; }
+.chat-detail-file > .chat-pill { flex: 0 0 auto; }
 .chat-detail-empty { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-output { min-width: 0; display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--console-line); }
 .chat-action-detail > .chat-output:first-child { padding-top: 0; border-top: 0; }
@@ -267,6 +270,46 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-view:has(.chat-compose .console-card) .chat-log-wrap { flex-basis: 0; }
 .chat-compose:has(.console-card) { flex-shrink: 1; }
 .chat-compose:has(.console-card), .chat-compose-column:has(.console-card), .chat-console-controls:has(.console-card), .console-interaction:has(> .console-card) { min-height: 0; display: flex; flex-direction: column; }
+
+/* ── 文件预览：宽屏是对话右侧的一栏，手机上盖住整个对话视图 ── */
+.chat-body { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+/* 下面的容器查询按对话这一栏的宽度算，预览打开时正文列跟着收窄。 */
+.chat-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-view / inline-size; }
+.chat-file-preview { box-sizing: border-box; flex: 0 0 clamp(320px, 45%, 760px); min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--console-line); background: var(--console-surface); color: var(--console-text); }
+.chat-file-preview:focus { outline: none; }
+/* 盖过对话里的弹层（最高 20）；底部安全区由外层留。 */
+.chat-file-preview-compact { position: absolute; z-index: 30; inset: 0; border-left: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.chat-file-preview-head { flex: 0 0 auto; min-width: 0; display: grid; gap: 2px; padding: 4px 4px 8px 16px; border-bottom: 1px solid var(--console-line); }
+.chat-file-preview-title { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.chat-file-preview-title h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-file-preview-title .icon-button { flex: 0 0 auto; }
+.chat-file-preview-path { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding-right: 12px; }
+/* 长路径从中间省略：先缩目录，文件名尽量留全。 */
+.chat-file-preview-path-text { flex: 0 1 auto; min-width: 0; display: flex; color: var(--console-text-2); font: var(--console-font-meta)/1.6 var(--console-font-mono); white-space: pre; user-select: text; -webkit-user-select: text; }
+.chat-file-preview-path-text > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-file-preview-path-text > span:last-child { flex: 0 0 auto; max-width: 100%; }
+.chat-file-preview-path .chat-copy { flex: 0 0 auto; }
+.chat-file-preview-path .chat-copy-status { flex-basis: 100%; margin: 0; }
+.chat-file-preview-meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 12px 0 0; color: var(--console-text-3); font-size: var(--console-font-meta); }
+.chat-file-preview-jump input { box-sizing: border-box; width: 7.5em; height: 30px; padding: 0 8px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); color: var(--console-text); font: var(--console-font-meta) var(--console-font-mono); }
+.chat-file-preview-jump input:focus { border-color: var(--console-text-2); outline: 2px solid var(--console-info); outline-offset: 1px; }
+/* iOS 聚焦字号小于 16px 的输入框会放大页面。 */
+.chat-file-preview-compact .chat-file-preview-jump input { height: 36px; font-size: var(--console-font-mobile-body); }
+.chat-file-preview-note { flex: 0 0 auto; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--console-line); color: var(--console-text-2); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
+.chat-file-preview-status { display: flex; align-items: center; gap: 6px; margin: 0; padding: 16px; }
+.chat-file-preview-problem { min-height: 0; overflow: auto; display: grid; justify-items: start; align-content: start; gap: 10px; padding: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.chat-file-preview-candidates { justify-self: stretch; margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.chat-file-preview-candidates button { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); color: var(--console-text); font: var(--console-font-meta)/1.5 var(--console-font-mono); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.chat-file-preview-candidates button:hover { background: var(--console-raised); }
+.chat-file-doc { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 20px 32px; user-select: text; -webkit-user-select: text; }
+/* 源码视图照 diff 的行：行高固定 20px，长行横向滚动。 */
+.chat-file-lines { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--console-code-bg); font: 12px/20px var(--console-font-mono); tab-size: 4; user-select: text; -webkit-user-select: text; }
+.chat-file-doc:focus-visible, .chat-file-lines:focus-visible { outline: 2px solid var(--console-info); outline-offset: -2px; }
+.chat-file-lines-body { width: max-content; }
+.chat-file-line { display: flex; height: 20px; white-space: pre; }
+.chat-file-line[data-mark] { background: var(--console-warning-bg); }
+.chat-file-line-num { flex: 0 0 auto; padding: 0 8px; color: var(--console-text-3); text-align: right; user-select: none; -webkit-user-select: none; }
+.chat-file-line-text { flex: 1 0 auto; padding-right: 12px; }
 
 /* 手机：正文 16px；Web UI 正文列两侧各留 20px。 */
 @container chat-view (max-width: 700px) {

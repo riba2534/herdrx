@@ -278,6 +278,20 @@ export type DirectoryListing = {
   error?: 'bad_request' | 'home_unavailable' | 'not_found' | 'not_directory' | 'denied' | 'read_failed'
 }
 
+// POST /api/hosts/{id}/file: one text file on the remote host, for the chat preview.
+export type FileContent = {
+  /** false when this host cannot read files (an older Tailcat CLI, no python3, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'python_unavailable' | 'timeout' | 'read_failed'
+  /** The file with symlinks resolved; empty when error is set. */
+  path: string
+  size: number
+  /** Only the first 1 MiB comes back. */
+  truncated?: boolean
+  content: string
+  error?: 'bad_request' | 'home_unavailable' | 'not_found' | 'not_file' | 'denied' | 'binary' | 'read_failed'
+}
+
 // GET /api/hosts/{id}/agents: which agent commands the host's login shell finds.
 export type HostAgent = { kind: string; name: string; command: string; installed: boolean }
 export type HostAgentsResult = {

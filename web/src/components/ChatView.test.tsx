@@ -1439,3 +1439,80 @@ describe('offline copy', () => {
     }
   })
 })
+
+describe('file preview', () => {
+  const pane: Pane = { ...basePane, cwd: '/srv/proj' }
+  const content = '# 说明\n\n预览里的正文\n\n另见 `docs/b.md`。\n'
+  const records = [text('u1', 'user', '说明写在哪'), text('a1', 'assistant', '写在 `docs/a.md` 里。')]
+
+  /** 会话记录和文件各回各的；点开回复里的引用，等内容出来。 */
+  async function openPreview(overrides: Record<string, unknown> = {}) {
+    transcriptServer((url) => url.endsWith('/file') ? { supported: true, path: '/srv/proj/docs/a.md', size: content.length, content }
+      : url.includes('/transcript') ? boundPage(records, { binding: 'verified', session: 'cand-1' })
+      : { supported: false, reason: 'internal_error', messages: [] })
+    const read = vi.spyOn(api, 'previewFile')
+    const client = createClient()
+    const call = vi.mocked(client.call).mockResolvedValue({})
+    render(<ChatView {...props({ client, pane, ...overrides })}/>)
+    fireEvent.click(await screen.findByRole('button', { name: '预览 a.md' }))
+    await screen.findByText('预览里的正文')
+    return { read, call }
+  }
+
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it('opens beside the conversation on a wide screen, where the chat can still be read and sent', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
+    const { read } = await openPreview()
+    expect(read).toHaveBeenCalledWith('host', '/srv/proj/docs/a.md', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    const panel = screen.getByRole('region', { name: '文件预览' })
+    expect(panel).toHaveFocus()
+    expect(document.querySelector('.chat-main')).not.toHaveAttribute('inert')
+    expect(document.querySelector('.chat-head')).not.toHaveAttribute('inert')
+    // 预览里的路径不再是能点开的引用。
+    expect(within(panel).getByText('docs/b.md').closest('button')).toBeNull()
+    const input = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.change(input, { target: { value: '继续' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledWith('host', 'p1', expect.objectContaining({ text: '继续', submit: true })))
+    expect(screen.getByRole('region', { name: '文件预览' })).toBeInTheDocument()
+    fireEvent.click(within(panel).getByRole('button', { name: '关闭预览' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '文件预览' })).toBeNull())
+  })
+
+  it('covers the chat view on a phone, shuts out what is underneath and closes with Back', async () => {
+    await openPreview({ compact: true })
+    const dialog = screen.getByRole('dialog', { name: '文件预览' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveFocus()
+    expect(document.querySelector('.chat-main')).toHaveAttribute('inert')
+    expect(document.querySelector('.chat-head')).toHaveAttribute('inert')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '文件预览' })).toBeNull())
+    expect(document.querySelector('.chat-main')).not.toHaveAttribute('inert')
+    expect(document.querySelector('.chat-head')).not.toHaveAttribute('inert')
+  })
+
+  it('takes Esc inside the panel for itself instead of interrupting the turn', async () => {
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
+    const { call } = await openPreview({ pane: { ...pane, agent_status: 'working' } })
+    fireEvent.keyDown(screen.getByRole('region', { name: '文件预览' }), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('region', { name: '文件预览' })).toBeNull())
+    expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+    // 预览关掉以后，Esc 照常中断这一轮。
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.send_keys', { pane_id: 'p1', keys: ['esc'] }))
+  })
+
+  it('keeps the file content out of the offline copy', async () => {
+    await openPreview()
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    }
+    expect(writeChatCopy).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(vi.mocked(writeChatCopy).mock.calls)).not.toContain('预览里的正文')
+  })
+})

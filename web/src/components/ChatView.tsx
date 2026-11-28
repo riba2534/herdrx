@@ -17,8 +17,11 @@ import { buildChatTurns, type TurnActivity } from '../lib/chat/workRuns'
 import { ArrivalTracker } from '../lib/chat/arrivals'
 import { collectUnreadKeys } from '../lib/chat/unreadCount'
 import { insideScrollableAbove, isUpwardWheelIntent, shouldRepinOnWheel } from '../lib/chat/autoFollow'
+import { toolFilePaths } from '../lib/fileRefs'
 import { ChatTurn } from './chat/ChatTurn'
 import { ChatChips } from './chat/ChatChips'
+import { FilePreview, useFilePreview } from './chat/FilePreview'
+import { FileRefContext } from './chat/FileRefContext'
 import { ConsoleControls } from './console/ConsoleControls'
 import type { WorkbenchClient } from '../lib/workbench'
 import type { HibernationState, Pane } from '../types'
@@ -179,6 +182,13 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   const activity: TurnActivity = (status === 'working' || status === 'blocked') && state.status !== 'loading' && !shownCopy ? status : null
   const messages = useHibernationMarks(hostID, shownCopy ? shownCopy.sessionID : state.sessionID, shownCopy ? shownCopy.records : state.messages, hibernation)
   const turns = useMemo(() => buildChatTurns(messages, activity), [messages, activity])
+  // 预览找后缀候选时才现取，不跟着每次轮询重算。
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
+  const knownPaths = useCallback(() => toolFilePaths(messagesRef.current), [])
+  const preview = useFilePreview()
+  // 值保持稳定，流式输出时 ChatMarkdown 不跟着重渲染。
+  const fileRefs = useMemo(() => ({ cwd: pane.cwd, open: preview.open }), [pane.cwd, preview.open])
   // 先记下哪些助手记录是加载之后新到的（只有它们播淡入），再渲染；同一份输入重复观察不改变结果。
   arrivals.observe(state.session, state.status, state.messages, performance.now())
 
@@ -312,129 +322,138 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     return items
   }
 
+  // 手机上预览铺满对话视图，盖住的标题栏和对话不能再聚焦。
+  const modalPreview = compact && preview.target !== null
   return <section className="chat-view" data-variant="console" role="region" aria-label="对话视图">
-    {renderHeader && <div className="chat-head" inert={readOnly}>{renderHeader(headerItems())}</div>}
-    {shownCopy && <p className="chat-copy-note" role="note">离线副本 · 保存于 {formatChatTime(shownCopy.savedAt)} · 只读，读到最新记录后自动替换</p>}
-    {!bound && !pending && !shownCopy && <p className="chat-notice" role="note">
-      <MessageSquare size={13} aria-hidden="true"/>
-      <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
-    </p>}
+    {renderHeader && <div className="chat-head" inert={readOnly || modalPreview}>{renderHeader(headerItems())}</div>}
+    <div className="chat-body">
+      <div className="chat-main" inert={modalPreview}>
+        {shownCopy && <p className="chat-copy-note" role="note">离线副本 · 保存于 {formatChatTime(shownCopy.savedAt)} · 只读，读到最新记录后自动替换</p>}
+        {!bound && !pending && !shownCopy && <p className="chat-notice" role="note">
+          <MessageSquare size={13} aria-hidden="true"/>
+          <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
+        </p>}
 
-    <div className="chat-log-wrap">
-      <div className="chat-log" ref={logRef} tabIndex={0} role="log" aria-label="对话记录" onScroll={onLogScroll}
-        onPointerDownCapture={(event) => { if (event.target === event.currentTarget || event.button === 1) setFollowing(false) }}
-        onWheelCapture={onLogWheel}
-        onTouchStart={(event) => { touchYRef.current = event.touches[0]?.clientY ?? null }}
-        onTouchMove={(event) => {
-          const y = event.touches[0]?.clientY
-          if (y !== undefined && touchYRef.current !== null && y > touchYRef.current) setFollowing(false)
-          touchYRef.current = y ?? null
-        }}
-        onKeyDown={(event) => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) setFollowing(false) }}
-      >
-        <div className="chat-column">
-          {state.status === 'loading' && !bound && !candidates.length && !shownCopy && <div className="chat-state" role="status"><Clock3 size={22} aria-hidden="true"/><strong>正在读取会话记录</strong><span>从该终端所在主机读取 Agent 自己写下的会话记录。</span></div>}
-          {state.status === 'unavailable' && <div className="chat-state chat-state-error" role="alert" aria-label="结构化记录不可用">
-            <TriangleAlert size={22} aria-hidden="true"/><strong>暂不支持结构化会话记录</strong>
-            <span>{reasonText(state.reason, pane.agent, state.source)}</span>
-            <span className="chat-state-actions">
-              {canOfferDsh && dshOffer}
-              <Button className="button-secondary" onClick={() => session.refresh()}>重试</Button>
-              <Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button>
-            </span>
-          </div>}
-          {error && !staleTurns && <div className="chat-state chat-state-error" role="alert" aria-label="读取会话记录失败">
-            <TriangleAlert size={22} aria-hidden="true"/><strong>读取会话记录失败</strong><span>{error}</span>
-            <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
-          </div>}
-          {!error && state.reason === 'session_unavailable' && <div className="chat-state" role="alert">
-            <TriangleAlert size={22} aria-hidden="true"/><strong>该会话记录已失效</strong><span>{reasonText('session_unavailable', pane.agent)}</span>
-          </div>}
-          {!error && pending && state.status !== 'loading' && <div className="chat-state chat-pending" role="status">
-            <MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>{reasonText('session_pending', pane.agent)}</span>
-            {/* 手选会停止等待，没有候选时手选也无从选起。 */}
-            {candidates.length > 0 && <span className="chat-state-actions"><Button className="button-secondary chat-pending-reselect" onClick={() => session.reselect()}>从列表选择会话记录</Button></span>}
-          </div>}
-          {!error && !bound && !pending && !shownCopy && state.status !== 'unavailable' && state.status !== 'loading' && <>
-            <section className="chat-candidates" aria-label="会话记录候选">
-              <h3>{dshSelected ? '选择 DSH 会话记录' : '选择此终端的会话记录'}</h3>
-              <p className="chat-candidates-hint">{dshSelected
-                ? '列表只包含 DSH 会话目录（默认 ~/.dsh/sessions）下、header 里 cwd 与该终端一致的会话文件。'
-                : '列表只包含该终端目录下由这个 Agent 写下的会话文件，不含其它会话内容。'}</p>
-              {candidates.length
-                ? <ul className="chat-candidate-list">
-                  {candidates.map((candidate) => <li key={candidate.id}>
-                    <button type="button" className="chat-candidate" onClick={() => session.select(candidate.id)}>
-                      <span className="chat-candidate-agent">{candidate.agent}</span>
-                      <code className="chat-candidate-id">{shortSessionID(candidate.session_id)}</code>
-                      <small className="chat-candidate-time">{formatChatTime(candidate.updated_at) || '时间未知'}</small>
-                    </button>
-                  </li>)}
-                </ul>
-                : <p className="chat-candidates-empty">{reasonText(state.reason || 'no_session_candidates', pane.agent, state.source)}</p>}
-              {/* 没有候选也可能只是"这个程序我们没识别出来"：给一个显式入口，但不自动读取任何东西。 */}
-              {canOfferDsh && <div className="chat-state-actions">{dshOffer}</div>}
-            </section>
-          </>}
-          {bound && (!error || staleTurns) && <>
-            {state.previousCursor && <div className="chat-earlier"><Button className="button-secondary chat-load-earlier" pending={snapshot.loadingEarlier} onClick={() => session.loadEarlier()}>{snapshot.loadingEarlier ? '正在加载…' : '加载更早的记录'}</Button></div>}
-            {state.earlierBlocked && <p className="chat-earlier-blocked" role="note">{state.earlierBlocked === 'read_limit_exceeded' ? '更早的记录里有一行过大，无法继续往前加载。' : '暂时读不到更早的记录，刷新后可再试。'}</p>}
-            {state.skipped > 0 && <p className="chat-skipped" role="note">有 {state.skipped} 条记录格式无法识别，可能未完整显示。</p>}
-            {state.truncated > 0 && <p className="chat-truncated" role="note">这一行记录过大，部分内容未显示，可在终端查看。</p>}
-            {/* 这次没读成（超限、刚唤醒还没认出程序）：说清楚原因，而不是让下面的空态冒充"这个会话没有记录"。 */}
-            {state.reason && <p className="chat-limit" role="alert">{reasonText(state.reason, pane.agent, state.source)}</p>}
-            {boundPollingHalted(state.reason) && <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button></span>}
-            {turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
-            {state.status === 'empty' && !state.previousCursor && !state.reason && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
-          </>}
-          {shownCopy && turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
-        </div>
-      </div>
-      <ChatChips visible={!atLatest && bound} unread={unread.size} onJump={jumpToLatest}/>
-    </div>
+        <FileRefContext.Provider value={fileRefs}>
+          <div className="chat-log-wrap">
+            <div className="chat-log" ref={logRef} tabIndex={0} role="log" aria-label="对话记录" onScroll={onLogScroll}
+              onPointerDownCapture={(event) => { if (event.target === event.currentTarget || event.button === 1) setFollowing(false) }}
+              onWheelCapture={onLogWheel}
+              onTouchStart={(event) => { touchYRef.current = event.touches[0]?.clientY ?? null }}
+              onTouchMove={(event) => {
+                const y = event.touches[0]?.clientY
+                if (y !== undefined && touchYRef.current !== null && y > touchYRef.current) setFollowing(false)
+                touchYRef.current = y ?? null
+              }}
+              onKeyDown={(event) => { if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) setFollowing(false) }}
+            >
+              <div className="chat-column">
+                {state.status === 'loading' && !bound && !candidates.length && !shownCopy && <div className="chat-state" role="status"><Clock3 size={22} aria-hidden="true"/><strong>正在读取会话记录</strong><span>从该终端所在主机读取 Agent 自己写下的会话记录。</span></div>}
+                {state.status === 'unavailable' && <div className="chat-state chat-state-error" role="alert" aria-label="结构化记录不可用">
+                  <TriangleAlert size={22} aria-hidden="true"/><strong>暂不支持结构化会话记录</strong>
+                  <span>{reasonText(state.reason, pane.agent, state.source)}</span>
+                  <span className="chat-state-actions">
+                    {canOfferDsh && dshOffer}
+                    <Button className="button-secondary" onClick={() => session.refresh()}>重试</Button>
+                    <Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button>
+                  </span>
+                </div>}
+                {error && !staleTurns && <div className="chat-state chat-state-error" role="alert" aria-label="读取会话记录失败">
+                  <TriangleAlert size={22} aria-hidden="true"/><strong>读取会话记录失败</strong><span>{error}</span>
+                  <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
+                </div>}
+                {!error && state.reason === 'session_unavailable' && <div className="chat-state" role="alert">
+                  <TriangleAlert size={22} aria-hidden="true"/><strong>该会话记录已失效</strong><span>{reasonText('session_unavailable', pane.agent)}</span>
+                </div>}
+                {!error && pending && state.status !== 'loading' && <div className="chat-state chat-pending" role="status">
+                  <MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>{reasonText('session_pending', pane.agent)}</span>
+                  {/* 手选会停止等待，没有候选时手选也无从选起。 */}
+                  {candidates.length > 0 && <span className="chat-state-actions"><Button className="button-secondary chat-pending-reselect" onClick={() => session.reselect()}>从列表选择会话记录</Button></span>}
+                </div>}
+                {!error && !bound && !pending && !shownCopy && state.status !== 'unavailable' && state.status !== 'loading' && <>
+                  <section className="chat-candidates" aria-label="会话记录候选">
+                    <h3>{dshSelected ? '选择 DSH 会话记录' : '选择此终端的会话记录'}</h3>
+                    <p className="chat-candidates-hint">{dshSelected
+                      ? '列表只包含 DSH 会话目录（默认 ~/.dsh/sessions）下、header 里 cwd 与该终端一致的会话文件。'
+                      : '列表只包含该终端目录下由这个 Agent 写下的会话文件，不含其它会话内容。'}</p>
+                    {candidates.length
+                      ? <ul className="chat-candidate-list">
+                        {candidates.map((candidate) => <li key={candidate.id}>
+                          <button type="button" className="chat-candidate" onClick={() => session.select(candidate.id)}>
+                            <span className="chat-candidate-agent">{candidate.agent}</span>
+                            <code className="chat-candidate-id">{shortSessionID(candidate.session_id)}</code>
+                            <small className="chat-candidate-time">{formatChatTime(candidate.updated_at) || '时间未知'}</small>
+                          </button>
+                        </li>)}
+                      </ul>
+                      : <p className="chat-candidates-empty">{reasonText(state.reason || 'no_session_candidates', pane.agent, state.source)}</p>}
+                    {/* 没有候选也可能只是"这个程序我们没识别出来"：给一个显式入口，但不自动读取任何东西。 */}
+                    {canOfferDsh && <div className="chat-state-actions">{dshOffer}</div>}
+                  </section>
+                </>}
+                {bound && (!error || staleTurns) && <>
+                  {state.previousCursor && <div className="chat-earlier"><Button className="button-secondary chat-load-earlier" pending={snapshot.loadingEarlier} onClick={() => session.loadEarlier()}>{snapshot.loadingEarlier ? '正在加载…' : '加载更早的记录'}</Button></div>}
+                  {state.earlierBlocked && <p className="chat-earlier-blocked" role="note">{state.earlierBlocked === 'read_limit_exceeded' ? '更早的记录里有一行过大，无法继续往前加载。' : '暂时读不到更早的记录，刷新后可再试。'}</p>}
+                  {state.skipped > 0 && <p className="chat-skipped" role="note">有 {state.skipped} 条记录格式无法识别，可能未完整显示。</p>}
+                  {state.truncated > 0 && <p className="chat-truncated" role="note">这一行记录过大，部分内容未显示，可在终端查看。</p>}
+                  {/* 这次没读成（超限、刚唤醒还没认出程序）：说清楚原因，而不是让下面的空态冒充"这个会话没有记录"。 */}
+                  {state.reason && <p className="chat-limit" role="alert">{reasonText(state.reason, pane.agent, state.source)}</p>}
+                  {boundPollingHalted(state.reason) && <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button></span>}
+                  {turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
+                  {state.status === 'empty' && !state.previousCursor && !state.reason && !activity && <div className="chat-state" role="status"><MessageSquare size={22} aria-hidden="true"/><strong>这个会话还没有记录</strong><span>Agent 写盘后会自动出现；也可以直接在下方输入。</span></div>}
+                </>}
+                {shownCopy && turns.map((turn) => <ChatTurn key={turn.key} turn={turn} fade={arrivals.arrivedAt}/>)}
+              </div>
+            </div>
+            <ChatChips visible={!atLatest && bound} unread={unread.size} onJump={jumpToLatest}/>
+          </div>
+        </FileRefContext.Provider>
 
-    {staleTurns && <div className="chat-read-error" role="alert" aria-label="读取会话记录失败">
-      <span>读取最新记录失败（{error}），上面是{shownCopy ? '离线副本' : '已读到的内容'}，会自动重试。</span>
-      <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
-    </div>}
-    {!connected && <p className="chat-disconnected" role="alert">主机未连接，已暂停读取会话记录，也不能发送；重新连接后会自动继续。</p>}
-    {voiceReply !== '' && <div className="voice-assistant-note" role="note">
-      <span className="voice-assistant-note-head">语音助手（非终端 Agent）</span>
-      <span className="voice-assistant-note-text">{voiceReply}</span>
-      <Button className="button-secondary" onClick={() => setVoiceReply('')}>关闭</Button>
-    </div>}
-    <div className="chat-compose" inert={readOnly}>
-      <div className="chat-compose-column">
-        {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal} sendQueuedRef={sendQueuedRef}/>}
-        <ChatMediaComposer
-          variant="chat"
-          hostID={hostID}
-          paneID={paneID}
-          visible={!cardActive}
-          compact={compact}
-          sendDisabled={!connected}
-          placeholder={!connected ? '主机未连接，暂不能发送' : compact ? '输入消息' : '输入消息，Enter 发送到当前终端'}
-          onDirectInput={() => {}}
-          onLocalInput={() => {}}
-          stageImage={stageImage}
-          readSend={readComposerSend}
-          skills={pane.agent === 'claude' && !dshSelected ? { hostID, paneID, session: state.session ?? '' } : undefined}
-          onSendQueued={pane.agent === 'claude' ? sendQueued : undefined}
-          voice={
-            <VoiceInput
+        {staleTurns && <div className="chat-read-error" role="alert" aria-label="读取会话记录失败">
+          <span>读取最新记录失败（{error}），上面是{shownCopy ? '离线副本' : '已读到的内容'}，会自动重试。</span>
+          <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
+        </div>}
+        {!connected && <p className="chat-disconnected" role="alert">主机未连接，已暂停读取会话记录，也不能发送；重新连接后会自动继续。</p>}
+        {voiceReply !== '' && <div className="voice-assistant-note" role="note">
+          <span className="voice-assistant-note-head">语音助手（非终端 Agent）</span>
+          <span className="voice-assistant-note-text">{voiceReply}</span>
+          <Button className="button-secondary" onClick={() => setVoiceReply('')}>关闭</Button>
+        </div>}
+        <div className="chat-compose" inert={readOnly}>
+          <div className="chat-compose-column">
+            {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal} sendQueuedRef={sendQueuedRef}/>}
+            <ChatMediaComposer
+              variant="chat"
               hostID={hostID}
               paneID={paneID}
-              visible
+              visible={!cardActive}
               compact={compact}
-              transport={voiceTransport}
-              writeDraft={writeComposerDraft}
-              readDraft={readComposerDraft}
-              onAssistantText={onVoiceAssistantText}
-              onStatus={onVoiceStatus}
+              sendDisabled={!connected}
+              placeholder={!connected ? '主机未连接，暂不能发送' : compact ? '输入消息' : '输入消息，Enter 发送到当前终端'}
+              onDirectInput={() => {}}
+              onLocalInput={() => {}}
+              stageImage={stageImage}
+              readSend={readComposerSend}
+              skills={pane.agent === 'claude' && !dshSelected ? { hostID, paneID, session: state.session ?? '' } : undefined}
+              onSendQueued={pane.agent === 'claude' ? sendQueued : undefined}
+              voice={
+                <VoiceInput
+                  hostID={hostID}
+                  paneID={paneID}
+                  visible
+                  compact={compact}
+                  transport={voiceTransport}
+                  writeDraft={writeComposerDraft}
+                  readDraft={readComposerDraft}
+                  onAssistantText={onVoiceAssistantText}
+                  onStatus={onVoiceStatus}
+                />
+              }
             />
-          }
-        />
+          </div>
+        </div>
       </div>
+      {preview.target && <FilePreview hostID={hostID} target={preview.target} cwd={pane.cwd} compact={compact} knownPaths={knownPaths} onClose={preview.close}/>}
     </div>
   </section>
 }

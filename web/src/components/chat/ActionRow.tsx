@@ -5,17 +5,19 @@
 // 输入与输出。Bash 有 description 时用它做主文案，原始命令放在下面一行；命中高风险规则的
 // 命令标红（免授权模式下它已经执行过了，这里只是事后提示）。
 
-import { useEffect, useReducer, useState } from 'react'
+import { useContext, useEffect, useReducer, useState, type ReactNode } from 'react'
 import { Bot, Check, ChevronRight, CircleDashed, FileText, LoaderCircle, X } from 'lucide-react'
 import { diffSegmentsForTool, requestToolDiff, toolDiffSync, type ToolDiff } from '../../lib/chat/diffStats'
 import { HIGH_RISK_HINT, isHighRiskShellCommand } from '../../lib/chat/riskyCommand'
+import { resolveFileRef } from '../../lib/fileRefs'
 import { toolInputText } from '../../lib/structuredChatMarkdown'
-import { readRecord, truncateToolText, type ToolDescriptor } from '../../lib/chat/toolDescriptor'
+import { basename, readRecord, truncateToolText, type ToolDescriptor } from '../../lib/chat/toolDescriptor'
 import type { ToolEntry } from '../../lib/chat/workRuns'
 import { ChatCopyButton } from './ChatCopyButton'
 import { ChatMarkdown } from './ChatMarkdown'
 import { DiffView } from './DiffView'
 import { ElisionNote } from './ElisionNote'
+import { FileRefContext } from './FileRefContext'
 import { TodoList, todoProgress } from './TodoList'
 
 type ActionStatus = 'running' | 'done' | 'error' | 'pending'
@@ -123,9 +125,17 @@ function inputLines(descriptor: ToolDescriptor, input: unknown): string {
   }
 }
 
+/** 只在对话视图里出现；没有会话目录时相对路径不给。 */
+function PreviewButton({ path }: { path: string }) {
+  const files = useContext(FileRefContext)
+  if (!files || resolveFileRef(path, files.cwd) === undefined) return null
+  return <button type="button" className="chat-pill" aria-label={`预览 ${basename(path)}`} onClick={() => files.open({ path })}>预览</button>
+}
+
 function ActionDetail({ entry, diff }: { entry: ToolEntry; diff: ToolDiff | null }) {
   const { descriptor, result } = entry
   const output = result && <ToolOutput text={result.output} error={result.isError} elided={result.elided}/>
+  const withPreview = (path: ReactNode) => descriptor.kind === 'file' ? <div className="chat-detail-file">{path}<PreviewButton path={descriptor.filePath}/></div> : path
   if (descriptor.kind === 'todo') return <TodoList todos={descriptor.todos}/>
   if (descriptor.kind === 'task') {
     return <>
@@ -137,7 +147,7 @@ function ActionDetail({ entry, diff }: { entry: ToolEntry; diff: ToolDiff | null
   }
   if (diff) {
     return <>
-      <p className="chat-detail-path" data-tooltip={descriptor.kind === 'file' ? descriptor.filePath : undefined}>{descriptor.kind === 'file' ? descriptor.filePath : entry.name}</p>
+      {withPreview(<p className="chat-detail-path" data-tooltip={descriptor.kind === 'file' ? descriptor.filePath : undefined}>{descriptor.kind === 'file' ? descriptor.filePath : entry.name}</p>)}
       {diff.segments.map(({ key, details }) => <DiffView key={key} details={details}/>)}
       <ElisionNote text={entry.elided}/>
       {result?.isError && output}
@@ -145,7 +155,7 @@ function ActionDetail({ entry, diff }: { entry: ToolEntry; diff: ToolDiff | null
   }
   const input = inputLines(descriptor, entry.input)
   return <>
-    {input && <pre className="chat-detail-input" tabIndex={0}>{input}</pre>}
+    {input && withPreview(<pre className="chat-detail-input" tabIndex={0}>{input}</pre>)}
     <ElisionNote text={entry.elided}/>
     {output}
   </>
