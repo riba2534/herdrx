@@ -144,7 +144,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 	result := agentOverviewHost{HostID: host.ID, HostName: host.Name, Status: "ok"}
 	ctx, cancel := context.WithTimeout(ctx, agentOverviewHostTimeout)
 	defer cancel()
-	endpoint, err := a.hosts.Open(ctx, host)
+	endpoint, err := a.hosts.OpenUnlessFailing(ctx, host)
 	if err != nil {
 		result.Status, result.Error = "error", agentOverviewConnectError(ctx, err)
 		return result, nil, nil

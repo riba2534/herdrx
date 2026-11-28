@@ -32,6 +32,7 @@ var Version = "dev"
 
 type hostPool interface {
 	Open(context.Context, store.Host) (herdr.Endpoint, error)
+	OpenUnlessFailing(context.Context, store.Host) (herdr.Endpoint, error)
 	CloseHost(string)
 	Close()
 }

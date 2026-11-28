@@ -52,6 +52,17 @@ type sharedEndpoint struct {
 }
 
 func (f *Factory) Open(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return f.open(ctx, host, false)
+}
+
+// OpenUnlessFailing is Open for pollers such as the task list: a failing host
+// returns its last error at once instead of holding every refresh for a dial
+// timeout, and is redialed in the background as its backoff allows.
+func (f *Factory) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return f.open(ctx, host, true)
+}
+
+func (f *Factory) open(ctx context.Context, host store.Host, poll bool) (herdr.Endpoint, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -78,7 +89,7 @@ func (f *Factory) Open(ctx context.Context, host store.Host) (herdr.Endpoint, er
 			return nil, net.ErrClosed
 		}
 	}
-	return f.openSharedLocked(ctx, host)
+	return f.openSharedLocked(ctx, host, poll)
 }
 
 func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
@@ -447,24 +458,29 @@ func (h *sharedHandle) Close() error {
 		if entry.closed || entry.refs != 0 {
 			return
 		}
-		idle := f.Config.HostIdleTimeout
-		if idle <= 0 {
-			idle = 2 * time.Minute
-		}
-		entry.idleSince = time.Now()
-		entry.idle = time.AfterFunc(idle, func() {
-			f.mu.Lock()
-			if entry.closed || entry.refs != 0 || f.endpoints[h.hostID] != entry {
-				f.mu.Unlock()
-				return
-			}
-			entry.closed = true
-			delete(f.endpoints, h.hostID)
-			f.mu.Unlock()
-			_ = entry.endpoint.Close()
-		})
+		f.startIdleLocked(h.hostID, entry)
 	})
 	return nil
+}
+
+// startIdleLocked closes an endpoint nobody holds after HostIdleTimeout.
+func (f *Factory) startIdleLocked(hostID string, entry *sharedEndpoint) {
+	idle := f.Config.HostIdleTimeout
+	if idle <= 0 {
+		idle = 2 * time.Minute
+	}
+	entry.idleSince = time.Now()
+	entry.idle = time.AfterFunc(idle, func() {
+		f.mu.Lock()
+		if entry.closed || entry.refs != 0 || f.endpoints[hostID] != entry {
+			f.mu.Unlock()
+			return
+		}
+		entry.closed = true
+		delete(f.endpoints, hostID)
+		f.mu.Unlock()
+		_ = entry.endpoint.Close()
+	})
 }
 
 // Invalidate discards only this observed transport after repeated failed health checks.

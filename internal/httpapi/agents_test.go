@@ -56,6 +56,7 @@ type agentsTestPool struct {
 	endpoints map[string]agentsTestEndpoint
 	openErr   map[string]error
 	opened    map[string]int
+	polls     int
 	calls     int
 }
 
@@ -72,6 +73,12 @@ func (p *agentsTestPool) Open(_ context.Context, host store.Host) (herdr.Endpoin
 	}
 	endpoint.calls, endpoint.mu = &p.calls, &p.mu
 	return endpoint, nil
+}
+func (p *agentsTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	p.mu.Lock()
+	p.polls++
+	p.mu.Unlock()
+	return p.Open(ctx, host)
 }
 func (*agentsTestPool) CloseHost(string) {}
 func (*agentsTestPool) Close()           {}
@@ -473,6 +480,9 @@ func TestAgentOverviewHostFailureIsIsolated(t *testing.T) {
 	got := f.overview(t, f.client)
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("a slow host held the overview for %s", elapsed)
+	}
+	if f.pool.polls != 4 {
+		t.Fatalf("every host must be opened without waiting on a failing dial, polls=%d", f.pool.polls)
 	}
 	if len(got.Agents) != 1 || got.Agents[0].HostID != "host-ok" || got.AttentionCount != 1 {
 		t.Fatalf("healthy host lost: %+v", got)

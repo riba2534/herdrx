@@ -141,6 +141,9 @@ func (p *promptTestPool) Open(context.Context, store.Host) (herdr.Endpoint, erro
 	p.mu.Unlock()
 	return p.endpoint, nil
 }
+func (p *promptTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (*promptTestPool) CloseHost(string) {}
 func (*promptTestPool) Close()           {}
 

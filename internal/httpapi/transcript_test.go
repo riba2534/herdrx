@@ -91,6 +91,9 @@ func (p *transcriptTestPool) Open(context.Context, store.Host) (herdr.Endpoint, 
 	p.opened++
 	return p.endpoint, nil
 }
+func (p *transcriptTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (*transcriptTestPool) CloseHost(string) {}
 func (*transcriptTestPool) Close()           {}
 

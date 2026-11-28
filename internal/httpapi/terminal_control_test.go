@@ -155,6 +155,9 @@ type geometryTestPool struct{ endpoint *geometryTestEndpoint }
 func (p geometryTestPool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
 }
+func (p geometryTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (geometryTestPool) CloseHost(string) {}
 func (geometryTestPool) Close()           {}
 

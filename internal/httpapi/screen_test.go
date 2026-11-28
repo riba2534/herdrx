@@ -256,6 +256,9 @@ type screenTestPool struct{ endpoint *screenTestEndpoint }
 func (p screenTestPool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
 }
+func (p screenTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (screenTestPool) CloseHost(string) {}
 func (screenTestPool) Close()           {}
 

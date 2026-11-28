@@ -34,6 +34,9 @@ func (p *pushSnapshotPool) set(agents ...herdr.Agent) {
 func (p *pushSnapshotPool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return pushSnapshotEndpoint{p}, nil
 }
+func (p *pushSnapshotPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (*pushSnapshotPool) CloseHost(string) {}
 func (*pushSnapshotPool) Close()           {}
 

@@ -25,6 +25,9 @@ func (p *snapshotBudgetPool) Open(ctx context.Context, _ store.Host) (herdr.Endp
 	}
 	return p, nil
 }
+func (p *snapshotBudgetPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (p *snapshotBudgetPool) CloseHost(string) { p.closed.Add(1) }
 func (p *snapshotBudgetPool) Close() error     { return nil }
 func (p *snapshotBudgetPool) Snapshot(ctx context.Context) (herdr.Snapshot, error) {

@@ -154,6 +154,9 @@ type realtimePool struct{ endpoint *realtimeEndpoint }
 func (p realtimePool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
 }
+func (p realtimePool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (realtimePool) CloseHost(string) {}
 func (realtimePool) Close()           {}
 

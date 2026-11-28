@@ -208,6 +208,9 @@ func (p *sessionTestPool) Open(context.Context, store.Host) (herdr.Endpoint, err
 	}
 	return p.endpoint, nil
 }
+func (p *sessionTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (*sessionTestPool) CloseHost(string) {}
 func (*sessionTestPool) Close()           {}
 
