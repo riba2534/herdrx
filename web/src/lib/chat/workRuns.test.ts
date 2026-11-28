@@ -8,6 +8,7 @@ const say = (id: string, text: string, seconds?: number): ChatRecord => ({ id, r
 const call = (id: string, callID: string, name: string, input: unknown, seconds?: number): ChatRecord => ({ id, role: 'assistant', ...(seconds === undefined ? {} : { at: at(seconds) }), blocks: [{ type: 'tool-call', call_id: callID, name, input }] })
 const result = (id: string, callID: string, output: string, seconds?: number, isError = false): ChatRecord => ({ id, role: 'tool', ...(seconds === undefined ? {} : { at: at(seconds) }), blocks: [{ type: 'tool-result', call_id: callID, output, is_error: isError }] })
 const think = (id: string, text: string, durationMs?: number, seconds?: number): ChatRecord => ({ id, role: 'assistant', ...(seconds === undefined ? {} : { at: at(seconds) }), blocks: [{ type: 'thinking', text, ...(durationMs === undefined ? {} : { duration_ms: durationMs }) }] })
+const taskNotice = (id: string, text: string, seconds: number): ChatRecord => ({ id, role: 'system', at: at(seconds), blocks: [{ type: 'text', text }], starts_turn: true })
 
 function shape(blocks: readonly TurnBlock[]) {
   return blocks.map((block) => {
@@ -99,6 +100,41 @@ describe('buildChatTurns', () => {
     expect(turns).toHaveLength(1)
     expect(shape(turns[0].blocks)).toEqual(['work(text,Bash)', 'queued', 'answer(已补齐)'])
     expect((turns[0].blocks[0] as WorkBlock).durationMs).toBe(5_000)
+  })
+
+  it('starts a new turn at a background task notice so the answer before it stays visible', () => {
+    // 跑命令时立即发送：命令转到后台，Claude 先回插入的消息；命令跑完的通知另起一轮。
+    const records = [
+      user('u1', '跑一下构建', 0),
+      say('a1', '开始跑', 1),
+      call('a2', 'c1', 'Bash', { command: 'make' }, 2),
+      result('t2', 'c1', 'Command was moved to the background', 6),
+      user('q1', '暗号是什么', 5, true),
+      say('a3', '夏荷', 7),
+      taskNotice('s1', '后台任务：make 跑完了', 40),
+      say('a4', '构建通过', 41),
+    ]
+    const turns = buildChatTurns(records, null)
+    expect(turns.map((turn) => turn.user?.id)).toEqual(['u1', undefined])
+    expect(shape(turns[0].blocks)).toEqual(['work(text,Bash)', 'queued', 'answer(夏荷)'])
+    expect(shape(turns[1].blocks)).toEqual(['system', 'answer(构建通过)'])
+    // Claude 正在回通知时只有通知那一轮在运行，前一轮的回复照常显示。
+    const live = buildChatTurns(records.slice(0, 7), 'working')
+    expect(live.map((turn) => turn.live)).toEqual([false, true])
+    expect(shape(live[0].blocks)).toEqual(['work(text,Bash)', 'queued', 'answer(夏荷)'])
+    expect(shape(live[1].blocks)).toEqual(['system', 'live()'])
+  })
+
+  it('splits the same way when Claude ran the command in the background itself', () => {
+    const records = [
+      user('u1', '后台跑测试', 0),
+      call('a1', 'c1', 'Bash', { command: 'make test', run_in_background: true }, 1),
+      result('t1', 'c1', 'Command running in background with ID: b1', 2),
+      say('a2', '测试在后台跑', 3),
+      taskNotice('s1', '后台任务：make test 跑完了', 60),
+      say('a3', '测试全过', 61),
+    ]
+    expect(buildChatTurns(records, null).map((turn) => shape(turn.blocks))).toEqual([['work(Bash)', 'answer(测试在后台跑)'], ['system', 'answer(测试全过)']])
   })
 
   it('splits a turn across a long history gap instead of reporting one huge duration', () => {

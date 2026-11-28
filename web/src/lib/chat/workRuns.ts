@@ -1,7 +1,7 @@
 // Adapted from Cindy (https://github.com/makecindy/cindy, Apache-2.0) packages/maker-shared/src/workRunGrouping.ts@19dad9c225
 // Adapted from Cindy (https://github.com/makecindy/cindy, Apache-2.0) packages/maker-shared/src/historyGap.ts@19dad9c225
 //
-// 把结构化记录排成对话流：用户提问切开轮次；一轮里的思考、工具调用和中间文字收成「工作组」，
+// 把结构化记录排成对话流：用户提问和后台任务通知切开轮次；一轮里的思考、工具调用和中间文字收成「工作组」，
 // 最后一段连续正文是最终回复，保持可见。正在进行的那一轮只把最新一段动作留成「运行中」的组，
 // 之前的过程已经完成，照常收起。纯函数，不碰 React。
 
@@ -246,6 +246,11 @@ export function buildChatTurns(messages: readonly ChatRecord[], activity: TurnAc
   for (const item of flatten(messages)) {
     if (item.kind === 'user') {
       turns.push({ key: item.key, user: item.record, at: item.at, items: [] })
+      continue
+    }
+    // 后台任务通知不是提问，但 Agent 接着它另起一轮：从这里切开，前一轮的回复才不会被折进工作组。
+    if (item.kind === 'system' && item.record.starts_turn) {
+      turns.push({ key: item.key, items: [item] })
       continue
     }
     if (!turns.length) turns.push({ key: item.key, items: [] })

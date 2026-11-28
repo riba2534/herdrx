@@ -130,6 +130,7 @@ export function normalizeStructuredChatResponse(value: unknown): StructuredChatR
       const at = optionalText(item.at)
       const message: ChatRecord = at ? { id: item.id, role: item.role, at, blocks } : { id: item.id, role: item.role, blocks }
       if (item.role === 'user' && item.queued === true) message.queued = true
+      if (item.role === 'system' && item.starts_turn === true) message.starts_turn = true
       messages.push(message)
     }
   }

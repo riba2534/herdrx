@@ -126,6 +126,11 @@ export type ChatRecord = {
    * 缺省即普通输入。
    */
   queued?: boolean
+  /**
+   * 不是用户提问、却让 Agent 另起一轮的系统记录（Claude 空闲时到达的后台任务通知）。只出现在
+   * `system` 记录上，缺省即落在当前轮里。
+   */
+  starts_turn?: boolean
 }
 
 /**

@@ -925,7 +925,7 @@ describe('verified binding', () => {
     expect(structuredChatPath('host', 'pane', { manual: true, session: 's' })).toBe('/api/hosts/host/panes/pane/transcript?session=s')
   })
 
-  it('keeps queued and the verified session id from the response, nothing else', () => {
+  it('keeps queued, starts_turn and the verified session id from the response, nothing else', () => {
     const normalized = normalizeStructuredChatResponse({
       supported: true,
       binding: 'verified',
@@ -933,11 +933,15 @@ describe('verified binding', () => {
       messages: [
         { id: 'q', role: 'user', queued: true, blocks: [{ type: 'text', text: '插入' }] },
         { id: 'a', role: 'assistant', queued: true, blocks: [{ type: 'text', text: '答' }] },
+        { id: 's', role: 'system', starts_turn: true, blocks: [{ type: 'text', text: '后台任务：跑完了' }] },
+        { id: 'u', role: 'user', starts_turn: true, blocks: [{ type: 'text', text: '问' }] },
       ],
     })
     expect(normalized.session).toBe('cand-1')
     expect(normalized.messages[0].queued).toBe(true)
     expect(normalized.messages[1].queued).toBeUndefined()
+    expect(normalized.messages[2].starts_turn).toBe(true)
+    expect(normalized.messages[3].starts_turn).toBeUndefined()
     expect(normalizeStructuredChatResponse({ supported: true, binding: 'selected', session: 'x', messages: [] }).session).toBeUndefined()
   })
 
