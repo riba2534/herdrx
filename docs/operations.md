@@ -176,7 +176,7 @@ SSH 模式使用工作台主机上的 system OpenSSH（`--ssh-bin`，默认 `ssh
 
 ## CLI 发行与更新
 
-网站不会自动升级远程 CLI。自有中继版 CLI 执行 `herdrx update` 会安装上游正式版并替换本地补丁，见 [更新与恢复](update-and-recovery.md#cli-更新)。远程主机可执行 `herdrx update --check` 查看已验签的最新正式版本，再用 `herdrx update` 安装；`herdrx rollback` 恢复兼容程序。签名信任根、离线更新、事务恢复和自定义路径见 [更新与恢复](update-and-recovery.md#cli-更新)。
+网站不会自动升级远程 CLI。自有中继版 CLI 不要执行 `herdrx update`：它会安装上游正式版并替换本地补丁，需要更新时重新安装自有构建，见 [更新与恢复](update-and-recovery.md#cli-更新)。使用上游原版 CLI 时，远程主机可执行 `herdrx update --check` 查看已验签的最新正式版本，再用 `herdrx update` 安装；`herdrx rollback` 恢复兼容程序。签名信任根、离线更新、事务恢复和自定义路径见 [更新与恢复](update-and-recovery.md#cli-更新)。
 
 ## 通知内容与时机
 

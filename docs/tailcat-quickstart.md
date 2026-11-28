@@ -117,6 +117,8 @@ launchctl print "gui/$(id -u)/com.riba2534.herdrx" | head -5
 
 ## 更新与移除
 
+自有中继版注意：下面的 `herdrx update` 从上游 `riba2534/herdrx` Release 下载，会换成上游版本；使用自有中继版时不要执行，需要更新时重新安装自有构建，见 [更新与恢复](update-and-recovery.md#cli-更新)。
+
 已安装的 CLI 可以直接从 GitHub 检查和安装签名版本：
 
 ```sh
