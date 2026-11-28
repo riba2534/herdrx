@@ -174,13 +174,11 @@
 
 .console-queue-title { flex: none; font-weight: 600; }
 
+/* 触屏上没有 tooltip，立即发送会不会打断只能靠这行说清，折行不截断。 */
 .console-queue-hint {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   color: var(--console-text-3);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .console-queue-send { flex: none; }
