@@ -366,10 +366,11 @@ Tailcat 主机要把受控端 CLI 更新到带 `herdrx-transcript` 的版本（�
 
 ### 9.1 轮次折叠
 
-`groupChatTurns` 以 user 记录分轮；`queued` 的 user 记录留在正在进行的那一轮里，不另起一轮。
+`buildChatTurns` 以 user 记录分轮；`queued` 的 user 记录留在正在进行的那一轮里，不另起一轮。
 `starts_turn` 的 system 记录（后台任务通知）另起一轮，这一轮没有提问。
 已完成的一轮里，最后一条带文本的 assistant 记录是最终回答，它之前的 assistant / tool 记录折叠成
-一行「工具 N · 用时 X」（没有工具调用时为「过程 N 条」），点开按原顺序显示全部记录；system 记录、
+一行「已工作 <用时> · <动作汇总>」（如「已工作 8 秒 · 运行 1 条命令」，没有工具调用时只有「已工作 <用时>」），
+点开按原顺序显示全部记录；system 记录、
 插入的用户消息与最终回答始终可见。用时取提问到最终回答的时间戳差，缺时间戳时省略。
 pane 处于 working / blocked 时最新一轮不折叠。打开会话仍然滚到底部。
 
