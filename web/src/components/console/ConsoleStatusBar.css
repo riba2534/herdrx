@@ -213,4 +213,8 @@
 
 @media (max-width: 480px) {
   .console-status-tokens, .console-status-thinking { display: none; }
+  /* 夹在标题和按钮之间只剩一百多像素，说明会折成五行，放到第二行占满整宽。 */
+  .console-queue-head { flex-wrap: wrap; }
+  .console-queue-hint { order: 1; flex-basis: 100%; }
+  .console-queue-send { margin-left: auto; }
 }
