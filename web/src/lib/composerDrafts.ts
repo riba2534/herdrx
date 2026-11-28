@@ -247,7 +247,7 @@ function forgetMessageID(key: string, sessionID: string, hostID: string, paneID:
  */
 const NOT_SENT_CODES = new Set(['pane_send_failed', 'pane_read_failed', 'empty_prompt', 'host_not_found', 'pane_not_found', 'prompt_busy', 'unauthenticated', 'auth_unavailable', 'auth_busy', 'csrf_failed', 'origin_forbidden', 'json_required', 'rate_limited', 'request_too_large', 'pane_hibernated', 'pane_busy'])
 
-function notSent(error: APIError) {
+export function notSent(error: APIError) {
   if (NOT_SENT_CODES.has(error.code) || error.code.startsWith('invalid_')) return true
   // 主机连接失败（writeHostConnectionError）发生在读屏之前，带 retryable 字段。
   const details = error.details as { retryable?: unknown } | undefined

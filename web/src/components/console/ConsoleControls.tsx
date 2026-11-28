@@ -35,9 +35,9 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
     setExpanded(active)
     onActiveChange(active)
   }, [onActiveChange])
-  const locked = hibernation ? '已休眠，唤醒后才能切换模式' : dialog ? '终端正弹着对话框，先处理它再切换模式或中断' : undefined
+  const locked = hibernation ? '已休眠，唤醒后才能切换模式' : dialog ? '终端正弹着对话框，先处理它再切换模式、中断或立即发送' : undefined
   return <div className="chat-console-controls" data-dock={!expanded || undefined}>
-    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode}/>
+    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode} onSendNow={controls.sendNow}/>
     <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} openTerminal={openTerminal}/>
   </div>
 })

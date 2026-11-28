@@ -176,7 +176,7 @@ Claude 的日志目录名编码规则是「每个非字母数字字符替换为�
 | 源记录 | 输出 |
 |---|---|
 | `attachment{type:queued_command, commandMode:prompt}`，origin 缺省或 `kind:human` | `user` + `queued:true`。其它会话发来的消息（`origin.kind:peer`）、`task-notification` 不是用户输入，省略 |
-| `queue-operation`（enqueue / dequeue / remove） | 不产出。排队中的消息不显示：分页读取下无法回收已发布的「排队中」记录；消息被吸收时以 `queued_command` 出现，出队后以普通 user 记录出现 |
+| `queue-operation`（enqueue / dequeue / remove） | 不产出。排队中的消息不进对话流（工作中由状态栏的排队条读屏显示）：分页读取下无法回收已发布的「排队中」记录；消息被吸收时以 `queued_command` 出现，出队后以普通 user 记录出现 |
 | `<pasted_content id=…>` 包装 | 去掉包装，保留用户粘贴的正文 |
 | `<command-name>` / `<command-message>` / `<command-args>` | `user`，正文为 `/命令 参数`；新版写成 `system{subtype:local_command}` 的同样处理 |
 | `<local-command-stdout>` / `<local-command-stderr>` | `system`，去掉 ANSI 转义 |

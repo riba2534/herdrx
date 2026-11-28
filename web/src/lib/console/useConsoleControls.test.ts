@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { api } from '../api'
+import { APIError, api } from '../api'
 import type { WorkbenchClient } from '../workbench'
 import type { ConsoleMode } from './claudeScreen'
 import { MODE_CHANGE_TIMEOUT_MS, useConsoleControls } from './useConsoleControls'
@@ -87,5 +87,35 @@ describe('useConsoleControls', () => {
     view.rerender({ mode: 'auto' })
     await act(async () => { await vi.advanceTimersByTimeAsync(MODE_CHANGE_TIMEOUT_MS * 3) })
     expect(call).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the queue now with one guarded Ctrl+Enter and no text', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
+    const { call, view } = mount()
+    await act(() => view.result.current.sendNow())
+    await act(() => view.result.current.sendNow())
+    const [first, second] = prompt.mock.calls
+    expect(first).toEqual(['host', 'p1', { text: '', submit: true, now: true, client_msg_id: expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/) }])
+    // 每按一次是一条新请求，服务端不会把第二次当成重复。
+    expect(second[2].client_msg_id).not.toBe(first[2].client_msg_id)
+    // 读屏和草稿检查都在服务端那次发送里做。
+    expect(dialog).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('explains a refused or uncertain send-now and never resends it', async () => {
+    const prompt = vi.spyOn(api, 'panePrompt')
+    const { view } = mount()
+    prompt.mockRejectedValueOnce(new APIError(409, 'pane_dialog', '终端正弹着一个选择对话框'))
+    await expect(view.result.current.sendNow()).rejects.toThrow('终端正弹着对话框，没有按 Ctrl+Enter')
+    prompt.mockRejectedValueOnce(new APIError(409, 'pane_draft', '电脑上的输入框里有未发送的内容'))
+    await expect(view.result.current.sendNow()).rejects.toThrow('电脑上的输入框里有未发送的内容，没有按 Ctrl+Enter')
+    prompt.mockRejectedValueOnce(new APIError(409, 'pane_hibernated', '会话已休眠，请先唤醒'))
+    await expect(view.result.current.sendNow()).rejects.toThrow('会话已休眠，请先唤醒')
+    prompt.mockRejectedValueOnce(new APIError(502, 'delivery_unknown', '正文已送入终端，但提交回车未确认'))
+    await expect(view.result.current.sendNow()).rejects.toThrow(/^没有确认 Ctrl\+Enter 已送达，不会自动重发/)
+    prompt.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(view.result.current.sendNow()).rejects.toThrow('没有确认 Ctrl+Enter 已送达（Failed to fetch），不会自动重发')
+    expect(prompt).toHaveBeenCalledTimes(5)
   })
 })

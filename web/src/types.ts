@@ -206,7 +206,7 @@ export type AgentOverviewClosed = ClosedHibernation & { host_id: string; host_na
 export type AgentOverview = { agents: AgentOverviewItem[]; terminals: AgentOverviewTerminal[]; hosts: AgentOverviewHost[]; attention_count: number; closed: AgentOverviewClosed[] }
 
 // Guarded prompt delivery (POST /api/hosts/{id}/panes/{pane}/prompt).
-export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean }
+export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean; now?: boolean }
 export type PanePromptResult = { delivered: 'sent' | 'duplicate' }
 
 // A dialog parsed from the pane screen (GET .../dialog). fingerprint pins the
