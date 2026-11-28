@@ -680,3 +680,15 @@ func TestPromptNowUncertainCtrlEnterIsNotPressedAgain(t *testing.T) {
 		t.Fatalf("retry=%v keys=%q", retry, sentKeys(f.endpoint))
 	}
 }
+
+// 光标停在“Type something.”上时 now 不按 Ctrl+Enter：正文照常回车作答，不带正文时什么都不按。
+func TestPromptNowAnswersAFreeTextOptionWithEnter(t *testing.T) {
+	f := newPromptFixture(t, promptScreen(promptRule, " Which color?", "", "  1. Red", "  2. Blue", "❯ 3. Type something.", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"))
+	if result := f.prompt(t, map[string]any{"text": "", "submit": true, "now": true, "client_msg_id": "m1"}, 409); result["code"] != "pane_dialog" || len(f.endpoint.callsOf("pane.send_input")) != 0 {
+		t.Fatalf("result=%v sends=%q", result, sentTexts(f.endpoint))
+	}
+	f.prompt(t, map[string]any{"text": "teal", "submit": true, "now": true, "client_msg_id": "m2"}, 200)
+	if got := sentTexts(f.endpoint); strings.Join(got, ",") != `teal|[],|["Enter"]` || len(f.endpoint.callsOf("pane.send_keys")) != 0 {
+		t.Fatalf("sends=%q keys=%q", got, sentKeys(f.endpoint))
+	}
+}

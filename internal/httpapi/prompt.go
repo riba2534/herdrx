@@ -230,8 +230,10 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	// 光标停在“Type something”之类的自由输入项上时，文字正是要进对话框自己的输入框，照常发送。
-	if dialog := screenparse.ParseDialog(text); dialog != nil && !dialog.FreeText {
+	// 光标停在“Type something”之类的自由输入项上时，文字正是要进对话框自己的输入框，照常发送；
+	// 只为把排队的消息发出去（now 不带正文）时不按，免得空着回答对话框。
+	dialog := screenparse.ParseDialog(text)
+	if dialog != nil && (!dialog.FreeText || (input.Now && input.Text == "")) {
 		payload := map[string]any{"code": "pane_dialog", "error": "终端正弹着一个选择对话框，这段文字没有发出去，免得被当成选项。请先回答对话框再发送"}
 		if dialog.Multiple {
 			payload["error"] = "终端正弹着一个多选对话框，这段文字没有发出去。请在终端里操作"
@@ -273,9 +275,11 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 			time.Sleep(promptSubmitSettle)
 		}
 	}
+	// 回答对话框的自由输入项不排队，照常回车。
+	ctrlEnter := input.Now && dialog == nil
 	if input.Submit {
 		method, params := "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}
-		if input.Now {
+		if ctrlEnter {
 			// 带修饰键的回车走 send_keys，由 Herdr 按 pane 协商的键盘协议编码。
 			method, params = "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"ctrl+enter"}}
 		}
@@ -286,6 +290,6 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		}
 	}
 	outcome = promptSent
-	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force, "now": input.Now})
+	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force, "now": ctrlEnter})
 	writeJSON(writer, http.StatusOK, map[string]any{"delivered": "sent"})
 }
