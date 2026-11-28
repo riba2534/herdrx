@@ -64,6 +64,10 @@ func DescribeError(err error) *ConnectionError {
 			return &ConnectionError{Code: cause.code, Err: fmt.Errorf("%s：%w", cause.next, err)}
 		}
 	}
+	// After offlineCauses: a dial "i/o timeout" also matches DeadlineExceeded.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &ConnectionError{Code: "host_unavailable", Err: fmt.Errorf("连接远程主机超时，请确认远程主机已开机、网络可达且受控端或 SSH 服务在运行后重新连接：%w", err)}
+	}
 	return &ConnectionError{Code: "host_unavailable", Err: err}
 }
 
