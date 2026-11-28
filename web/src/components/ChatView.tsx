@@ -175,7 +175,6 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   // 副本只读：不参与卡片、未读计数、淡入和「加载更早」，这些都只看实时状态。
   const shownCopy = copyDecision === 'show' ? ownCopy.copy : undefined
   const status = pane.agent_status || 'unknown'
-  // 最新一轮还在进行时不折叠：此时最后一段动作还在跑，最后一条正文也还不是最终回答。
   // 记录还没读回来时不先画一个「正在工作」的空组；副本是旧的，也不按现在的状态展开。
   const activity: TurnActivity = (status === 'working' || status === 'blocked') && state.status !== 'loading' && !shownCopy ? status : null
   const messages = useHibernationMarks(hostID, shownCopy ? shownCopy.sessionID : state.sessionID, shownCopy ? shownCopy.records : state.messages, hibernation)

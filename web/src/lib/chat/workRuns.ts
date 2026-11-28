@@ -47,7 +47,7 @@ export type WorkBlock = {
   live: boolean
   /** 运行中的那一段在等用户处理（Agent 状态 blocked），不是在跑。 */
   waiting?: boolean
-  /** 计时起点：上一个可见边界（提问 / 上一段正文），缺失时取第一步的时间。 */
+  /** 计时起点：上一个可见边界（提问或任何组外记录；卡片取作答的时间），缺失时取第一步的时间。 */
   startAt?: number
   durationMs?: number
 }
