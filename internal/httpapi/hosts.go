@@ -54,6 +54,7 @@ func (a *API) hostRoutes(router chi.Router) {
 		router.With(a.requireCSRF).Get("/launchers", a.hostLaunchers)
 		router.With(a.requireCSRF).Get("/agents", a.hostAgents)
 		router.With(a.requireCSRF).Post("/directories", a.hostDirectories)
+		router.With(a.requireCSRF).Post("/file", a.hostFile)
 		router.With(a.requireCSRF).Post("/sessions", a.startSession)
 		router.Get("/hibernation", a.hostHibernation)
 		router.With(a.requireCSRF).Put("/hibernation", a.setHostHibernation)

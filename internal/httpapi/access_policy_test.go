@@ -132,6 +132,7 @@ func TestLocalAndRemoteHostHTTPAuthorization(t *testing.T) {
 		requestJSON(t, member, "PATCH", root, mcsrf, map[string]any{"name": "Intruder"}, 404)
 		requestJSON(t, member, "POST", root+"/trust-host-key", mcsrf, map[string]any{}, 404)
 		requestJSON(t, member, "POST", root+"/panes/w1G:p1/paste-image", mcsrf, map[string]any{}, 404)
+		requestJSON(t, member, "POST", root+"/file", mcsrf, map[string]any{"path": "/etc/hosts"}, 404)
 		requestJSON(t, member, "DELETE", root, mcsrf, nil, 404)
 	}
 	deny(local)

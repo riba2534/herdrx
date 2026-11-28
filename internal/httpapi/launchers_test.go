@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/riba2534/herdrx/internal/dirlist"
+	"github.com/riba2534/herdrx/internal/fileview"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/store"
@@ -45,6 +46,9 @@ type sessionTestEndpoint struct {
 	beforeSend      func()
 	listed          []dirlist.Request
 	listErr         error
+	previewed       []fileview.Request
+	preview         fileview.Result
+	previewErr      error
 }
 
 // newSessionTestEndpoint answers like a fresh pane whose zsh opened in the
