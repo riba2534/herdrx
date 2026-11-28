@@ -867,6 +867,7 @@ describe('new menu', () => {
     expect(within(menu).getByRole('menuitem', { name: /Codex/ })).toBeEnabled()
     expect(within(menu).queryByRole('menuitem', { name: /Pi/ })).not.toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toBeDisabled()
+    expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toHaveAttribute('data-tooltip', '这台主机的受控端版本较旧，查不了已安装的 Agent；升级受控端后刷新页面即可检测。')
   })
 
   it('still opens a plain terminal tab', async () => {

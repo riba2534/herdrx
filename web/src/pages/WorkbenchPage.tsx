@@ -1242,7 +1242,7 @@ function collapsedSpacesKey(hostID: string) {
 }
 
 function agentsUnavailableText(reason?: HostAgentsResult['reason']) {
-  if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent。'
+  if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent；升级受控端后刷新页面即可检测。'
   if (reason === 'shell_unavailable') return '远程主机上没有可用的登录 shell。'
   if (reason === 'timeout') return '检测超时（登录 shell 加载较慢）。'
   return '检测失败。'
