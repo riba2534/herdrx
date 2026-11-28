@@ -28,6 +28,7 @@ func TestParseCommandAllowlist(t *testing.T) {
 		"herdrx-launchers",
 		"herdrx-agents",
 		"herdrx-dirs",
+		"herdrx-file",
 	}
 	for _, command := range allowed {
 		if _, err := parseCommand(command); err != nil {
@@ -78,6 +79,10 @@ func TestParseCommandAllowlist(t *testing.T) {
 		"herdrx-dirs ~",
 		"herdrx-dirs; id",
 		"sh -c herdrx-dirs",
+		"herdrx-file /etc/hosts",
+		"herdrx-file ~/.zshrc",
+		"herdrx-file; id",
+		"sh -c herdrx-file",
 	}
 	for _, command := range rejected {
 		if _, err := parseCommand(command); err == nil {

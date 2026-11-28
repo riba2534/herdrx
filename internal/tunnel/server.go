@@ -1016,6 +1016,10 @@ func (s *PermanentTailcatServer) handleSession(ctx context.Context, newChan ssh.
 			if err := agent.ServeDirs(ch, ch); err != nil {
 				status = 1
 			}
+		case "file":
+			if err := agent.ServeFile(ch, ch); err != nil {
+				status = 1
+			}
 		default:
 			// 真实执行配置中指定的 HerdrBin 绝对路径！
 			base, bErr := agent.ExecutableCommand(spec, s.herdrBin)

@@ -225,6 +225,10 @@ func (s *SSHServer) handleSession(newChannel ssh.NewChannel, isPairedAtAuth bool
 			if err := ServeDirs(channel, channel); err != nil {
 				status = 1
 			}
+		case "file":
+			if err := ServeFile(channel, channel); err != nil {
+				status = 1
+			}
 		default:
 			command, err := executableCommand(spec, latest.HerdrBin)
 			if err != nil {
