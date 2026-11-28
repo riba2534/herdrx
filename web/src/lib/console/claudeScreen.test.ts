@@ -33,6 +33,7 @@ describe('parseClaudeScreen on recorded screens', () => {
     expect(screen.spinner).toMatchObject(spinner)
     expect(screen.spinner?.raw.startsWith(`${glyph} Wibbling…`)).toBe(true)
     expect(screen.mode).toBe('bypass')
+    expect(screen.queued).toBeNull()
     expect(screen.preview.length).toBeGreaterThan(0)
     expect(screen.preview.length).toBeLessThanOrEqual(12)
     // 正文到 spinner 为止：spinner、输入框、状态栏、模式行都不进画面。
@@ -84,6 +85,50 @@ describe('parseClaudeScreen on recorded screens', () => {
     // 光标停在横线下方的 `4. Chat about this` 上时，那一行不是输入框。
     const lines = plain(questionMulti).map((line) => line.replace('❯ 1. pytest', '  1. pytest').replace('  4. Chat about this', '❯ 4. Chat about this'))
     expect(parseClaudeScreen(lines).preview.at(-1)?.trim()).toBe('Enter to select · Tab/Arrow keys to navigate · Esc to cancel')
+  })
+})
+
+describe('queued messages', () => {
+  // 照 2.1.326 的排法合成：排队的整行和 ❯ 同是灰字深底，续行缩进两格；本轮刚提交的提示 ❯ 灰、正文白。
+  const gray = '\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m'
+  const queuedRow = (text: string) => `${gray}❯ ${text}\x1b[0m\x1b[48;2;55;55;55m \x1b[0m`
+  const queuedMore = (text: string) => `\x1b[0m\x1b[48;2;55;55;55m  \x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m${text}\x1b[0m`
+  const submittedRow = (text: string) => `${gray}❯ \x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m${text}\x1b[0m`
+  const submittedMore = (text: string) => `\x1b[0m\x1b[48;2;55;55;55m  \x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m${text}\x1b[0m`
+  const hint = '\x1b[0m\x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m'
+  const bottom = ['', '\x1b[0m\x1b[38;2;215;119;87m✻\x1b[0m Determining… (5s)', '', '─'.repeat(40), '❯\xa0\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages\x1b[0m', '─'.repeat(40), '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt']
+  const parse = (raw: string[]) => parseClaudeScreen(raw.map(plainScreenLine), raw)
+
+  it('reads a queued message under the prompt being worked on and leaves both out of the preview', () => {
+    const screen = parse(['⏺ 上一轮的回复。', '', submittedRow('先跑一遍测试'), submittedMore('只跑单测'), '', queuedRow('跑完把失败的列出来'), hint, ...bottom])
+    expect(screen.spinner).toMatchObject({ verb: 'Determining', seconds: 5 })
+    expect(screen.mode).toBe('auto')
+    expect(screen.queued).toEqual(['跑完把失败的列出来'])
+    expect(screen.preview).toEqual(['⏺ 上一轮的回复。', '❯ 先跑一遍测试', '  只跑单测'])
+  })
+
+  it('reads several queued messages in screen order, with blank and wrapped lines', () => {
+    const blank = '\x1b[0m\x1b[48;2;55;55;55m   \x1b[0m'
+    const screen = parse(['⏺ Bash(sleep 8)', '  ⎿ \xa0Running…', '', queuedRow('排队甲'), '', queuedRow('第一行'), blank, queuedMore('第三行'), '', queuedRow('一条很长的消息'), queuedMore('折到第二行'), hint, ...bottom])
+    expect(screen.queued).toEqual(['排队甲', '第一行\n\n第三行', '一条很长的消息\n折到第二行'])
+    expect(screen.preview).toEqual(['⏺ Bash(sleep 8)', '  ⎿ \xa0Running…'])
+  })
+
+  it('only takes the whole hint right above the spinner', () => {
+    expect(parse([queuedRow('Queued · ctrl+enter to send now 是什么意思'), hint, ...bottom]).queued).toEqual(['Queued · ctrl+enter to send now 是什么意思'])
+    // 工具输出也用 ⎿；提示和 spinner 之间夹着别的内容、或者没有 spinner，都不算排队。
+    expect(parse(['⏺ Bash(jobs)', '  ⎿  Queued · 3 jobs', ...bottom]).queued).toBeNull()
+    expect(parse([queuedRow('排队甲'), hint, '⏺ 新的输出', ...bottom]).queued).toBeNull()
+    expect(parse([queuedRow('排队甲'), hint, '', '─'.repeat(40), '❯ ', '─'.repeat(40)]).queued).toBeNull()
+  })
+
+  it('reports a queue it cannot read as empty and keeps those lines in the preview', () => {
+    const lines = ['⏺ 好的。', '', queuedRow('排队甲'), hint, ...bottom]
+    // 只有纯文本时分不出排队的消息和刚提交的提示。
+    const screen = parseClaudeScreen(lines.map(plainScreenLine))
+    expect(screen.queued).toEqual([])
+    expect(screen.preview).toEqual(['⏺ 好的。', '❯ 排队甲'])
+    expect(parse(['⏺ 好的。', '', submittedRow('排队甲'), hint, ...bottom]).queued).toEqual([])
   })
 })
 

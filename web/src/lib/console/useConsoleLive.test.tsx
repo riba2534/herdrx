@@ -71,6 +71,30 @@ describe('useConsoleLive', () => {
     expect(result.current).toBe(before)
   })
 
+  it('reads the queued messages with the ANSI lines, from incremental frames and for late subscribers', () => {
+    const { client, watches } = fakeClient()
+    const { result } = renderHook(() => useConsoleLive({ hostID: 'h', paneID: 'p1', client, enabled: true }))
+    // 排队的整行和 ❯ 同色；刚提交的提示 ❯ 和正文异色。
+    const queued = '\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ 跑完把失败的列出来\x1b[0m'
+    const submitted = '\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m跑完把失败的列出来\x1b[0m'
+    const lines = [queued, '\x1b[0m\x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m', '', '✻ Determining… (5s)', '', '─'.repeat(40), '❯ ', '─'.repeat(40)]
+    act(() => watches[0].onFrame(full('p1', lines.join('\n'))))
+    expect(result.current.queued).toEqual(['跑完把失败的列出来'])
+    expect(result.current.preview).toEqual([])
+    const second = renderHook(() => useConsoleLive({ hostID: 'h', paneID: 'p1', client, enabled: true }))
+    expect(second.result.current.queued).toEqual(['跑完把失败的列出来'])
+
+    // 只换了 spinner 字形，排队没变：状态对象不变。
+    const before = result.current
+    act(() => watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 2, total: lines.length, set: [[3, '✢ Determining… (5s)']] }))
+    expect(result.current).toBe(before)
+    // 增量帧的 ANSI 原文同样合并：字没变、颜色变了，这一行就不再算排队。
+    act(() => watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 3, total: lines.length, set: [[0, submitted]] }))
+    expect(result.current.queued).toEqual([])
+    act(() => watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 4, total: lines.length, set: [[1, '']] }))
+    expect(result.current.queued).toBeNull()
+  })
+
   it('keeps the last mode while a dialog hides the mode line', () => {
     const { client, watches } = fakeClient()
     const { result } = renderHook(() => useConsoleLive({ hostID: 'h', paneID: 'p1', client, enabled: true }))

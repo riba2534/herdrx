@@ -5,7 +5,7 @@ import { CONSOLE_MODE_LABELS, ConsoleStatusBar, formatConsoleElapsed, formatCons
 import { WORKING_STATUS_FADE_MS } from './WorkingStatusText'
 
 const spinner = (verb: string, seconds = 15) => ({ verb, seconds, tokens: 1200, thinking: true, raw: `✻ ${verb}… (${seconds}s · ↓ 1.2k tokens · thinking)` })
-const live = (patch: Partial<ConsoleLive> = {}): ConsoleLive => ({ spinner: spinner('Wibbling'), mode: 'bypass', preview: ['● Update(calc.py)', '  ⎿  Added 1 line'], ...patch })
+const live = (patch: Partial<ConsoleLive> = {}): ConsoleLive => ({ spinner: spinner('Wibbling'), mode: 'bypass', queued: null, preview: ['● Update(calc.py)', '  ⎿  Added 1 line'], ...patch })
 const noop = () => Promise.resolve()
 
 beforeEach(() => { localStorage.clear() })
