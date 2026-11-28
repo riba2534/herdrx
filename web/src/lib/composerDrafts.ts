@@ -296,10 +296,10 @@ export type ComposerPromptResult =
 
 /**
  * 经服务端 `POST …/prompt` 发送整段草稿：服务端先读屏，弹着对话框或电脑上有未发送的输入时
- * 拒绝（什么都不打），再按“正文 + 单独回车”两腿送入。`force` 只跳过草稿检查。
- * 任何结果都不自动重发。
+ * 拒绝（什么都不打），再按“正文 + 单独回车”两腿送入。`force` 只跳过草稿检查；`now` 用 Ctrl+Enter
+ * 提交，Claude 忙时不排队，连同已排队的消息立即发出。任何结果都不自动重发。
  */
-export async function runComposerPrompt(hostID: string, paneID: string, options: { force?: boolean } = {}): Promise<ComposerPromptResult> {
+export async function runComposerPrompt(hostID: string, paneID: string, options: { force?: boolean; now?: boolean } = {}): Promise<ComposerPromptResult> {
   ensureAuthListener()
   const sessionID = currentSessionID()
   const key = liveKey(hostID, paneID)
@@ -318,7 +318,7 @@ export async function runComposerPrompt(hostID: string, paneID: string, options:
   try {
     const clientMsgID = messageIDFor(key, sessionID, hostID, paneID, text)
     try {
-      const wakeError = await promptAwake(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined })
+      const wakeError = await promptAwake(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined, now: options.now || undefined })
       if (wakeError) {
         settle('failed', wakeError)
         return { kind: 'failed' }

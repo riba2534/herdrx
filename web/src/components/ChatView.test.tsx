@@ -1224,6 +1224,25 @@ describe('console status bar and interaction cards', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /当前模式：手动确认/ })).toBeEnabled())
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('shows what Claude has queued and sends now with Ctrl+Enter from an empty input or with new text', async () => {
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
+    const prompt = vi.spyOn(api, 'panePrompt').mockResolvedValue({ delivered: 'sent' })
+    const { client } = await renderConsole([text('u1', 'user', '跑起来')], { agent_status: 'working' })
+    const lines = ['● 正在改 calc.py', '', '❯ 先看测试', '  ⎿  Queued · ctrl+enter to send now', '', '✻ Wibbling… (15s · ↓ 1.2k tokens)', '', '─'.repeat(40), '❯ ', '─'.repeat(40), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+    act(() => client.watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 1, full: true, lines, total: lines.length }))
+    const queue = await screen.findByRole('region', { name: '排队中的消息' })
+    expect(within(queue).getByRole('listitem')).toHaveTextContent('先看测试')
+    // 输入框空着：交给排队条，只按一次 Ctrl+Enter，不带正文。
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(prompt).toHaveBeenLastCalledWith('host', 'p1', expect.objectContaining({ text: '', submit: true, now: true }))
+    fireEvent.change(box, { target: { value: '顺便看下日志' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2))
+    expect(prompt).toHaveBeenLastCalledWith('host', 'p1', expect.objectContaining({ text: '顺便看下日志', submit: true, now: true }))
+  })
 })
 
 describe('new arrivals', () => {

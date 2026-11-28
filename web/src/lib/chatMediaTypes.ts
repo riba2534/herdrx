@@ -239,4 +239,6 @@ export type ChatMediaComposerProps = {
   voice?: ReactNode
   /** 原样交给 Composer 的 skill 补全目标。 */
   skills?: SkillTarget
+  /** 原样交给 Composer：Claude 会话里输入框空着按 Ctrl/Cmd+Enter 时调用，把已排队的消息立即发出去。 */
+  onSendQueued?: () => void
 }

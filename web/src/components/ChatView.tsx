@@ -298,6 +298,9 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     <Button className="button-secondary chat-dsh-source" aria-label="读取 DSH 会话记录" data-tooltip="按 DSH 的会话目录（默认 ~/.dsh/sessions）读取记录；只用于读取，不改变终端里运行的程序，也不改变输入目标" onClick={() => session.setReadSource('dsh')}>读取 DSH 会话记录</Button>
   )
   const openTerminal = useMemo(() => ({ label: '打开终端', onOpen: () => switchRef.current() }), [])
+  // 排队条接手输入框空着时的 Ctrl/Cmd+Enter：有排队、没被锁住时由它把已排队的消息立即发出去。
+  const sendQueuedRef = useRef<(() => void) | null>(null)
+  const sendQueued = useCallback(() => sendQueuedRef.current?.(), [])
 
   const headerItems = (): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
@@ -403,7 +406,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     </div>}
     <div className="chat-compose" inert={readOnly}>
       <div className="chat-compose-column">
-        {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal}/>}
+        {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal} sendQueuedRef={sendQueuedRef}/>}
         <ChatMediaComposer
           variant="chat"
           hostID={hostID}
@@ -417,6 +420,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
           stageImage={stageImage}
           readSend={readComposerSend}
           skills={pane.agent === 'claude' && !dshSelected ? { hostID, paneID, session: state.session ?? '' } : undefined}
+          onSendQueued={pane.agent === 'claude' ? sendQueued : undefined}
           voice={
             <VoiceInput
               hostID={hostID}

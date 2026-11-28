@@ -98,7 +98,7 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
   </div>
 }
 
-export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills }: {
+export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued }: {
   hostID: string
   paneID: string
   visible: boolean
@@ -119,6 +119,8 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
   mediaHost?: ComposerMediaHost
   /** 给了就在开头或句中的 / 后面补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
   skills?: SkillTarget
+  /** Claude 会话：Ctrl/Cmd+Enter 立即发送、不排队；输入框空着时改为调用它，把已排队的消息立即发出去。 */
+  onSendQueued?: () => void
 }) {
   const chat = variant === 'chat'
   const [value, setValue] = useState(() => readComposerDraft(hostID, paneID))
@@ -190,7 +192,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
   const latest = useRef({ sendDisabled, mediaHost })
   latest.current = { sendDisabled, mediaHost }
 
-  const sendNow = (force = false) => {
+  const sendNow = (options: { force?: boolean; now?: boolean } = {}) => {
     const { sendDisabled, mediaHost } = latest.current
     if (sendDisabled || !paneID || composerInFlight(hostID, paneID)) return
     // 「仅图片也能发」：没有正文但媒体层有已 staged 的附件时同样可发送。
@@ -202,7 +204,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
       writeComposerDraft(hostID, paneID, composed)
     }
     setRefusedDialog(undefined)
-    void runComposerPrompt(hostID, paneID, { force }).then(async (result) => {
+    void runComposerPrompt(hostID, paneID, options).then(async (result) => {
       mediaHost?.onSettled?.(readComposerSend(hostID, paneID).status)
       // 结果回来前已切到别的终端：不在新终端上弹卡片或确认框，原终端的状态行仍记着这次结果。
       const stillHere = () => hostRef.current === hostID && paneRef.current === paneID
@@ -216,7 +218,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
         refuseComposerSend(hostID, paneID, '暂时不能发送（图片仍在上传或主机未连接），请稍后再点发送')
         return
       }
-      sendNow(true)
+      sendNow({ ...options, force: true })
     })
   }
 
@@ -230,7 +232,12 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
       // 对话视图 Shift+Enter 优先换行，Ctrl/Cmd+Shift+Enter 也不发送。
       if (chat && event.shiftKey) return
       event.preventDefault()
-      sendNow()
+      // 没有要发的内容：交给排队条把已排队的消息立即发出去。
+      if (onSendQueued && !readComposerDraft(hostID, paneID).trim() && !mediaHost?.canSend()) {
+        if (!sendDisabled) onSendQueued()
+        return
+      }
+      sendNow({ now: Boolean(onSendQueued) })
       return
     }
     // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。手机的回车只换行，用发送按钮发出。

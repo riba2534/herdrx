@@ -154,6 +154,7 @@ export function ChatMediaComposer(props: ChatMediaComposerProps) {
       onLocalInput={props.onLocalInput}
       mediaHost={mediaHost}
       skills={props.skills}
+      onSendQueued={props.onSendQueued}
     />
   </div>
 }

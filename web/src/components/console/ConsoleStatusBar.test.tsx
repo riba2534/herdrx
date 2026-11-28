@@ -1,3 +1,4 @@
+import { createRef } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConsoleLive } from '../../lib/console/useConsoleLive'
@@ -174,6 +175,7 @@ describe('ConsoleStatusBar', () => {
     expect(screen.getByRole('button', { name: /实时画面/ }).compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(region.compareDocumentPosition(screen.getByText('Wibbling…')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const send = within(region).getByRole('button', { name: '立即发送' })
+    expect(send.getAttribute('data-tooltip')).toMatch(/ · Ctrl\/Cmd\+Enter$/)
     fireEvent.click(send)
     fireEvent.click(send)
     expect(onSendNow).toHaveBeenCalledTimes(1)
@@ -201,6 +203,31 @@ describe('ConsoleStatusBar', () => {
     expect(screen.getByRole('region', { name: '排队中的消息' })).toBeInTheDocument()
     view.rerender(<ConsoleStatusBar live={live({ spinner: null, queued: ['先跑一遍测试'] })} working={false} onInterrupt={noop} onCycleMode={noop} onSendNow={noop}/>)
     expect(screen.queryByRole('region', { name: '排队中的消息' })).toBeNull()
+  })
+
+  it('lets an empty composer send the queue now only while something is queued and nothing is locked', async () => {
+    const onSendNow = vi.fn(noop)
+    const ref = createRef<() => void>()
+    const bar = (patch: Partial<ConsoleLive>, extra: { working?: boolean; locked?: string } = {}) => <ConsoleStatusBar live={live(patch)} working={extra.working ?? true} locked={extra.locked} onInterrupt={noop} onCycleMode={noop} onSendNow={onSendNow} sendQueuedRef={ref}/>
+    const view = render(bar({ queued: ['先跑一遍测试'] }))
+    expect(ref.current).toBeTypeOf('function')
+    await act(async () => { ref.current?.() })
+    expect(onSendNow).toHaveBeenCalledTimes(1)
+    view.rerender(bar({ queued: ['先跑一遍测试'] }, { locked: '终端正弹着对话框' }))
+    expect(ref.current).toBeNull()
+    expect(screen.getByRole('button', { name: '立即发送' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '立即发送' })).toHaveAttribute('data-tooltip', '终端正弹着对话框')
+    view.rerender(bar({ queued: ['先跑一遍测试'] }))
+    expect(ref.current).toBeTypeOf('function')
+    view.rerender(bar({ queued: null }))
+    expect(ref.current).toBeNull()
+    view.rerender(bar({ spinner: null, queued: ['先跑一遍测试'] }, { working: false }))
+    expect(ref.current).toBeNull()
+    view.rerender(bar({ queued: ['先跑一遍测试'] }))
+    expect(ref.current).toBeTypeOf('function')
+    view.unmount()
+    expect(ref.current).toBeNull()
+    expect(onSendNow).toHaveBeenCalledTimes(1)
   })
 })
 

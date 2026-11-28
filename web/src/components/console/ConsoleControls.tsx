@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useState, type RefObject } from 'react'
 import { useConsoleControls } from '../../lib/console/useConsoleControls'
 import { useConsoleLive } from '../../lib/console/useConsoleLive'
 import type { ConsoleMode } from '../../lib/console/claudeScreen'
@@ -14,7 +14,7 @@ import { InteractionPanel } from './InteractionPanel'
  * 只重渲染这一小块，不带着整条对话流和输入框一起重渲染。只对 Claude pane 读屏。
  * 没有展开的卡片时标上 `data-dock`：空闲的模式胶囊停到下面输入区的工具行里，不单独占一行。
  */
-export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, hibernation, hibernationMode, onActiveChange, openTerminal }: {
+export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, hibernation, hibernationMode, onActiveChange, openTerminal, sendQueuedRef }: {
   hostID: string
   pane: Pane
   client: WorkbenchClient
@@ -24,6 +24,8 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
   /** 交互卡片展开（顶替输入框）时为 true。 */
   onActiveChange: (active: boolean) => void
   openTerminal: OpenTerminal
+  /** 状态栏在有排队、没被锁住时填入立即发送，输入框空着按 Ctrl/Cmd+Enter 时调用。 */
+  sendQueuedRef: RefObject<(() => void) | null>
 }) {
   const live = useConsoleLive({ hostID, paneID: pane.pane_id, client, enabled: pane.agent === 'claude' })
   const controls = useConsoleControls({ client, hostID, paneID: pane.pane_id, mode: live.mode })
@@ -37,7 +39,7 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
   }, [onActiveChange])
   const locked = hibernation ? '已休眠，唤醒后才能切换模式' : dialog ? '终端正弹着对话框，先处理它再切换模式、中断或立即发送' : undefined
   return <div className="chat-console-controls" data-dock={!expanded || undefined}>
-    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode} onSendNow={controls.sendNow}/>
+    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode} onSendNow={controls.sendNow} sendQueuedRef={sendQueuedRef}/>
     <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} openTerminal={openTerminal}/>
   </div>
 })

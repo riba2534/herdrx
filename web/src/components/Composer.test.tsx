@@ -511,6 +511,62 @@ describe('Composer chat variant', () => {
     fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2))
     expect(sent(prompt).map((call) => call.text)).toEqual(['第一行', '第二行'])
+    // 不是 Claude 会话：Ctrl/Cmd+Enter 和 Enter 一样，输入框空着时什么都不发。
+    expect(sent(prompt).map((call) => call.now)).toEqual([undefined, undefined])
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    expect(prompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends now with Ctrl/Cmd+Enter in a Claude session and hands an empty box to the queue', async () => {
+    const prompt = mockPrompt()
+    const onSendQueued = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={onSendQueued}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    // 空着或只有空白：交给排队条，也不让浏览器插入换行。
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    fireEvent.change(box, { target: { value: '  ' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', metaKey: true })).toBe(false)
+    expect(onSendQueued).toHaveBeenCalledTimes(2)
+    expect(prompt).not.toHaveBeenCalled()
+
+    fireEvent.change(box, { target: { value: '第一行' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.change(box, { target: { value: '第二行' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(box).toHaveValue(''))
+    // Enter 照旧：Claude 忙时排队。
+    fireEvent.change(box, { target: { value: '第三行' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(3))
+    expect(sent(prompt).map((call) => [call.text, call.now])).toEqual([['第一行', true], ['第二行', true], ['第三行', undefined]])
+    expect(onSendQueued).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands nothing to the queue while the host is disconnected', () => {
+    const prompt = mockPrompt()
+    const onSendQueued = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" sendDisabled onSendQueued={onSendQueued}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    fireEvent.change(box, { target: { value: '断线时输入的内容' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    expect(onSendQueued).not.toHaveBeenCalled()
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it('keeps sending now after confirming on top of a draft typed at the computer', async () => {
+    const prompt = mockPrompt()
+    prompt.mockImplementationOnce(() => Promise.reject(new APIError(409, 'pane_draft', '电脑上的输入框里有未发送的内容')))
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.change(box, { target: { value: '接着说' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await screen.findByRole('alertdialog', { name: '电脑上有未发送的输入，仍要发送吗？' })
+    fireEvent.click(screen.getByRole('button', { name: '仍要发送' }))
+    await waitFor(() => expect(readComposerSend('host', 'p1').status).toBe('delivered'))
+    expect(sent(prompt).map((call) => [call.force, call.now])).toEqual([[undefined, true], [true, true]])
   })
 
   it('ignores repeated Enter keydown and presses on an empty draft', async () => {

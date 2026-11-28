@@ -14,7 +14,7 @@ export function ConsoleQueue({ queued, pending, locked, onSendNow }: { queued: r
         className="console-button console-queue-send"
         disabled={pending || Boolean(locked)}
         aria-busy={pending || undefined}
-        data-tooltip={locked || '现在就发给 Claude，不等下一个工具回合；正在进行的思考会重来，前台命令转到后台继续'}
+        data-tooltip={locked || '现在就发给 Claude，不等下一个工具回合；正在进行的思考会重来，前台命令转到后台继续 · Ctrl/Cmd+Enter'}
         onClick={onSendNow}
       >
         {pending ? <LoaderCircle className="console-spin" size={13} aria-hidden="true"/> : <CornerDownLeft size={13} aria-hidden="true"/>}立即发送

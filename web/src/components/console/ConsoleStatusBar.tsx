@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ArrowDown, Brain, Check, LoaderCircle, Sparkles, Square } from 'lucide-react'
 import type { ConsoleMode, ConsoleSpinner } from '../../lib/console/claudeScreen'
 import { errorText } from '../../lib/console/errorText'
@@ -67,6 +67,8 @@ export type ConsoleStatusBarProps = {
   onCycleMode: () => Promise<void>
   /** 把排队的消息立即发出去（调用方实现为按一次 Ctrl+Enter）。 */
   onSendNow: () => Promise<void>
+  /** 给了就在有排队、没被锁住时填入立即发送，供输入框空着时的 Ctrl/Cmd+Enter 调用。 */
+  sendQueuedRef?: RefObject<(() => void) | null>
 }
 
 /**
@@ -76,7 +78,7 @@ export type ConsoleStatusBarProps = {
  * 数字全部来自读屏，不在本地计时。空闲时根节点 `data-state="idle"`，
  * 只剩模式胶囊，调用方可以把它停到输入区的工具行里。
  */
-export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMode, onSendNow }: ConsoleStatusBarProps) {
+export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMode, onSendNow, sendQueuedRef }: ConsoleStatusBarProps) {
   const active = working || Boolean(live.spinner)
   // 读屏偶尔有一帧没有 spinner（重绘中）：工作中保留上一次读到的内容。
   const [spinner, setHeld] = useState<ConsoleSpinner | null>(live.spinner)
@@ -122,6 +124,15 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
     return () => window.removeEventListener('keydown', keydown)
   }, [escapable])
   const queue = active ? queued : null
+  // 输入框空着按 Ctrl/Cmd+Enter 时经 sendQueuedRef 立即发送：只在有排队、没被锁住时接手。
+  const sendRef = useRef(send.trigger)
+  sendRef.current = send.trigger
+  const sendable = Boolean(queue) && !locked
+  useEffect(() => {
+    if (!sendQueuedRef || !sendable) return
+    sendQueuedRef.current = () => void sendRef.current()
+    return () => { sendQueuedRef.current = null }
+  }, [sendQueuedRef, sendable])
   const showRun = active || tail !== null
   const mode = live.mode
 
