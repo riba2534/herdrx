@@ -8,7 +8,7 @@ import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem } from '../t
 import { TaskListPage } from './TaskListPage'
 
 vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn(), setKeepAwake: vi.fn() } }))
-vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
+vi.mock('../lib/navigation', async (importOriginal) => ({ ...await importOriginal<typeof import('../lib/navigation')>(), navigate: vi.fn() }))
 vi.mock('../lib/hostCall', () => ({ callHost: vi.fn() }))
 
 const item = (overrides: Partial<AgentOverviewItem>): AgentOverviewItem => ({
@@ -258,6 +258,20 @@ describe('TaskListPage', () => {
     expect(navigate).toHaveBeenCalledWith('/', { replace: true })
   })
 
+  it('goes back to the host list that opened it, but not to a workbench', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    window.history.replaceState({ inApp: true, from: '/' }, '', '/agents?host=h2')
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '管理主机' }))
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(navigate).not.toHaveBeenCalled()
+
+    window.history.replaceState({ inApp: true, from: '/h/h1' }, '', '/agents')
+    fireEvent.click(screen.getByRole('button', { name: '管理主机' }))
+    expect(navigate).toHaveBeenLastCalledWith('/', { replace: true })
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
   it('starts a new session on the host this device used last, not the one another device used', async () => {
     cacheWorkbenchSession({ host_id: 'h1', workspace_id: 'w1' })
     rememberHostLocation({ host_id: 'h2', workspace_id: 'w9' })
@@ -316,5 +330,50 @@ describe('TaskListPage', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: '筛选' })).getByRole('button', { name: '构建机' }))
     fireEvent.click(within(tabbar).getByRole('button', { name: '新建' }))
     expect(navigate).toHaveBeenLastCalledWith('/h/h2?new=1')
+  })
+
+  it('opens on the host picked in the host list, with its chip in view and one tap from all hosts', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    window.history.replaceState({ inApp: true, from: '/' }, '', '/agents?host=h2')
+    await renderPage()
+    expect(groupTitles()).toEqual(['发布1'])
+    const chips = screen.getByRole('navigation', { name: '筛选' })
+    const chip = within(chips).getByRole('button', { name: '构建机' })
+    expect(chip).toHaveAttribute('aria-pressed', 'true')
+    expect(scroll.mock.contexts).toContain(chip)
+
+    fireEvent.click(within(chips).getByRole('button', { name: '全部' }))
+    expect(window.location.search).toBe('')
+    expect(screen.getByText('修登录')).toBeInTheDocument()
+    // 清掉筛选后，返回仍回到主机列表。
+    expect(window.history.state).toEqual({ inApp: true, from: '/' })
+  })
+
+  it('shows an empty host and keeps starting a new session on it', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, hosts: [...overview.hosts, { host_id: 'h3', host_name: '测试机', status: 'ok' }] })
+    window.history.replaceState(null, '', '/agents?host=h3')
+    await renderPage()
+    expect(screen.getByRole('heading', { name: '还没有会话' })).toBeInTheDocument()
+    expect(screen.getByText('点下方「新建」开始一个 Claude Code 会话。')).toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: '新建' }))
+    expect(navigate).toHaveBeenLastCalledWith('/h/h3?new=1')
+  })
+
+  it('says a filtered host cannot be read in every view instead of calling it empty', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, hosts: [...overview.hosts, { host_id: 'h3', host_name: '测试机', status: 'error', error: '无法连接主机，请打开主机查看连接状态' }] })
+    window.history.replaceState(null, '', '/agents?host=h3')
+    await renderPage()
+    const unreadable = () => screen.getByRole('heading', { name: '暂时无法读取这台主机' })
+    expect(unreadable()).toBeInTheDocument()
+    expect(screen.queryByText('还没有会话')).not.toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(within(group(/^无法读取的主机/)).getByRole('button', { name: '打开主机' })).toBeInTheDocument()
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: '筛选' })).getByRole('button', { name: '终端' }))
+    expect(unreadable()).toBeInTheDocument()
+    expect(screen.queryByText('没有普通终端')).not.toBeInTheDocument()
+    fireEvent.click(within(screen.getByRole('navigation', { name: '任务导航' })).getByRole('button', { name: /待处理/ }))
+    expect(unreadable()).toBeInTheDocument()
+    expect(screen.queryByText('没有待处理或工作中的会话')).not.toBeInTheDocument()
   })
 })

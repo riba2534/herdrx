@@ -18,6 +18,7 @@ import { AgentOverviewLink } from '../components/AgentOverviewLink'
 import { Toast } from '../components/Toast'
 import { APIError, api } from '../lib/api'
 import { navigate } from '../lib/navigation'
+import { compactWorkbench } from '../lib/workbenchSession'
 import type { Host, HostFolder, SSHKey, WorkbenchSession } from '../types'
 
 type HostDraft = {
@@ -354,6 +355,8 @@ export function HostsPage() {
   })
   const continueHost = lastSession ? hosts.find((host) => host.id === lastSession.host_id) : undefined
   const waiting = Boolean(enrollmentTaskID)
+  // 手机上工作台一次只显示一个会话，点主机先进这台主机的会话列表。
+  const openHost = (host: Host) => navigate(compactWorkbench() ? `/agents?host=${encodeURIComponent(host.id)}` : `/h/${encodeURIComponent(host.id)}`)
   const openAdd = (trigger: HTMLButtonElement) => {
     addTrigger.current = trigger
     if (waiting) { setShowAdd(true); return }
@@ -432,7 +435,7 @@ export function HostsPage() {
           <div className="host-card-actions">
             <Button className="button-secondary" aria-label={`查看 Herdr 能力 ${host.name}`} onClick={() => setCapabilityHost(host)}>Herdr 能力</Button>
             {host.pending_host_key && <Button className="button-secondary" onClick={async () => { await api.trustHostKey(host.id); await load() }}>确认指纹</Button>}
-            <Button className="button-secondary host-open" onClick={() => navigate(`/h/${encodeURIComponent(host.id)}`)}>打开<ArrowRight size={16}/></Button>
+            <Button className="button-secondary host-open" onClick={() => openHost(host)}>打开<ArrowRight size={16}/></Button>
             <Button className="button-ghost" aria-label={`重命名 ${host.name}`} data-tooltip="重命名主机" disabled={renamePending} onClick={(event) => { renameTrigger.current = event.currentTarget; setRenamingID(host.id); setRenameDraft(host.name); setRenameError('') }}><Pencil size={15}/>重命名</Button>
             {host.transport === 'tailcat' && <Button className="icon-button" aria-label={`更新连接端点 ${host.name}`} data-tooltip="更新连接端点" onClick={() => { setEndpointHost(host); setEndpointUpdate(''); setEndpointError('') }}><Settings2 size={16}/></Button>}
             {host.transport === 'ssh' && <Button className="icon-button" aria-label={`连接设置 ${host.name}`} data-tooltip="SSH 连接设置" onClick={(event) => editSSH(host, event.currentTarget)}><Settings2 size={16}/></Button>}

@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.mocked(api.relayOffer).mockResolvedValue({ available: false })
   vi.mocked(api.workbenchSession).mockResolvedValue({ session: null })
 })
-afterEach(() => { vi.resetAllMocks(); auth.user.role = 'user'; sessionStorage.clear() })
+afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); auth.user.role = 'user'; sessionStorage.clear() })
 
 describe('host renaming', () => {
   it.each(['user', 'admin'])('offers local Herdr only to an administrator (%s)', async (role) => {
@@ -276,5 +276,19 @@ it('encodes the host ID in the workbench path', async () => {
   await screen.findByRole('heading', { name: 'Old host' })
   fireEvent.click(screen.getByRole('button', { name: '打开' }))
   expect(window.location.pathname).toBe('/h/hst%2Fa%3Fb')
+  window.history.replaceState({}, '', '/')
+})
+
+it('opens the task list of the host on a phone instead of one of its sessions', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ ...host, id: 'hst/a?b' }] })
+  window.history.replaceState(null, '', '/')
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  const length = window.history.length
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname + window.location.search).toBe('/agents?host=hst%2Fa%3Fb')
+  // 压栈进入，返回回到主机列表。
+  expect(window.history.length).toBe(length + 1)
   window.history.replaceState({}, '', '/')
 })

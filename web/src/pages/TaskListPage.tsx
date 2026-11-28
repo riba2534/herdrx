@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { AlarmClock, Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { syncAppBadge } from '../components/AgentOverviewLink'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -11,7 +11,7 @@ import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGro
 import { sessionStatusText, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
 import { lastPathSegment, overviewTitle } from '../lib/labels'
-import { navigate } from '../lib/navigation'
+import { backPath, navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
@@ -44,8 +44,8 @@ function writeFilter(filter: Filter) {
 }
 
 const taskKey = (task: Task) => `${task.item.host_id}:${task.item.pane_id}`
-// 主机列表和任务列表都是顶层页：互相切换时换掉当前页，系统返回不会在两页之间来回跳。
-const toHosts = () => navigate('/', { replace: true })
+// 主机列表和任务列表都是顶层页：互相切换时换掉当前页，系统返回不会在两页之间来回跳；从主机列表点主机压栈进来的，退回主机列表。
+const toHosts = () => backPath() === '/' ? window.history.back() : navigate('/', { replace: true })
 
 // 和电脑侧栏一致：工作区沿用 Herdr 的顺序，组内最后活跃在前；state_change_seq 只在同一台主机内可比，主机之间按主机列表排。
 function taskWorkspaceGroups(agents: AgentOverviewItem[], hosts: AgentOverviewHost[]) {
@@ -141,6 +141,7 @@ export function TaskListPage() {
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [collapsed, setCollapsed] = useState(() => loadCollapsedGroups(COLLAPSED_STORAGE_KEY))
   const { confirm, dialog: confirmationDialog } = useConfirm()
+  const chipsRef = useRef<HTMLElement>(null)
 
   const load = useVisiblePoll(async (signal) => {
     try {
@@ -207,6 +208,11 @@ export function TaskListPage() {
   }
 
   const hosts = overview?.hosts || []
+  const showChips = hosts.length > 0
+  // 从主机列表点主机进来时，选中的主机可能排在筛选栏屏幕外。
+  useEffect(() => {
+    chipsRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [showChips])
   const startNew = () => {
     const known = (id?: string) => Boolean(id && hosts.some((host) => host.host_id === id))
     const host = [filter.host, lastWorkbenchHost()].find(known) || hosts.find((item) => item.status === 'ok')?.host_id || hosts[0]?.host_id
@@ -220,6 +226,8 @@ export function TaskListPage() {
   const showHost = !filter.host && hosts.length > 1
   const rowProps = { showHost, onOpen: open, onMenu: openMenu }
   const failedHosts = inHost(hosts.filter((host) => host.status === 'error'))
+  // 只看一台读不到的主机时，列表空着不代表它没有会话。
+  const unreadable = Boolean(filter.host) && failedHosts.length > 0 && <EmptyState icon={<TriangleAlert size={32}/>} title="暂时无法读取这台主机" detail="请查看下方原因，主机恢复后这里会自动更新。"/>
   const closedSessions = inHost(overview?.closed || [])
   const pendingCount = overview?.attention_count || 0
 
@@ -234,7 +242,7 @@ export function TaskListPage() {
     const terminals: Task[] = inHost(overview.terminals).map((item) => ({ kind: 'terminal', item }))
     content = terminals.length
       ? <TaskGroup id="tasks-terminals" tasks={terminals} {...rowProps}/>
-      : <EmptyState icon={<SquareTerminal size={32}/>} title="没有普通终端" detail="没有运行 Agent 的终端会列在这里。"/>
+      : unreadable || <EmptyState icon={<SquareTerminal size={32}/>} title="没有普通终端" detail="没有运行 Agent 的终端会列在这里。"/>
   } else if (filter.view === 'pending') {
     // 段内沿用服务端顺序：等待确认在完成未看前面，同类最后活跃在前。
     const attention = asTasks(agents.filter(needsAttention))
@@ -244,11 +252,11 @@ export function TaskListPage() {
         <TaskSection id="tasks-attention" title="需要你处理" tasks={attention} {...rowProps}/>
         <TaskSection id="tasks-working" title="工作中" tasks={working} {...rowProps}/>
       </>
-      : <EmptyState icon={<Inbox size={32}/>} title="没有待处理或工作中的会话" detail="需要你确认、已完成未看和正在工作的会话会出现在这里。"/>
+      : unreadable || <EmptyState icon={<Inbox size={32}/>} title="没有待处理或工作中的会话" detail="需要你确认、已完成未看和正在工作的会话会出现在这里。"/>
   } else {
     content = <>
       {taskWorkspaceGroups(agents, hosts).map((group, index) => <TaskGroup key={group.key} id={`tasks-workspace-${index}`} title={group.label} detail={showHost ? group.hostName : undefined} tasks={asTasks(group.agents)} collapsed={collapsed.has(group.key)} onToggle={() => toggleCollapsed(group.key)} {...rowProps}/>)}
-      {agents.length === 0 && <EmptyState icon={<Bot size={32}/>} title="还没有会话" detail={failedHosts.length === hosts.length ? '暂时无法读取任何主机，请查看下方原因。' : '点下方「新建」开始一个 Claude Code 会话。'}/>}
+      {agents.length === 0 && (unreadable || <EmptyState icon={<Bot size={32}/>} title="还没有会话" detail={failedHosts.length === hosts.length ? '暂时无法读取任何主机，请查看下方原因。' : '点下方「新建」开始一个 Claude Code 会话。'}/>)}
     </>
   }
 
@@ -257,7 +265,7 @@ export function TaskListPage() {
       <h1>{filter.view === 'pending' ? '待处理' : '任务'}</h1>
       <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={toHosts}><Server size={18} aria-hidden="true"/></Button>
     </header>
-    {hosts.length > 0 && <nav className="task-chips" aria-label="筛选">
+    {showChips && <nav ref={chipsRef} className="task-chips" aria-label="筛选">
       <button type="button" className="task-chip" aria-pressed={!filter.host && !filter.terminals} onClick={() => update({ host: '', terminals: false })}>全部</button>
       {hosts.map((host) => <button type="button" key={host.host_id} className="task-chip" aria-pressed={filter.host === host.host_id} onClick={() => update({ host: host.host_id, terminals: false })}>{host.status === 'error' && <TriangleAlert size={13} aria-hidden="true"/>}{host.host_name}</button>)}
       {filter.view === 'tasks' && <button type="button" className="task-chip" aria-pressed={filter.terminals} onClick={() => update({ terminals: true })}>终端</button>}
