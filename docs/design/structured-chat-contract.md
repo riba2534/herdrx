@@ -295,7 +295,9 @@ replace 检查点或裁剪副本追加为第二轮对话。未知非 `ignorable`
 
 ## 8. 受限文件读取的信任边界
 
-这是本契约唯一新增的能力，必须显式约束，且**只经 owner 认证的 HTTP**：
+本节只管会话记录的读取。用户在对话视图里点开的文件走另一条通道，边界见 §8.1。
+
+会话记录读取是本契约新增的能力，必须显式约束，且**只经 owner 认证的 HTTP**：
 
 1. **客户端永不提供路径**：路径只能由「agent 白名单表 + 服务端自己取到的 pane cwd」推导。
 2. **日志根固定**：Claude 的 `<远端 $HOME>/.claude/projects/`、Codex 的
@@ -345,9 +347,24 @@ replace 检查点或裁剪副本追加为第二轮对话。未知非 `ignorable`
    越界拒绝写一条 `transcript.denied`。
 8. **不进 RPC 白名单**：见 §1。
 
-进程内和远端实现共用同一套语义。Tailcat 的 access daemon 没有任意 exec，也不接受 shell 或 python 读取器。结构化读取是白名单命令 `herdrx-transcript`（与 `pane.read` 一样只允许这一个固定名字，命令行不带路径）。请求走 stdin，daemon 在进程内按与现有读取器相同的边界执行：固定日志根、逐段拒绝符号链接、单次字节数有界，响应沿用 `TranscriptPage`，不回传 cwd。命令执行失败可以重试，不得把这台主机缓存成永久不支持；只有接入方式本身没有该能力时才返回 `unsupported_transport`。SSH 主机继续使用原有受限读取器。
+进程内和远端实现共用同一套语义。Tailcat 的 access daemon 没有任意 exec，也不接受 shell 或 python 读取器。结构化读取是白名单命令 `herdrx-transcript`（与 `pane.read` 一样只允许这一个固定名字，命令行不带路径）；文件预览是另一个白名单命令 `herdrx-file`，规则相同，见 §8.1。请求走 stdin，daemon 在进程内按与现有读取器相同的边界执行：固定日志根、逐段拒绝符号链接、单次字节数有界，响应沿用 `TranscriptPage`，不回传 cwd。命令执行失败可以重试，不得把这台主机缓存成永久不支持；只有接入方式本身没有该能力时才返回 `unsupported_transport`。SSH 主机继续使用原有受限读取器。
 
 Tailcat 主机要把受控端 CLI 更新到带 `herdrx-transcript` 的版本（最低 v0.1.0-rc.3）才能读结构化对话；旧版受控端按白名单拒绝这个命令名，工作台把它当作暂时不可用，不缓存成永久不支持。该命令和其它受控命令一样只对已配对的永久凭据开放，临时配对凭据只能调用配对子协议。
+
+### 8.1 文件预览的信任边界
+
+对话视图里点开文件引用时，工作台读一个文件给用户看（`POST /api/hosts/{id}/file`）。用户点开什么就读什么，边界和会话记录读取不同：
+
+1. **路径由客户端提供**：与 §8 第 1 条相反，不限目录。只收以 `/` 或 `~/` 开头的路径（不超过 4096 字节，不含控制字符），放在请求体里，不进 URL、命令行和访问日志；`~` 在远程主机上按 `$HOME` 展开。相对路径由前端按 pane cwd 拼好再发，服务端不拼。
+2. **按归属隔离**：沿用 `ownedHost`，非 owner 返回 404；本机主机只给有效管理员。能读到的和这台主机的原地终端一样：本机是工作台进程的用户，SSH 是登录用户，Tailcat 是受控端服务的用户。不另外拒读 shell 启动文件，§8 的固定日志根不适用。
+3. **只读普通文本文件**：解析符号链接后打开真实路径，响应回的也是它。目录、FIFO、设备返回 `not_file`（非阻塞打开，FIFO 不会卡住）；前 8 KiB 里有 NUL 或内容不是合法 UTF-8 时返回 `binary`。
+4. **上限 1 MiB**：只回文件的前 1 MiB，截断时去掉被切开的半个字符，带 `truncated` 和整个文件的大小。请求不超过 8 KiB，响应不超过 6 MiB + 64 KiB（全是控制字符时 JSON 转义后的上界）；远程读取限时 8 秒。
+5. **不留存**：响应带 `Cache-Control: no-store`；内容不进数据库、日志、审计和浏览器的离线副本，只在当前页面的状态里。
+6. **审计只记路径和大小**：读到文件时写一条 `file.previewed`（host_id、解析后的路径、大小、是否截断），读不到不写。
+7. **读不了如实说明**：路径不合规返回 400 `invalid_path`，连不上主机按主机连接错误返回。连上主机后读不了仍返回 200，读取器不可用时 `supported: false`，原因是 `unsupported_agent`（旧受控端，提示升级受控端）、`python_unavailable`、`timeout` 或 `read_failed`；文件本身的问题放在 `error`（`bad_request`、`home_unavailable`、`not_found`、`not_file`、`denied`、`binary`、`read_failed`）。界面逐一说明原因，超时和读取失败给重试按钮。
+8. **不进 RPC 白名单**：不经 Herdr 协议，见 §1。
+
+三种读取器同一语义：本机在进程内读；基础 SSH 经登录 shell 运行固定的 `python3 -B -c` 脚本，请求走 stdin，`TestPythonReaderMatchesServe` 对比它和 Go 实现；Tailcat 用白名单命令 `herdrx-file`，与 `herdrx-transcript` 一样只认这个名字、命令行不带路径，daemon 在进程内执行与本机相同的读取，只对已配对的永久凭据开放。旧版受控端按白名单拒绝这个名字，工作台返回 `unsupported_agent`，不缓存成永久不支持。
 
 ---
 
