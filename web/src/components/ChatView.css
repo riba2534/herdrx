@@ -271,7 +271,7 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-compose:has(.console-card) { flex-shrink: 1; }
 .chat-compose:has(.console-card), .chat-compose-column:has(.console-card), .chat-console-controls:has(.console-card), .console-interaction:has(> .console-card) { min-height: 0; display: flex; flex-direction: column; }
 
-/* ── 文件预览：宽屏是对话右侧的一栏，手机上盖住整个对话视图 ── */
+/* ── 文件预览：宽屏是对话右侧的一栏，手机上和放不下两栏时盖住整个对话视图 ── */
 .chat-body { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 /* 下面的容器查询按对话这一栏的宽度算，预览打开时正文列跟着收窄。 */
 .chat-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-view / inline-size; }

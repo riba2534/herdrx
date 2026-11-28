@@ -1,4 +1,4 @@
-// 对话视图的文件预览：宽屏是对话右侧的面板，对话照常能看能发；手机上铺满对话视图，
+// 对话视图的文件预览：宽屏是对话右侧的面板，对话照常能看能发；手机上和放不下两栏时铺满对话视图，
 // 返回手势、Esc 和关闭按钮都能关。只读；内容只在这里的 state 里，不进离线副本。
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
@@ -202,6 +202,16 @@ export const FilePreview = memo(function FilePreview({ hostID, target, cwd, comp
     previous.current = opener()
     ref.current?.focus({ preventScroll: true })
   }, [target.seq])
+  // 拖窄改成盖住对话时，焦点留在已经 inert 的对话里（或在 body 上）就收不到 Esc：挪进面板，关闭时还回去。
+  useLayoutEffect(() => {
+    if (!compact) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body) {
+      if (!active.closest('[inert]')) return
+      previous.current = active
+    }
+    ref.current?.focus({ preventScroll: true })
+  }, [compact])
   useEffect(() => () => {
     // 焦点已经回到对话里（比如接着打字）时不抢。
     const active = document.activeElement

@@ -1446,7 +1446,7 @@ describe('file preview', () => {
   const records = [text('u1', 'user', '说明写在哪'), text('a1', 'assistant', '写在 `docs/a.md` 里。')]
 
   /** 会话记录和文件各回各的；点开回复里的引用，等内容出来。 */
-  async function openPreview(overrides: Record<string, unknown> = {}) {
+  async function openPreview(overrides: Record<string, unknown> = {}, beforeOpen = () => {}) {
     transcriptServer((url) => url.endsWith('/file') ? { supported: true, path: '/srv/proj/docs/a.md', size: content.length, content }
       : url.includes('/transcript') ? boundPage(records, { binding: 'verified', session: 'cand-1' })
       : { supported: false, reason: 'internal_error', messages: [] })
@@ -1454,9 +1454,26 @@ describe('file preview', () => {
     const client = createClient()
     const call = vi.mocked(client.call).mockResolvedValue({})
     render(<ChatView {...props({ client, pane, ...overrides })}/>)
-    fireEvent.click(await screen.findByRole('button', { name: '预览 a.md' }))
+    const reference = await screen.findByRole('button', { name: '预览 a.md' })
+    beforeOpen()
+    fireEvent.click(reference)
     await screen.findByText('预览里的正文')
     return { read, call }
+  }
+
+  /** 拖动窗口的替身：返回的函数把对话视图量到的宽度换掉，再触发一次 ResizeObserver。 */
+  function resizableView() {
+    const callbacks = new Set<() => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) { callbacks.add(callback) }
+      observe() {}
+      unobserve() {}
+      disconnect() { callbacks.delete(this.callback) }
+    })
+    return (width: number) => {
+      Object.defineProperty(screen.getByRole('region', { name: '对话视图' }), 'clientWidth', { configurable: true, get: () => width })
+      act(() => { for (const callback of callbacks) callback() })
+    }
   }
 
   afterEach(() => window.history.replaceState(null, '', '/'))
@@ -1491,6 +1508,43 @@ describe('file preview', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '文件预览' })).toBeNull())
     expect(document.querySelector('.chat-main')).not.toHaveAttribute('inert')
     expect(document.querySelector('.chat-head')).not.toHaveAttribute('inert')
+  })
+
+  it('covers the chat when the view is too narrow for the chat beside the panel, and turns back into a panel once widened', async () => {
+    const resize = resizableView()
+    const { read } = await openPreview({}, () => resize(700))
+    const dialog = screen.getByRole('dialog', { name: '文件预览' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveFocus()
+    expect(document.querySelector('.chat-main')).toHaveAttribute('inert')
+    expect(document.querySelector('.chat-head')).toHaveAttribute('inert')
+    const entry = window.history.state
+    const depth = window.history.length
+    resize(701)
+    // 还是同一个面板：没重读文件，焦点没动，压的那条历史记录还在。
+    expect(screen.getByRole('region', { name: '文件预览' })).toBe(dialog)
+    expect(dialog).not.toHaveAttribute('aria-modal')
+    expect(dialog).toHaveFocus()
+    expect(document.querySelector('.chat-main')).not.toHaveAttribute('inert')
+    expect(document.querySelector('.chat-head')).not.toHaveAttribute('inert')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(window.history.state).toEqual(entry)
+    expect(window.history.length).toBe(depth)
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByRole('region', { name: '文件预览' })).toBeNull())
+  })
+
+  it('moves focus out of the covered input into the preview when narrowed, and gives it back on close', async () => {
+    const resize = resizableView()
+    await openPreview({}, () => resize(1000))
+    const input = screen.getByRole('textbox', { name: '对话输入内容' })
+    act(() => input.focus())
+    resize(700)
+    const dialog = screen.getByRole('dialog', { name: '文件预览' })
+    expect(dialog).toHaveFocus()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '文件预览' })).toBeNull())
+    await waitFor(() => expect(input).toHaveFocus())
   })
 
   it('takes Esc inside the panel for itself instead of interrupting the turn', async () => {

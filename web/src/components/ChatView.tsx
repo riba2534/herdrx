@@ -45,6 +45,9 @@ export type ChatViewProps = {
   readOnly?: boolean
 }
 
+// 对话视图不超过这个宽度就放不下约 360px 的对话加 320px 的预览栏；取正文列改窄版式的容器断点（ChatView.css）。
+const PREVIEW_COVER_WIDTH = 700
+
 /**
  * Chat 视图。
  *
@@ -189,6 +192,18 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   const preview = useFilePreview()
   // 值保持稳定，流式输出时 ChatMarkdown 不跟着重渲染。
   const fileRefs = useMemo(() => ({ cwd: pane.cwd, open: preview.open }), [pane.cwd, preview.open])
+  const viewRef = useRef<HTMLElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  // 量整个对话视图，宽度不随预览开合变；隐藏时量到 0，留着上次的结果。
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const measure = () => { if (view.clientWidth > 0) setNarrow(view.clientWidth <= PREVIEW_COVER_WIDTH) }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(view)
+    return () => observer?.disconnect()
+  }, [])
   // 先记下哪些助手记录是加载之后新到的（只有它们播淡入），再渲染；同一份输入重复观察不改变结果。
   arrivals.observe(state.session, state.status, state.messages, performance.now())
 
@@ -322,9 +337,10 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     return items
   }
 
-  // 手机上预览铺满对话视图，盖住的标题栏和对话不能再聚焦。
-  const modalPreview = compact && preview.target !== null
-  return <section className="chat-view" data-variant="console" role="region" aria-label="对话视图">
+  // 手机上、或放不下对话加预览栏时，预览铺满对话视图，盖住的标题栏和对话不能再聚焦。
+  const coverPreview = compact || narrow
+  const modalPreview = coverPreview && preview.target !== null
+  return <section ref={viewRef} className="chat-view" data-variant="console" role="region" aria-label="对话视图">
     {renderHeader && <div className="chat-head" inert={readOnly || modalPreview}>{renderHeader(headerItems())}</div>}
     <div className="chat-body">
       <div className="chat-main" inert={modalPreview}>
@@ -453,7 +469,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
           </div>
         </div>
       </div>
-      {preview.target && <FilePreview hostID={hostID} target={preview.target} cwd={pane.cwd} compact={compact} knownPaths={knownPaths} onClose={preview.close}/>}
+      {preview.target && <FilePreview hostID={hostID} target={preview.target} cwd={pane.cwd} compact={coverPreview} knownPaths={knownPaths} onClose={preview.close}/>}
     </div>
   </section>
 }
