@@ -18,6 +18,9 @@ import (
 //   - 底部弹着选择对话框（权限、计划确认、提问、信任目录）时拒绝：文字会被当成选项。
 //   - Claude 输入框里有电脑上打了没发的字时拒绝，除非用户确认 force：两段会拼在一起发出。
 //
+// now 用 Ctrl+Enter 提交：Claude 忙时这条连同已排队的消息立即发出，不等下一个工具回合；
+// 正文可以为空，只把已排队的发出去。
+//
 // client_msg_id 在 10 分钟内（每用户 + 主机 + pane）只发一次：已送达的重复请求直接确认，
 // 已开始打字但结果不确定的重复请求如实告知，绝不自动重放。读屏失败、被拒绝或确定没送进去
 // 的请求不记账，同一个 id 可以再试。
@@ -141,6 +144,7 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		Submit      bool   `json:"submit"`
 		ClientMsgID string `json:"client_msg_id"`
 		Force       bool   `json:"force"`
+		Now         bool   `json:"now"`
 	}
 	if err := decodeJSON(request, &input); err != nil {
 		writeError(writer, http.StatusBadRequest, "invalid_request", "发送内容无效，请检查后重试")
@@ -270,13 +274,18 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		}
 	}
 	if input.Submit {
-		if _, err := endpoint.Call(sendCtx, "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}); err != nil {
+		method, params := "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}
+		if input.Now {
+			// 带修饰键的回车走 send_keys，由 Herdr 按 pane 协商的键盘协议编码。
+			method, params = "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"ctrl+enter"}}
+		}
+		if _, err := endpoint.Call(sendCtx, method, params); err != nil {
 			outcome = promptUnknown
 			writeError(writer, http.StatusBadGateway, "delivery_unknown", "正文已送入终端，但提交回车未确认。请先查看终端再决定是否重发")
 			return
 		}
 	}
 	outcome = promptSent
-	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force})
+	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force, "now": input.Now})
 	writeJSON(writer, http.StatusOK, map[string]any{"delivered": "sent"})
 }

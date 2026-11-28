@@ -251,6 +251,27 @@ func TestClaudeIdleAndWorkingScreensAreNotDialogs(t *testing.T) {
 	}
 }
 
+// 忙时排着队：spinner 上方是排队的消息和「Queued · ctrl+enter to send now」，输入框里是反显首字加灰字的
+// 占位，发送照常放行。照 2.1.326 的排法从 working-3 改出。
+func TestClaudeQueuedScreenIsNotADialogOrDraft(t *testing.T) {
+	text := fixture(t, "working-3")
+	spinner := "\n\x1b[0m\x1b[38;2;215;119;87m* Wibblin"
+	queued := "\n\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ run the tests next\x1b[0m\x1b[48;2;55;55;55m   \x1b[0m" +
+		"\n\x1b[0m\x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m\n"
+	input := "❯ \x1b[0m\x1b[7m \x1b[0m"
+	if !strings.Contains(text, spinner) || !strings.Contains(text, input) {
+		t.Fatal("fixture changed")
+	}
+	text = strings.Replace(text, spinner, queued+spinner, 1)
+	text = strings.Replace(text, input, "❯ \x1b[0m\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages\x1b[0m", 1)
+	if dialog := ParseDialog(text); dialog != nil {
+		t.Fatalf("dialog=%+v", dialog)
+	}
+	if LooksLikeDialog(text) || HasDraft(text) || !HasInputBox(text) {
+		t.Fatal("a queued screen was flagged")
+	}
+}
+
 // 光标的位置决定能不能把文字直接送进对话框：只有提问框的自由输入项与计划的反馈项可以。
 // 光标移动不改变指纹。
 func TestClaudeDialogFreeTextFollowsTheCursor(t *testing.T) {
