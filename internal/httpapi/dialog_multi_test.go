@@ -25,6 +25,9 @@ type multiTUI struct {
 	cursor  int // 第几行，同 multiCursor
 	after   string
 	left    string // 怎么离开的：action 或 chat
+	// pages 大于 0 时标签行上有这么多道一字不差的题（带 ANSI 高亮第 page 道），动作行上回车翻到下一道，
+	// 最后一道才离开。
+	pages, page int
 }
 
 func newMultiTUI(action string, checked ...int) *multiTUI {
@@ -54,6 +57,8 @@ func (m *multiTUI) press(keys []string, text string) string {
 			m.cursor--
 		case key == "Down":
 			m.cursor = min(m.cursor+1, free+2)
+		case key == "Enter" && m.cursor == free+1 && m.page+1 < m.pages:
+			m.page, m.checked, m.free, m.cursor = m.page+1, map[int]bool{}, "", 1
 		case key == "Enter" && m.cursor == free+1:
 			m.left = "action"
 		case key == "Enter" && m.cursor == free+2:
@@ -89,7 +94,19 @@ func (m *multiTUI) screen() string {
 		}
 		return prefix + strconv.Itoa(index) + ". " + box + " " + label
 	}
-	rows := []string{promptRule, "←  ☐ 检查项  ✔ Submit  →", "", "这次要跑哪些检查？", ""}
+	tabs := "←  ☐ 检查项  ✔ Submit  →"
+	if m.pages > 0 {
+		tabs = "← "
+		for page := range m.pages {
+			if page == m.page {
+				tabs += "\x1b[48;2;177;185;249m ☐ 检查项 \x1b[0m"
+			} else {
+				tabs += " ☐ 检查项 "
+			}
+		}
+		tabs += " ✔ Submit  →"
+	}
+	rows := []string{promptRule, tabs, "", "这次要跑哪些检查？", ""}
 	for i, label := range m.labels {
 		rows = append(rows, row(i+1, label), "         "+label+" 的说明")
 	}
@@ -157,6 +174,25 @@ func TestMultiAnswerTogglesWithDigitsAndAdvances(t *testing.T) {
 				t.Fatal("nothing was meant to be typed")
 			}
 		})
+	}
+}
+
+// 相邻两题一字不差：按「Next」后标签行的高亮挪到下一题，指纹跟着变，算翻过去了。
+func TestMultiAnswerAdvancesToAnIdenticalNextPage(t *testing.T) {
+	tui := newMultiTUI("Next")
+	tui.pages = 2
+	f := newMultiFixture(t, tui)
+	first := f.dialog(t)["fingerprint"]
+	if result := f.multi(t, f.multiBody(t, []int{1}, "", "advance"), 200); result["ok"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.locked(func() {
+		if tui.page != 1 || tui.left != "" || tui.checked[1] {
+			t.Fatalf("tui=%+v", tui)
+		}
+	})
+	if second := f.dialog(t)["fingerprint"]; second == first {
+		t.Fatalf("both pages have fingerprint %v", first)
 	}
 }
 

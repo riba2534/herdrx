@@ -34,6 +34,7 @@ export function MultiQuestionCard({ dialog, action, questions, session, collapse
   const title = view.title || '终端在等你回答'
   const page = questions.length > 1 && position >= 0 ? `第 ${position + 1}/${questions.length} 题` : ''
   const screen: Picks = { checked: dialog.checked || [], text: dialog.free_text || '' }
+  // 服务端的指纹含标签行里高亮的是第几题：相邻两题一字不差时草稿也不会串到下一题。
   const draftKey = `${draftScope}:${dialog.fingerprint}`
   const [, setVersion] = useState(0)
   const [refreshed, setRefreshed] = useState(false)

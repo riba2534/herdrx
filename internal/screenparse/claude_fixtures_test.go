@@ -443,8 +443,9 @@ func TestClaudeMultiSelectQuestion(t *testing.T) {
 			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
 				t.Fatal("the send guard disagrees with the parser")
 			}
+			// 纯文本认不出高亮的是第几题，指纹里少这一项（见 TestMultiSelectFingerprintFollowsTheHighlightedTab）。
 			plain := ParseDialog(Plain(text))
-			if plain == nil || plain.Fingerprint != dialog.Fingerprint || !slices.Equal(plain.Checked, dialog.Checked) || plain.FreeInput != dialog.FreeInput || *plain.Action != *dialog.Action || plain.Header != "" {
+			if plain == nil || plain.Fingerprint == dialog.Fingerprint || !slices.Equal(plain.Checked, dialog.Checked) || plain.FreeInput != dialog.FreeInput || *plain.Action != *dialog.Action || plain.Header != "" {
 				t.Fatalf("plain text parsed differently: %+v", plain)
 			}
 			fingerprints[tc.name] = dialog.Fingerprint
@@ -479,6 +480,33 @@ func TestClaudeMultiSelectQuestion(t *testing.T) {
 		if strings.Contains(string(encoded), `"`+field+`"`) {
 			t.Fatalf("a single-select question must omit %s: %s", field, encoded)
 		}
+	}
+}
+
+// 相邻两题题目和选项一字不差时，标签行里高亮的是第几题让指纹不同：翻到下一题要认得出来。
+func TestMultiSelectFingerprintFollowsTheHighlightedTab(t *testing.T) {
+	const highlight, reset = "\x1b[38;2;0;0;0m\x1b[48;2;177;185;249m", "\x1b[0m"
+	lines := strings.Split(fixture(t, "question-multiselect-second"), "\n")
+	tabs := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "✔ Submit  →") })
+	if tabs < 0 {
+		t.Fatal("tab line not on the screen")
+	}
+	page := func(line string) *Dialog {
+		edited := slices.Clone(lines)
+		edited[tabs] = line
+		return ParseDialog(strings.Join(edited, "\n"))
+	}
+	first := page("← " + highlight + " ☐ 平台 " + reset + " ☐ 平台  ✔ Submit  →")
+	second := page("←  ☒ 平台 " + highlight + " ☐ 平台 " + reset + " ✔ Submit  →")
+	if first == nil || second == nil || first.Action == nil || second.Action == nil || first.Header != "平台" || second.Header != "平台" {
+		t.Fatalf("first=%+v second=%+v", first, second)
+	}
+	if !reflect.DeepEqual(first.Lines, []string{"←  ☐ 平台  ☐ 平台  ✔ Submit  →"}) || first.Title != second.Title || first.Fingerprint == second.Fingerprint {
+		t.Fatalf("pages share a fingerprint: first=%+v second=%+v", first, second)
+	}
+	// 同一页里移动光标、勾选不换指纹。
+	if again := page("← " + highlight + " ☐ 平台 " + reset + " ☒ 平台  ✔ Submit  →"); again == nil || again.Fingerprint != first.Fingerprint {
+		t.Fatalf("again=%+v", again)
 	}
 }
 

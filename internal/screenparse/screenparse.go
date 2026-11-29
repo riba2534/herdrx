@@ -230,7 +230,11 @@ func ParseDialog(ansi string) *Dialog {
 			dialog.pinPlan(region)
 		}
 		if dialog != nil && dialog.Kind == KindQuestion {
-			dialog.Header = lines.questionHeader(len(region), dialog.Lines)
+			var tab int
+			dialog.Header, tab = lines.questionHeader(len(region), dialog.Lines)
+			if dialog.Action != nil && tab >= 0 {
+				dialog.pinTab(tab)
+			}
 		}
 		return dialog
 	}
@@ -284,30 +288,50 @@ func screenLines(ansi string) screenView {
 // tabLine：提问框顶上的标签行，多题时是 `←  ☒ 测试框架  ☐ 类型注解  ✔ Submit  →`，单题时只有 `☐ 输出格式`。
 var tabLine = regexp.MustCompile(`^(?:←\s*)?[☐☒✔]\s`)
 
-// questionHeader 取标签行里带背景色的那一项作为这一题的 header：从选项区往上找第一行属于说明
-// 的标签行。高亮的是“✔ Submit”、或画面没有颜色（纯文本）时为空。
-func (lines screenView) questionHeader(end int, context []string) string {
+// questionHeader 取标签行里带背景色的那一项作为这一题的 header，tab 是这一项在标签行里排第几（从 0 起）：
+// 从选项区往上找第一行属于说明的标签行。高亮的是“✔ Submit”、或画面没有颜色（纯文本）时 header 为空；
+// 认不出高亮时 tab 为 -1。
+func (lines screenView) questionHeader(end int, context []string) (header string, tab int) {
 	for i := end - 1; i >= 0; i-- {
 		text := strings.TrimSpace(lines.plain[i])
 		if !tabLine.MatchString(text) || !slices.Contains(context, text) {
 			continue
 		}
 		runs, _ := styleRuns(lines.raw[i], sgrState{})
-		var highlighted strings.Builder
+		var before, highlighted strings.Builder
 		for _, run := range runs {
 			if run.background {
 				highlighted.WriteString(run.text)
-			} else if highlighted.Len() > 0 {
+				continue
+			}
+			if highlighted.Len() > 0 {
 				break
 			}
+			before.WriteString(run.text)
 		}
-		header := strings.TrimSpace(highlighted.String())
+		header = strings.TrimSpace(highlighted.String())
+		if header == "" {
+			return "", -1
+		}
+		for _, r := range before.String() {
+			if strings.ContainsRune("☐☒✔", r) {
+				tab++
+			}
+		}
 		if !strings.HasPrefix(header, "☐") && !strings.HasPrefix(header, "☒") {
-			return ""
+			return "", tab
 		}
-		return strings.TrimSpace(strings.TrimLeft(header, "☐☒"))
+		return strings.TrimSpace(strings.TrimLeft(header, "☐☒")), tab
 	}
-	return ""
+	return "", -1
+}
+
+// pinTab 让多选题的指纹也覆盖标签行里高亮的是第几题：相邻两题的题目和选项可能一字不差，翻页前后
+// 指纹不变，作答就会以为没翻过去。只有带 ANSI 的画面认得出高亮。
+func (d *Dialog) pinTab(tab int) {
+	hash := sha256.New()
+	hash.Write([]byte(d.Fingerprint + "\x00t" + strconv.Itoa(tab)))
+	d.Fingerprint = hex.EncodeToString(hash.Sum(nil))[:16]
 }
 
 // wholeLineDim：一行里所有可见字符都是 dim（Claude 底部状态行的画法）。
@@ -641,7 +665,7 @@ func parseMultiQuestion(lines []string) *Dialog {
 		}
 	}
 	// 指纹不含勾选、自由项里的字和光标：终端里勾一下不换掉卡片，由作答前的状态核对挡住。标签行里
-	// 这一题答过后 ☐ 变成 ☒，统一成一个符号。
+	// 这一题答过后 ☐ 变成 ☒，统一成一个符号；高亮的是第几题由 ParseDialog 补进指纹（见 pinTab）。
 	unify := strings.NewReplacer("☒", "☐")
 	hash := sha256.New()
 	hash.Write([]byte(unify.Replace(dialog.Title)))
