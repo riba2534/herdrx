@@ -172,8 +172,35 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 }
 
 func TestSSHCommandIsOneQuotedWord(t *testing.T) {
-	inner, ok := strings.CutPrefix(SSHCommand, "python3 -B -c '")
+	inner, ok := strings.CutPrefix(SSHCommand, "python3 -I -B -c '")
 	if !ok || !strings.HasSuffix(inner, "'") || strings.ContainsAny(strings.TrimSuffix(inner, "'"), "'$`\\") {
 		t.Fatal("the base64 command carries shell syntax")
+	}
+}
+
+// The reader runs in the remote home with the user's environment. Neither a
+// module there nor PYTHONPATH may replace the standard library it imports.
+func TestPythonReaderIgnoresPlantedModules(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	home := tree(t)
+	for _, name := range []string{"base64.py", "json.py", "codecs.py"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("raise SystemExit(42)\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := exec.Command("/bin/sh", "-c", SSHCommand)
+	command.Dir = home
+	command.Env = append(os.Environ(), "PYTHONPATH="+home)
+	command.Stdin = strings.NewReader(`{"path":"~/notes.md"}`)
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("python reader: %v", err)
+	}
+	reply, ok := dirlist.Unframe(output)
+	var file File
+	if !ok || json.Unmarshal(reply, &file) != nil || file.Content != notes {
+		t.Fatalf("reply %q", output)
 	}
 }

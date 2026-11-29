@@ -351,6 +351,9 @@ sys.stdout.write("\x1eherdrx-reply\x1e" + json.dumps(listing()) + "\x1eherdrx-en
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.
 // Base64 has no quote or shell syntax, so one pair of single quotes is enough.
-// -B: no bytecode cache, which Apple's python3 writes under the user's ~/Library.
-var SSHCommand = "python3 -B -c 'import base64;exec(base64.b64decode(\"" +
+// -I: isolated, so a json.py or base64.py in the remote home (the working
+// directory), PYTHONPATH and user site-packages cannot stand in for the
+// standard library. -B: no bytecode cache, which Apple's python3 writes under
+// the user's ~/Library.
+var SSHCommand = "python3 -I -B -c 'import base64;exec(base64.b64decode(\"" +
 	base64.StdEncoding.EncodeToString([]byte(pythonReader)) + "\").decode())'"

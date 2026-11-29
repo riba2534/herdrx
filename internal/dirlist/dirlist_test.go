@@ -136,7 +136,7 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 }
 
 func TestSSHCommandIsOneQuotedWord(t *testing.T) {
-	inner, ok := strings.CutPrefix(SSHCommand, "python3 -B -c '")
+	inner, ok := strings.CutPrefix(SSHCommand, "python3 -I -B -c '")
 	if !ok || !strings.HasSuffix(inner, "'") || strings.ContainsAny(strings.TrimSuffix(inner, "'"), "'$`\\") {
 		t.Fatal("the base64 command carries shell syntax")
 	}
@@ -157,6 +157,34 @@ func TestUnframeSkipsWhatTheShellPrinted(t *testing.T) {
 	for _, output := range []string{reply, ReplyBegin + reply, reply + ReplyEnd, ReplyEnd + reply + ReplyBegin} {
 		if got, ok := Unframe([]byte(output)); ok {
 			t.Fatalf("%q: framed %q", output, got)
+		}
+	}
+}
+
+// The reader runs in the remote home with the user's environment. Neither a
+// module there nor PYTHONPATH may replace the standard library it imports.
+func TestPythonReaderIgnoresPlantedModules(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	home := tree(t)
+	planted := t.TempDir()
+	for _, name := range []string{"base64.py", "json.py"} {
+		if err := os.WriteFile(filepath.Join(planted, name), []byte("raise SystemExit(42)\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{home, planted} {
+		command := exec.Command("/bin/sh", "-c", SSHCommand)
+		command.Dir = dir
+		command.Env = append(os.Environ(), "PYTHONPATH="+planted)
+		command.Stdin = strings.NewReader(`{"path":"~"}`)
+		output, err := command.Output()
+		if err != nil {
+			t.Fatalf("in %s: %v", dir, err)
+		}
+		if _, ok := Unframe(output); !ok {
+			t.Fatalf("in %s: %q", dir, output)
 		}
 	}
 }
