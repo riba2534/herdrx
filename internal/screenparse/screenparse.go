@@ -532,27 +532,35 @@ func parseNumbered(lines []string, requireEdge bool) *Dialog {
 // optionDetails 检查 option 下方这些行都属于它，并取出说明。属于它的是说明行（缩进比编号所在列
 // 更深）或折行的续行（缩进可以与编号列对齐，但上一行几乎占满画面宽度）；缩进不够又不像折行时
 // 无法确定，返回 false。选项文字的续行不算说明，说明的续行接回同一行，多行说明用换行连接。
-// 说明是单独一段文字，从第一行起就另起一行：按词折行只在说明内部的行之间判断。
+// 说明是单独一段文字，从第一行起就另起一行：按词折行只在说明内部的行之间判断，而且 Ink 折出来的
+// 续行和上一行对齐在同一列，缩进不同或不够深的行都不是它的续行。
 func optionDetails(option string, lines []string, numberColumn, width int) (string, bool) {
 	var parts []string
 	previous := option
 	for _, line := range lines {
 		filled := fillsWidth(previous, width)
 		text := strings.TrimSpace(line)
-		word := len(parts) > 0 && wordWrapped(previous, text, width)
+		deeper := indent(line) > numberColumn
+		word := len(parts) > 0 && deeper && indent(line) == indent(previous) && wordWrapped(previous, text, width)
 		previous = line
 		switch {
-		case !filled && !word && len(line)-len(strings.TrimLeft(line, " ")) <= numberColumn:
+		case !filled && !deeper:
 			return "", false
-		case !filled && !word:
-			parts = append(parts, text)
 		case filled && len(parts) > 0:
 			parts[len(parts)-1] = joinWrapped(parts[len(parts)-1], text)
+		case filled:
 		case word:
 			parts[len(parts)-1] += " " + text
+		default:
+			parts = append(parts, text)
 		}
 	}
 	return strings.Join(parts, "\n"), true
+}
+
+// indent 是一行开头的空格数。
+func indent(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " "))
 }
 
 // fillsWidth：一行几乎占满画面宽度（以最宽的一行为准，按列计），下一行是它的折行续行。
@@ -895,7 +903,7 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 	}
 
 	// 终端折行的长句接回一行：上一行几乎占满画面宽度（以最宽的一行为准，按列计），或者下一行的
-	// 第一个词接在上一行后面放不下时，下一行是它的续行。
+	// 第一个词接在上一行后面放不下、两行缩进又相同时（Ink 折出来的续行和上一行对齐），下一行是它的续行。
 	width := 0
 	for _, line := range lines {
 		width = max(width, cells(line))
@@ -910,7 +918,7 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 			continue
 		case previous != "" && fillsWidth(previous, width):
 			context[len(context)-1] = joinWrapped(context[len(context)-1], text)
-		case previous != "" && wordWrapped(previous, text, width):
+		case previous != "" && indent(line) == indent(previous) && wordWrapped(previous, text, width):
 			context[len(context)-1] += " " + text
 		default:
 			context = append(context, text)
