@@ -103,7 +103,7 @@ describe('TaskListPage', () => {
     expect(closed.getByText(/休眠时终端跟着关掉了/)).toHaveTextContent('开发机 · 休眠时终端跟着关掉了，会话记录还在，可以在新标签页恢复。')
     fireEvent.click(closed.getByRole('button', { name: '在新标签页恢复' }))
     expect(api.wake).toHaveBeenCalledWith('h1', 'w1:p7', { new_tab: true, retry: undefined })
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap8&mode=ui'))
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap8'))
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
   })
 
@@ -185,20 +185,20 @@ describe('TaskListPage', () => {
     expect(row('app').querySelector('small')?.textContent).toBe('构建机 · 发布')
   })
 
-  it('opens a session in Web UI, or its terminal in place, without changing the device preference', async () => {
+  it('opens a session, or its terminal, in the mode this device remembers, like a push notification', async () => {
+    // 偏好 Shell 的用户点进去仍是 Shell：链接里不带 mode，也不改设备上记的模式。
     localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
     resetWorkbenchModeForTest()
     await renderPage()
     fireEvent.click(row('修登录'))
-    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1&mode=ui')
+    expect(navigate).toHaveBeenCalledWith('/h/h1?pane=w1%3Ap1')
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
-
-    localStorage.removeItem(WORKBENCH_MODE_STORAGE_KEY)
-    resetWorkbenchModeForTest()
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
-    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&terminal=1&mode=ui')
-    expect(readWorkbenchMode()).toBe('ui')
+    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3&terminal=1')
+    fireEvent.click(row('整理文档'))
+    expect(navigate).toHaveBeenLastCalledWith('/h/h1?pane=w1%3Ap3')
+    expect(readWorkbenchMode()).toBe('shell')
   })
 
   it('renames and closes a session from its menu, closing only after confirmation', async () => {
