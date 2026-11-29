@@ -165,7 +165,7 @@ func List(request Request) Listing {
 		listing.Error = failure(err)
 		return listing
 	}
-	directory, err := os.Open(resolved)
+	directory, err := openDirectory(resolved)
 	if err != nil {
 		listing.Error = failure(err)
 		return listing
