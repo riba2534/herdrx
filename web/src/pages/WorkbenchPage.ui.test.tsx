@@ -65,7 +65,7 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; viewMode?: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
+  TerminalPane: (props: { pane: Pane; active: boolean; viewMode?: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; hibernation?: string; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-hibernation={props.hibernation} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
   ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode; readOnly?: boolean }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-read-only={props.readOnly ? 'true' : 'false'}>
@@ -568,6 +568,16 @@ describe('Web UI mode', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog', { name: '休眠此会话' })).getByRole('button', { name: '休眠' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Claude 正在工作，等这一轮结束后再休眠')
     expect(screen.queryByText(/会话已休眠/)).not.toBeInTheDocument()
+  })
+
+  it('tells the in-place terminal that its session is hibernating or waking, so it holds the input', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
+    const terminal = await screen.findByTestId('terminal-pane-p1')
+    expect(terminal).not.toHaveAttribute('data-hibernation')
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { panes: { p1: 'waking' }, modes: {}, closed: [] })))
+    expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-hibernation', 'waking')
   })
 
   it('leaves a hibernated session hibernated when its terminal is opened from the title bar or the menu', async () => {

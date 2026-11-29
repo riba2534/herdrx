@@ -250,10 +250,15 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
   overlayModeRef.current = overlayMode
   activeRef.current = active
   directInputRef.current = directInput
+  // 休眠或恢复进行中：Claude 正在退出，或 shell 刚收到恢复命令，这时打进去的字会落进 shell 或半启动的
+  // Claude。按键、粘贴和图片都不发，终端上说明稍等；服务端同样会拒绝。
+  const transitionNotice = hibernation === 'hibernating' ? '正在休眠，稍等几秒' : hibernation === 'waking' ? '正在恢复，稍等几秒' : ''
+  const transitionRef = useRef(transitionNotice)
+  transitionRef.current = transitionNotice
   const applyStdin = () => {
     const terminal = termRef.current
     if (!terminal) return
-    terminal.options.disableStdin = inputBlockedRef.current || !directInputRef.current || overlayModeRef.current
+    terminal.options.disableStdin = inputBlockedRef.current || !directInputRef.current || overlayModeRef.current || Boolean(transitionRef.current)
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -373,7 +378,7 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
   transformInputRef.current = transformInput
   const requestInputRef = useRef<(data: string) => void>(() => {})
   requestInputRef.current = (data: string) => {
-    if (inputBlockedRef.current) return
+    if (inputBlockedRef.current || transitionRef.current) return
     if (historyRef.current.active) returnToLiveRef.current()
     revealCursorRef.current()
     if (streamRef.current == null) {
@@ -394,6 +399,7 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
   sendKeyRef.current = (key: string) => {
     // 按实际按键描述（`shift+enter` → `Shift+Enter`），键栏也会经这里发其他组合键。
     const label = key.split('+').map((part) => part.length <= 1 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)).join('+')
+    if (transitionRef.current) return
     if (inputBlockedRef.current || streamRef.current == null) {
       setHistoryError(`终端未连接，${label} 未发送，请重连后重试`)
       return
@@ -535,6 +541,10 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
 
   uploadImagesRef.current = (files: File[]) => {
     if (!files.length) return
+    if (transitionRef.current) {
+      setImageFeedback({ message: `${transitionRef.current}后再粘贴图片。`, failed: true, files })
+      return
+    }
     if (historyRef.current.active) returnToLiveRef.current()
     // Serialize paste gestures so slow uploads cannot reverse attachment order.
     imageQueueRef.current = imageQueueRef.current.then(async () => {
@@ -987,6 +997,8 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
     if (helper instanceof HTMLTextAreaElement) helper.blur()
   }, [overlayMode, connectionEpoch, streamGeneration])
 
+  useEffect(() => { applyStdin() }, [transitionNotice])
+
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
@@ -1255,7 +1267,7 @@ export function TerminalPane({ compact = false, controlsOpen, onControlsOpenChan
       {/* 放在角标菜单之前：菜单打开时盖住提示，而不是被提示遮住。 */}
       {sizingNotice && <div className="image-paste-feedback" role="status" aria-label="尺寸提示"><span>{sizingNotice}</span><button aria-label="关闭尺寸提示" onClick={() => setSizingNotice('')}><X size={14}/></button></div>}
       {displayMenu}
-      {!streamFailed && status !== '可输入' && <div className="terminal-pending" role="status">{status}</div>}
+      {!streamFailed && (transitionNotice || status !== '可输入') && <div className="terminal-pending" role="status">{transitionNotice || status}</div>}
       {streamFailed && <div className="terminal-connection-feedback" role="alert" aria-label="终端连接错误"><span>{status}</span><Button className="button-primary" onClick={() => setStreamGeneration((value) => value + 1)}>重连终端</Button></div>}
       {historyError && <div className="image-paste-feedback image-paste-error" role="alert"><span>{historyError}</span><button aria-label="关闭终端提示" onClick={() => setHistoryError('')}><X size={14}/></button></div>}
       <Input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden aria-label="选择图片" onChange={(event) => { uploadImagesRef.current(Array.from(event.target.files || [])); event.target.value = ''; if (directInputRef.current) termRef.current?.focus() }}/>

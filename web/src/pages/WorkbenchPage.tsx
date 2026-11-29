@@ -1373,6 +1373,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     client={client}
     hostID={hostID}
     pane={uiTerminalPane}
+    hibernation={paneHibernation(hibernation, selectedPane.pane_id)}
     onContextMenu={(event) => openContextMenu(event, { kind: 'pane', pane: uiTerminalPane })}
     title={paneTitle(selectedPane)}
     connectionEpoch={connectionEpoch}
