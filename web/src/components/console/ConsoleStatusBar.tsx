@@ -80,6 +80,8 @@ export type ConsoleStatusBarProps = {
   onSendNow: () => Promise<void>
   /** 给了就在有排队、没被锁住时填入立即发送，供输入框空着时的 Ctrl/Cmd+Enter 调用。 */
   sendQueuedRef?: RefObject<(() => void) | null>
+  /** 这个 pane 是否选中：Shell 分屏时几个状态栏同时在，只有选中的那个接 Esc。不传时算选中。 */
+  selected?: boolean
 }
 
 /**
@@ -89,7 +91,7 @@ export type ConsoleStatusBarProps = {
  * 数字全部来自读屏，不在本地计时。空闲时根节点 `data-state="idle"`，
  * 只剩模式胶囊，调用方可以把它停到输入区的工具行里。
  */
-export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMode, onSendNow, sendQueuedRef }: ConsoleStatusBarProps) {
+export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMode, onSendNow, sendQueuedRef, selected = true }: ConsoleStatusBarProps) {
   const active = working || Boolean(live.spinner)
   // 读屏偶尔有一帧没有 spinner（重绘中）：工作中保留上一次读到的内容。
   const [spinner, setHeld] = useState<ConsoleSpinner | null>(live.spinner)
@@ -118,15 +120,16 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
   const cycle = useAction(onCycleMode, '切换模式没有完成，请到终端里按 Shift+Tab')
   const send = useAction(onSendNow, '立即发送没有完成，请到终端里按 Ctrl+Enter')
   const error = interrupt.error || cycle.error || send.error
-  // Esc 中断这一轮：只在运行中、没有打开的弹窗、菜单和补全列表、焦点也不在有内容的输入框里时接管；
-  // 其余时候 Esc 照常关闭弹层或留给输入框，免得想收起东西时把 Claude 停了。
+  // Esc 中断这一轮：只在这个 pane 选中、运行中、没有打开的弹窗、菜单和补全列表、焦点也不在有内容的
+  // 输入框里时接管；其余时候 Esc 照常关闭弹层或留给输入框，免得想收起东西时把 Claude 停了，或者
+  // 分屏时停了旁边那个。输入法组字时的 Esc 是取消候选。
   const interruptRef = useRef(interrupt.trigger)
   interruptRef.current = interrupt.trigger
-  const escapable = active && !locked
+  const escapable = active && !locked && selected
   useEffect(() => {
     if (!escapable) return
     const keydown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
       if (document.querySelector(OPEN_LAYERS) || editingText(document.activeElement)) return
       event.preventDefault()

@@ -68,6 +68,31 @@ describe('ConsoleStatusBar', () => {
     expect(onInterrupt).toHaveBeenCalledTimes(1)
   })
 
+  it('interrupts only the selected pane with Esc when several status bars are up', async () => {
+    const left = vi.fn(noop)
+    const right = vi.fn(noop)
+    const bars = (selected: 'left' | 'right') => <>
+      <ConsoleStatusBar live={live()} working selected={selected === 'left'} onInterrupt={left} onCycleMode={noop} onSendNow={noop}/>
+      <ConsoleStatusBar live={live()} working selected={selected === 'right'} onInterrupt={right} onCycleMode={noop} onSendNow={noop}/>
+    </>
+    const view = render(bars('left'))
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect([left.mock.calls.length, right.mock.calls.length]).toEqual([1, 0])
+    view.rerender(bars('right'))
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect([left.mock.calls.length, right.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('leaves Esc to the input method while it is composing', async () => {
+    const onInterrupt = vi.fn(noop)
+    render(<ConsoleStatusBar live={live()} working onInterrupt={onInterrupt} onCycleMode={noop} onSendNow={noop}/>)
+    fireEvent.keyDown(document.body, { key: 'Escape', keyCode: 229 })
+    fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true })
+    expect(onInterrupt).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape', keyCode: 27 }) })
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves Esc to a focused input with a draft, and to open overlays and completion lists', async () => {
     const onInterrupt = vi.fn(noop)
     render(<><textarea aria-label="对话输入内容"/><input aria-label="搜索"/><ConsoleStatusBar live={live()} working onInterrupt={onInterrupt} onCycleMode={noop} onSendNow={noop}/></>)

@@ -1475,6 +1475,24 @@ describe('TerminalPane chat view', () => {
     expect(terminalHarness.last?.options.disableStdin).toBe(false)
   })
 
+  it('lets Esc interrupt Claude only in the selected pane of a split', async () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    const call = vi.spyOn(client, 'call').mockResolvedValue({})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ supported: true, agent: 'claude', candidates: [], messages: [] }), { status: 200 })))
+    const pane: Pane = { ...mockPane, agent: 'claude', agent_status: 'working' }
+    const props = { client, hostID: 'hst_test', pane, connectionEpoch: 1, connected: true, onFocus: () => {}, onViewModeChange: () => {}, theme: {}, enhancedContrast: false, viewMode: 'chat' as const }
+    const escapes = () => call.mock.calls.filter(([method, params]) => method === 'pane.send_keys' && JSON.stringify(params).includes('esc'))
+    const { rerender } = render(<TerminalPane {...props} active={false}/>)
+    expect(await screen.findByRole('button', { name: '中断' })).toBeInTheDocument()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(escapes()).toHaveLength(0)
+    rerender(<TerminalPane {...props} active/>)
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    await waitFor(() => expect(escapes()).toHaveLength(1))
+  })
+
   it('exposes one role=switch toggle in the pane header and switches without reopening the stream', async () => {
     const client = new WorkbenchClient('hst_test')
     const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)

@@ -43,14 +43,15 @@ export function ReviewCard({ dialog, session, collapsed, onCollapsedChange }: Ca
   ])
   const pairs = reviewAnswers(dialog)
   const { notes, missing, unanswered } = reviewNotes(dialog)
-  useDigitShortcuts(!collapsed && !session.busy, items.map(({ option }) => option.index), (index) => void session.answer(index))
+  // 有题没答时不开数字键、不显示编号：只能看过提示后点按钮提交。
+  useDigitShortcuts(!collapsed && !session.busy && !unanswered, items.map(({ option }) => option.index), (index) => void session.answer(index))
   return <InteractionCardShell
     label="确认你的回答"
     collapsed={collapsed}
     onCollapsedChange={onCollapsedChange}
     barTitle={unanswered ? 'Claude 在等你确认回答，还有题没答' : 'Claude 在等你确认回答'}
     header={<><span className={`console-chip${unanswered ? ' console-chip-warning' : ''}`}><ListChecks size={13} aria-hidden="true"/>确认回答</span><span className="console-card-title">{unanswered ? '还有题没答，仍要提交吗？' : '提交这些回答吗？'}</span></>}
-    pinned={<ChoiceButtons items={items} session={session} numbered/>}
+    pinned={<ChoiceButtons items={items} session={session} numbered={!unanswered}/>}
     footer={<CardStatus session={session}/>}
   >
     {unanswered && <div className="console-review-warning" role="alert">

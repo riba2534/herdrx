@@ -373,6 +373,45 @@ describe('InteractionPanel', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('does not submit an incomplete review with a number key, only with the button', async () => {
+    shown = reviewUnanswered
+    mount({ records: ask() })
+    await settle()
+    const submit = screen.getByRole('button', { name: /提交答案/ })
+    expect(submit.querySelector('.console-key')).toBeNull()
+    fireEvent.keyDown(document.body, { key: '1' })
+    await settle()
+    expect(answer).not.toHaveBeenCalled()
+    fireEvent.click(submit)
+    await settle()
+    expect(answer).toHaveBeenCalledWith('host', 'p1', 'fp-review-unanswered', 1)
+    // 都答过时数字键照常提交。
+    shown = review
+    await settle(RECEIPT_TIMEOUT_MS)
+    await settle(INTERACTION_POLL_MS)
+    expect(screen.getByRole('button', { name: /提交答案/ }).querySelector('.console-key')).not.toBeNull()
+    fireEvent.keyDown(document.body, { key: '1' })
+    await settle()
+    expect(answer).toHaveBeenLastCalledWith('host', 'p1', 'fp-review', 1)
+  })
+
+  it('answers number keys only on the selected pane when two panes show a card', async () => {
+    shown = q1
+    const panel = (paneID: string, selected: boolean) => <InteractionPanel hostID="host" pane={{ ...pane(), pane_id: paneID }} records={ask(`ask-${paneID}`)} live={EMPTY_CONSOLE_LIVE} onActiveChange={() => {}} selected={selected}/>
+    // 选中的左侧先挂上，没选中的右侧后挂上：旧做法是最后挂上的那张接键。
+    const view = render(<>{panel('left', true)}{panel('right', false)}</>)
+    await settle()
+    expect(screen.getAllByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })).toHaveLength(2)
+    fireEvent.keyDown(document.body, { key: '2' })
+    await settle()
+    expect(answer.mock.calls).toEqual([['host', 'left', 'fp-q1', 2]])
+    view.rerender(<>{panel('left', false)}{panel('right', true)}</>)
+    await settle(RECEIPT_TIMEOUT_MS)
+    fireEvent.keyDown(document.body, { key: '1' })
+    await settle()
+    expect(answer.mock.calls).toEqual([['host', 'left', 'fp-q1', 2], ['host', 'right', 'fp-q1', 1]])
+  })
+
   it('falls back to the generic dialog card for other dialogs', async () => {
     shown = permission
     const view = mount({ status: 'blocked' })

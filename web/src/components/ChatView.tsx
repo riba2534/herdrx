@@ -52,6 +52,8 @@ export type ChatViewProps = {
   hibernationMode?: ConsoleMode | null
   /** 断线期间只留阅读和滚动：标题栏、状态栏、卡片和输入框都不可操作。 */
   readOnly?: boolean
+  /** 这个 pane 是否选中：Shell 分屏时只有选中的 pane 接 Esc 和卡片的数字键。Web UI 一次只显示一个会话，不传时算选中。 */
+  selected?: boolean
 }
 
 // 对话视图不超过这个宽度就放不下约 360px 的对话加 320px 的预览栏；取正文列改窄版式的容器断点（ChatView.css）。
@@ -76,7 +78,7 @@ const PREVIEW_COVER_WIDTH = 700
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation, hibernationMode, readOnly }: ChatViewProps) {
+export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation, hibernationMode, readOnly, selected = true }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -468,7 +470,7 @@ export function ChatView({ hostID, pane, title, client, compact, connected, vari
         </div>}
         <div className="chat-compose" inert={readOnly}>
           <div className="chat-compose-column">
-            {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal} sendQueuedRef={sendQueuedRef}/>}
+            {pane.agent === 'claude' && <ConsoleControls hostID={hostID} pane={pane} client={client} records={state.messages} hibernation={hibernation} hibernationMode={hibernationMode} onActiveChange={setCardActive} openTerminal={openTerminal} sendQueuedRef={sendQueuedRef} selected={selected}/>}
             <ChatMediaComposer
               variant="chat"
               hostID={hostID}
