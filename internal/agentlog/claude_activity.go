@@ -1,13 +1,14 @@
 package agentlog
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"time"
 )
 
 const (
-	claudeCronLifetime = 7 * 24 * time.Hour // 循环任务 7 天后自动过期
+	claudeCronLifetime = 7 * 24 * time.Hour // 循环任务 7 天后自动过期；不知道何时触发的一次性任务也按它算
 	claudeWakeupMin    = time.Minute        // ScheduleWakeup 的延时被夹在 60–3600 秒
 	claudeWakeupMax    = time.Hour
 )
@@ -15,10 +16,17 @@ const (
 // 旧版 Claude 不写 origin，其他会话发来的消息只能靠这句前缀认。
 const claudePeerPrefix = "Another Claude session sent a message"
 
+// 协作与定时信号只出现在带这些字面的行里：其他会话的消息（origin 为 peer，或旧版的前缀）和几个工具的调用。
+// 其余的行占会话记录的绝大多数，不做 JSON 解析；还在等结果的调用另看 tool_result。
+var (
+	claudeActivityMarkers  = [][]byte{[]byte(`"peer"`), []byte(claudePeerPrefix), []byte("SendMessage"), []byte("CronCreate"), []byte("CronDelete"), []byte("ScheduleWakeup")}
+	claudeToolResultMarker = []byte(`"tool_result"`)
+)
+
 // CronCreate 的结果里没有 toolUseResult 时，从「Scheduled recurring job <id> (…)」里取任务 id。
 var claudeCronJob = regexp.MustCompile(`\bjob ([0-9a-f]{8})\b`)
 
-// ClaudeActivity 是从 Claude 会话记录里扫出的协作与定时信号：空闲休眠据此判断 Claude 退出后
+// ClaudeActivity 是从 Claude 会话记录里扫出的协作与定时信号：手动休眠前据此判断 Claude 退出后
 // 会不会收不到其他会话的消息、错过自己排的定时任务。逐行喂给 Scan，状态跨分块保留。
 // 不在工具结果正文里找协作标签：grep 输出、粘贴的日志里都可能出现同样的字样。
 type ClaudeActivity struct {
@@ -43,6 +51,9 @@ type claudeCall struct {
 
 // Scan 处理一行 JSONL；不认识的行直接忽略。
 func (a *ClaudeActivity) Scan(line []byte) {
+	if !a.relevant(line) {
+		return
+	}
 	record := parseJSONObject(string(line))
 	if record == nil {
 		return
@@ -77,8 +88,21 @@ func (a *ClaudeActivity) Scan(line []byte) {
 	}
 }
 
+// relevant：这一行可能带着协作或定时信号，值得解析。
+func (a *ClaudeActivity) relevant(line []byte) bool {
+	if len(a.calls) > 0 && bytes.Contains(line, claudeToolResultMarker) {
+		return true
+	}
+	for _, marker := range claudeActivityMarkers {
+		if bytes.Contains(line, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // Scheduled 报告 now 时会话里还有没触发的定时任务：没删掉的 CronCreate（循环任务未满 7 天，
-// 一次性任务没到点或时刻未知；没看到结果的也算），或还没到点的 ScheduleWakeup。
+// 一次性任务没到点，时刻未知时也按 7 天算；没看到结果的也算），或还没到点的 ScheduleWakeup。
 func (a *ClaudeActivity) Scheduled(now time.Time) bool {
 	if now.Before(a.wakeup) {
 		return true
@@ -97,10 +121,10 @@ func (a *ClaudeActivity) Scheduled(now time.Time) bool {
 }
 
 func (c claudeCron) pending(now time.Time) bool {
-	if c.recurring {
+	if c.recurring || c.next.IsZero() {
 		return now.Before(c.created.Add(claudeCronLifetime))
 	}
-	return c.next.IsZero() || now.Before(c.next)
+	return now.Before(c.next)
 }
 
 func (a *ClaudeActivity) peer(at time.Time) {
