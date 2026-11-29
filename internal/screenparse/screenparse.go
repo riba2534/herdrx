@@ -568,9 +568,6 @@ var (
 	multiAction = regexp.MustCompile(`^\s*(❯)?\s*(Submit|Next)$`)
 )
 
-// 多选题自由项的占位文字；打了字时标签原地换成打的字。用户正好打了这几个字时当成没打。
-const multiFreePlaceholder = "Type something"
-
 // parseMultiQuestion 认 Claude 的多选题（Claude Code 2.1.311、2.1.331 实测）：选项区从底部往上依次是
 // 编号的“Chat about this”、一条分隔线、不编号的“Submit”/“Next”，再往上是从 1 起连续、带勾选框的
 // 编号选项，最后一项是没有说明的自由项。光标可以停在任何一项或动作行上，合计恰好一处。认不出返回 nil。
@@ -626,8 +623,10 @@ func parseMultiQuestion(lines []string) *Dialog {
 	if free.description != "" || cursors != 1 {
 		return nil
 	}
+	// 自由项的标签是占位文字（和单选题一样按 freeTextPattern 认，各版本的写法不完全一样）；打了字时
+	// 标签原地换成打的字。用户正好打了这几个字时当成没打。
 	input := free.label
-	if input == multiFreePlaceholder {
+	if freeTextPattern.MatchString(input) {
 		input = ""
 	}
 	free.checked = free.checked && input != ""

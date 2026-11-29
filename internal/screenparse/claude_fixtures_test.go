@@ -498,6 +498,23 @@ func TestClaudeMultiSelectQuestionNeedsTheLayout(t *testing.T) {
 	}
 }
 
+// 自由项的占位文字和单选题一样按 freeTextPattern 认：带句号、省略号或写成“Other”都算没打字。
+func TestClaudeMultiSelectPlaceholderVariants(t *testing.T) {
+	text := Plain(fixture(t, "question-multiselect-free-cursor"))
+	if !strings.Contains(text, "❯ 5. [ ] Type something\n") {
+		t.Fatal("placeholder not on the screen")
+	}
+	for _, label := range []string{"Type something.", "Type something…", "type something else", "Other"} {
+		dialog := ParseDialog(strings.Replace(text, "❯ 5. [ ] Type something\n", "❯ 5. [✔] "+label+"\n", 1))
+		if dialog == nil || dialog.Action == nil || dialog.FreeInput != "" || slices.Contains(dialog.Checked, 5) {
+			t.Fatalf("%s: %+v", label, dialog)
+		}
+	}
+	if dialog := ParseDialog(strings.Replace(text, "❯ 5. [ ] Type something\n", "❯ 5. [✔] Other projects\n", 1)); dialog == nil || dialog.FreeInput != "Other projects" || !slices.Contains(dialog.Checked, 5) {
+		t.Fatalf("typed text: %+v", dialog)
+	}
+}
+
 // 多选题的末项不是自由输入：卡片和发送都不接。
 func TestClaudeMultiSelectQuestionIsNotFreeText(t *testing.T) {
 	multi := ParseDialog(screen(rule, " ☐ Toppings", "", "Which toppings?", "", "  1. [ ] Cheese", "  2. [x] Basil", "❯ 3. [ ] Type something.", rule, "  4. Chat about this", "", "Enter to select · Space to toggle · Esc to cancel"))
