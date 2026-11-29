@@ -189,7 +189,7 @@ func TestStartSessionAllowsBypassLaterOnlyWhenAsked(t *testing.T) {
 			if sends := f.endpoint.callsOf("pane.send_input"); len(sends) != 1 || sends[0].params["text"] != "xcc"+tc.flag+" --session-id "+sessionID {
 				t.Fatalf("sends = %+v", sends)
 			}
-			if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Bypass != tc.bypass {
+			if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Bypass != tc.bypass || launch.AllowBypass != (tc.allowLater && !tc.bypass) {
 				t.Fatalf("launch = %+v, %v", launch, err)
 			}
 			entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})

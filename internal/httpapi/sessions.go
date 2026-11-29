@@ -343,7 +343,7 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 			line += " --allow-dangerously-skip-permissions" // 免授权进 Shift+Tab 循环但不开启，对话视图可以事后切过去
 		}
 		line += " --session-id " + result.SessionID
-		launch := store.AgentLaunch{HostID: host.ID, SessionID: result.SessionID, PaneID: result.PaneID, TerminalID: created.RootPane.TerminalID, Launcher: input.Launcher, Bypass: input.BypassPermissions}
+		launch := store.AgentLaunch{HostID: host.ID, SessionID: result.SessionID, PaneID: result.PaneID, TerminalID: created.RootPane.TerminalID, Launcher: input.Launcher, Bypass: input.BypassPermissions, AllowBypass: input.AllowBypassLater && !input.BypassPermissions}
 		if err := a.store.RecordAgentLaunch(ctx, launch); err != nil {
 			a.logger.Warn("record agent launch", "error", err, "host_id", host.ID) // 记不下只是之后休眠时按未知启动器处理
 		}

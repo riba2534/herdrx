@@ -315,7 +315,7 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 	if err := a.store.PutAgentHibernation(ctx, waking); err != nil {
 		return wakeError(http.StatusInternalServerError, "database_error", "无法记录会话状态，什么都没有输入，请重试")
 	}
-	launch := store.AgentLaunch{HostID: host.ID, SessionID: row.SessionID, PaneID: target.ID, TerminalID: target.TerminalID, Launcher: launcher}
+	launch := store.AgentLaunch{HostID: host.ID, SessionID: row.SessionID, PaneID: target.ID, TerminalID: target.TerminalID, Launcher: launcher, AllowBypass: row.AllowBypass}
 	if err := a.store.RecordAgentLaunch(ctx, launch); err != nil {
 		a.logger.Warn("record agent launch", "error", err, "host_id", host.ID) // 记不下只是之后不能再休眠这个会话
 	}

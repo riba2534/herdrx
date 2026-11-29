@@ -271,7 +271,7 @@ func TestWakeResumesInPlaceWithTheLauncherAndModeItHad(t *testing.T) {
 				t.Fatalf("row stayed: %v", err)
 			}
 			launch, err := f.db.AgentLaunch(context.Background(), "session-host", hibernateTestSession)
-			if err != nil || launch.PaneID != "w1:p2" || launch.TerminalID != "term_2" || launch.Launcher != strings.Fields(test.line)[0] || launch.Bypass {
+			if err != nil || launch.PaneID != "w1:p2" || launch.TerminalID != "term_2" || launch.Launcher != strings.Fields(test.line)[0] || launch.Bypass || launch.AllowBypass != test.allowBypass {
 				t.Fatalf("launch %+v, %v", launch, err)
 			}
 			audits := f.audits(t)
