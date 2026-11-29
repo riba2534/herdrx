@@ -94,6 +94,35 @@ it('imports a Tailcat endpoint update, retains a failed draft, and clears it aft
   expect(screen.getByRole('textbox', { name: '签名端点更新包' })).toHaveValue('')
 })
 
+describe('Tailcat commands without a workbench relay', () => {
+  const tailcat = { ...host, transport: 'tailcat' as const }
+
+  it('offers the plain endpoint refresh command', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [tailcat] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '更新连接端点 Old host' }))
+    expect(await screen.findByLabelText('生成端点更新包')).toHaveTextContent(/^~\/\.local\/bin\/herdrx connect --refresh-endpoint --plain$/)
+  })
+
+  it('offers the plain connect command and says how to renew in the setup guide', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '添加第一台主机' }))
+    fireEvent.click(await screen.findByRole('button', { name: '已安装，下一步' }))
+    fireEvent.click(await screen.findByRole('button', { name: '服务已就绪，下一步' }))
+    expect(await screen.findByLabelText('生成绑定凭据')).toHaveTextContent(/^~\/\.local\/bin\/herdrx connect --plain$/)
+    expect(screen.getByText('~/.local/bin/herdrx connect --renew --plain')).toBeInTheDocument()
+    expect(screen.queryByText(/自有中继版|不使用公共中继/)).toBeNull()
+  })
+
+  it('tells how to reconnect a deleted host', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [tailcat] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '删除 Old host' }))
+    expect(await screen.findByRole('alertdialog', { name: '删除主机' })).toHaveTextContent('重新接入时运行 herdrx connect --plain')
+  })
+})
+
 it('keeps an empty SSH port instead of coercing it to 0', async () => {
   vi.mocked(api.hosts).mockResolvedValue({ hosts: [host] })
   render(<HostsPage/>)
