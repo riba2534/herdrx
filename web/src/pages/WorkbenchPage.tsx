@@ -98,6 +98,13 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [newSessionFromList, setNewSessionFromList] = useState(false)
   // 在标题栏就地打开终端的 pane，按主机记在本标签页，切换主机或刷新后还开着。
   const [uiTerminalPanes, setUiTerminalPanes] = useState<Set<string>>(() => loadUiTerminalPanes(hostID))
+  // 存储放在 effect 里：updater 要保持纯函数，存储写不进（隐私模式、配额满）也只是刷新后不再记得。
+  const savedTerminalPanes = useRef(uiTerminalPanes)
+  useEffect(() => {
+    if (savedTerminalPanes.current === uiTerminalPanes) return
+    savedTerminalPanes.current = uiTerminalPanes
+    try { sessionStorage.setItem(uiTerminalPanesKey(hostID), JSON.stringify([...uiTerminalPanes])) } catch { /* storage unavailable */ }
+  }, [hostID, uiTerminalPanes])
   // 新建会话后要选中的位置：接口结果可能先于包含它的快照到达，最多等 10 秒。
   const pendingLocation = useRef<(SessionLocation & { until: number }) | null>(null)
   const [restore, setRestore] = useState<{ phase: 'loading' | 'ready'; location: WorkbenchLocation | null }>(() => {
@@ -1171,7 +1178,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       const next = new Set(current)
       if (open) next.add(targetPaneID)
       else next.delete(targetPaneID)
-      sessionStorage.setItem(uiTerminalPanesKey(hostID), JSON.stringify([...next]))
       return next
     })
   }

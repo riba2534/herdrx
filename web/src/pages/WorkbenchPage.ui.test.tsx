@@ -486,6 +486,26 @@ describe('Web UI mode', () => {
     expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
   })
 
+  it('keeps the in-place terminal open after a reload of this tab', async () => {
+    const first = render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
+    expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('herdrx.ui-terminal-panes.host') || '[]')).toEqual(['p1']))
+    first.unmount()
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
+  })
+
+  it('still opens the terminal in place when this tab cannot store it', async () => {
+    // 本标签页的存储写不进：读照常（是空的），写就抛错。
+    vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => { throw new DOMException('quota', 'QuotaExceededError') }, removeItem: () => {}, clear: () => {}, key: () => null, length: 0 })
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
+    expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
+  })
+
   it('opens a session in Shell from its menu on the same pane, only this once and without calling Herdr', async () => {
     writePaneViewMode('host', 'p2', 'screen')
     render(<WorkbenchPage hostID="host"/>)
