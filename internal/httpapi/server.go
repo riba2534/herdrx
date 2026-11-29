@@ -76,6 +76,8 @@ type API struct {
 	// hibernationLogs 记着手动休眠读会话记录读到了哪里（hibernate_activity.go）。
 	resumeChecks    resumeChecks
 	hibernationLogs hibernationLogs
+	// transitions 记着正在休眠或恢复的 pane，期间拦住终端输入（hibernate.go）。
+	transitions paneTransitions
 }
 
 func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets fs.FS, logger *slog.Logger) (*API, error) {

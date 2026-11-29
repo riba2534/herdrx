@@ -91,7 +91,7 @@ func (a *API) wakePane(writer http.ResponseWriter, request *http.Request) {
 	}
 	defer release()
 	// 和休眠、发送共用 pane 锁；同一会话的几次唤醒依次进行，后来的看到已经醒了直接返回。
-	unlock, err := a.prompts.answers.lock(ctx, host.ID+"\x00"+paneID)
+	unlock, err := a.lockPane(ctx, host.ID, paneID)
 	if err != nil {
 		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，请稍后重试")
 		return
@@ -150,6 +150,8 @@ func wakeAuditDetails(row store.AgentHibernation, newTab bool, reply wakeReply) 
 }
 
 func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHibernation, newTab bool) wakeReply {
+	// 核对原来的终端之前就拦住它的输入：核对到输入恢复命令之间敲的字会和恢复命令拼在一起。
+	defer a.transitions.begin(host.ID, row.PaneID)()
 	endpoint, err := a.hosts.Open(ctx, host)
 	if err != nil {
 		return wakeError(http.StatusBadGateway, "herdr_unavailable", "无法连接远程主机上的 Herdr，什么都没有输入："+hostruntime.DescribeError(err).Error())
@@ -168,20 +170,14 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		}
 		return reply
 	}
-	pane, agent := hibernationTarget(snapshot, row.PaneID)
+	pane, _ := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
 		if newTab {
 			return a.wakeInNewTab(ctx, endpoint, host, row, row.PaneLabel) // pane 关了，名字取休眠时记下的。
 		}
 		return wakeError(http.StatusNotFound, "pane_not_found", paneClosedMessage)
 	}
-	// Claude 已经回来了（在终端里手动恢复过，或 Herdr 的状态晚一拍）：只删记录。
-	if agent != nil || pane.Agent != "" {
-		if process, err := readPaneProcess(ctx, endpoint, row.PaneID); err == nil && process.claudeRunning() {
-			a.dropHibernation(ctx, host.ID, row.PaneID)
-			return wakeReply{status: http.StatusOK, body: awakeBody(*pane), result: "already_awake"}
-		}
-	}
+	// 原来的 pane 里跑着别的程序（Herdr 还报着 Agent 也一样）不算醒了：sessionRunningIn 只认跑着这个会话的。
 	if newTab {
 		return a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
 	}
@@ -308,6 +304,9 @@ func (a *API) resumeIn(ctx context.Context, endpoint herdr.Endpoint, host store.
 	moved := ""
 	if target.ID != row.PaneID {
 		moved = target.ID
+	}
+	if target.ID != row.PaneID {
+		defer a.transitions.begin(host.ID, target.ID)()
 	}
 	launcher, line := resumeCommand(row)
 	waking := row
