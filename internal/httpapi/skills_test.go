@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -51,7 +52,7 @@ func TestSkillsScopeComesFromServerSidePaneFacts(t *testing.T) {
 			result:                 herdr.ClaudeSkillsResult{Skills: []agentlog.ClaudeSkill{{Name: "user-alpha", Description: "Synthetic skill."}, {Name: "example-plugin:review"}}},
 		}
 		fixture := newTranscriptFixture(t, endpoint)
-		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=abc-DEF_123&cwd=/forged&agent=codex"), "", nil, 200)
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=abc-DEF_123&cwd=/forged&agent=codex"), fixture.csrf, nil, 200)
 		if endpoint.skillCalls != 1 || endpoint.session != "abc-DEF_123" {
 			t.Fatalf("calls %d session %q", endpoint.skillCalls, endpoint.session)
 		}
@@ -72,7 +73,7 @@ func TestSkillsRejectsMalformedSessions(t *testing.T) {
 	endpoint := &skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")}}
 	fixture := newTranscriptFixture(t, endpoint)
 	for _, broken := range []string{"session=a%2Fb", "session=x%20y", "session=..%2F..%2Fetc", "session=" + strings.Repeat("a", transcriptTokenMaxBytes+1)} {
-		response := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", broken), "", nil, 400)
+		response := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", broken), fixture.csrf, nil, 400)
 		if response["code"] != "invalid_session" {
 			t.Fatalf("%s: %v", broken[:min(len(broken), 32)], response)
 		}
@@ -82,7 +83,7 @@ func TestSkillsRejectsMalformedSessions(t *testing.T) {
 	}
 
 	// 没带 session 交给能力层判 session_unavailable，接口不替它下结论。
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", ""), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", ""), fixture.csrf, nil, 200)
 	if endpoint.skillCalls != 1 || endpoint.session != "" {
 		t.Fatalf("calls %d session %q", endpoint.skillCalls, endpoint.session)
 	}
@@ -92,18 +93,18 @@ func TestSkillsErrors(t *testing.T) {
 	endpoint := &skillsTestEndpoint{transcriptTestEndpoint: transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", ""), snapshotErr: errors.New("dial failed")}}
 	fixture := newTranscriptFixture(t, endpoint)
 
-	response := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 502)
+	response := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 502)
 	if response["code"] != "skills_unavailable" {
 		t.Fatalf("snapshot failure payload = %v", response)
 	}
 	endpoint.snapshotErr = nil
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w9:p9", "session=s1"), "", nil, 404)
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("-bad", "session=s1"), "", nil, 400)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w9:p9", "session=s1"), fixture.csrf, nil, 404)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("-bad", "session=s1"), fixture.csrf, nil, 400)
 	if endpoint.skillCalls != 0 {
 		t.Fatal("capability layer called for a missing or invalid pane")
 	}
 	endpoint.err = errors.New("reader exploded")
-	response = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 502)
+	response = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 502)
 	if response["code"] != "skills_unavailable" {
 		t.Fatalf("reader failure payload = %v", response)
 	}
@@ -116,7 +117,7 @@ func TestSkillsMissingCapabilityDegradesHonestly(t *testing.T) {
 		"transcript only": &transcriptTestEndpoint{snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", "")},
 	} {
 		fixture := newTranscriptFixture(t, endpoint)
-		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 		if payload["reason"] != herdr.ChatReasonUnsupportedTransport {
 			t.Fatalf("%s: payload = %v", name, payload)
 		}
@@ -133,7 +134,12 @@ func TestSkillsResponseShape(t *testing.T) {
 	}
 	fixture := newTranscriptFixture(t, endpoint)
 
-	response, err := fixture.client.Get(fixture.skillsURL("w1:p1", "session=s1"))
+	request, err := http.NewRequest(http.MethodGet, fixture.skillsURL("w1:p1", "session=s1"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-CSRF-Token", fixture.csrf)
+	response, err := fixture.client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +148,7 @@ func TestSkillsResponseShape(t *testing.T) {
 		t.Fatalf("status %d Cache-Control %q", response.StatusCode, response.Header.Get("Cache-Control"))
 	}
 
-	payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if payload["reason"] != herdr.ChatReasonSessionUnavailable {
 		t.Fatalf("payload = %v", payload)
 	}
@@ -154,7 +160,7 @@ func TestSkillsResponseShape(t *testing.T) {
 	}
 
 	endpoint.result = herdr.ClaudeSkillsResult{Skills: []agentlog.ClaudeSkill{{Name: "head-alpha"}}, Stale: true}
-	payload = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	payload = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if payload["stale"] != true {
 		t.Fatalf("payload = %v", payload)
 	}
@@ -169,18 +175,18 @@ func TestSkillsRefreshesASnapshotThatLostTheAgent(t *testing.T) {
 		Title: "t", AgentStatus: "done", StateChangeSeq: 1, State: store.HibernationHibernated}); err != nil {
 		t.Fatal(err)
 	}
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if endpoint.skillScope.Agent != agentlog.AgentClaude || endpoint.snapshots != 1 {
 		t.Fatalf("hibernated read: agent %q snapshots %d", endpoint.skillScope.Agent, endpoint.snapshots)
 	}
 
 	endpoint.snapshot = agentPane(agentlog.AgentClaude, "/srv/proj", "")
 	fixture.api.dropHibernation(ctx, fixture.host.ID, "w1:p1")
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if endpoint.skillScope.Agent != agentlog.AgentClaude || endpoint.snapshots != 2 {
 		t.Fatalf("read after wake: agent %q snapshots %d", endpoint.skillScope.Agent, endpoint.snapshots)
 	}
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if endpoint.snapshots != 2 {
 		t.Fatalf("snapshots = %d, want the fresh snapshot reused", endpoint.snapshots)
 	}
@@ -204,7 +210,7 @@ func TestSkillsIsOwnerScoped(t *testing.T) {
 
 	for _, host := range []string{"member-host", "no-such-host"} {
 		target := strings.Replace(fixture.skillsURL("w1:p1", "session=s1"), fixture.host.ID, host, 1)
-		requestJSON(t, fixture.client, "GET", target, "", nil, 404)
+		requestJSON(t, fixture.client, "GET", target, fixture.csrf, nil, 404)
 	}
 	if fixture.pool.opened != 0 || endpoint.skillCalls != 0 {
 		t.Fatal("non-owner request reached the host")
@@ -219,7 +225,7 @@ func TestSkillsAuditsOnlyDenials(t *testing.T) {
 	}
 	fixture := newTranscriptFixture(t, endpoint)
 
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=sealed-token"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=sealed-token"), fixture.csrf, nil, 200)
 	for _, action := range []string{"skills.denied", "transcript.opened"} {
 		rows, err := fixture.db.ListAudit(context.Background(), store.AuditFilter{Action: action})
 		if err != nil || len(rows) != 0 {
@@ -228,7 +234,7 @@ func TestSkillsAuditsOnlyDenials(t *testing.T) {
 	}
 
 	endpoint.result = herdr.ClaudeSkillsResult{Reason: herdr.ChatReasonReadDenied}
-	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=sealed-token"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=sealed-token"), fixture.csrf, nil, 200)
 	denied, err := fixture.db.ListAudit(context.Background(), store.AuditFilter{Action: "skills.denied"})
 	if err != nil || len(denied) != 1 {
 		t.Fatalf("denied audit = %v %v", denied, err)
@@ -300,7 +306,7 @@ func TestSkillsFillsInManualSkillsFromSkillDirectories(t *testing.T) {
 	}
 	fixture := newTranscriptFixture(t, endpoint)
 
-	payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	want := []string{"user-alpha: Synthetic skill.", "example-plugin:review", "manual-beta (manual)", "scratch-space (manual)", "project-gamma (manual)"}
 	if got := skillsPayload(t, payload); !slices.Equal(got, want) {
 		t.Fatalf("skills = %q, want %q", got, want)
@@ -316,7 +322,7 @@ func TestSkillsFillsInManualSkillsFromSkillDirectories(t *testing.T) {
 	other := &skillDirsTestEndpoint{skillsTestEndpoint: endpoint.skillsTestEndpoint, listings: endpoint.listings}
 	other.snapshot = agentPane(agentlog.AgentClaude, "/srv/other", "")
 	fixture = newTranscriptFixture(t, other)
-	payload = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+	payload = requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 	if got := skillsPayload(t, payload); len(got) != 4 || got[3] != "scratch-space (manual)" {
 		t.Fatalf("skills = %q", got)
 	}
@@ -334,7 +340,7 @@ func TestSkillsFillsInOnlyWhenTheListingExists(t *testing.T) {
 	fixture := newTranscriptFixture(t, endpoint)
 	for _, result := range []herdr.ClaudeSkillsResult{{}, {Reason: herdr.ChatReasonSessionUnavailable}, {Reason: herdr.ChatReasonReadDenied}} {
 		endpoint.result = result
-		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 		if skills := payload["skills"].([]any); len(skills) != 0 {
 			t.Fatalf("%+v: skills = %v", result, skills)
 		}
@@ -368,7 +374,7 @@ func TestSkillsManualFillInDegradesHonestly(t *testing.T) {
 		"no capability":   {noLister, dirlist.ReasonUnsupportedAgent},
 	} {
 		fixture := newTranscriptFixture(t, test.endpoint)
-		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), "", nil, 200)
+		payload := requestJSON(t, fixture.client, "GET", fixture.skillsURL("w1:p1", "session=s1"), fixture.csrf, nil, 200)
 		if payload["manual"] != test.want || !slices.Equal(skillsPayload(t, payload), []string{"user-alpha"}) {
 			t.Fatalf("%s: payload = %v", name, payload)
 		}

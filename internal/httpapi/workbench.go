@@ -630,6 +630,10 @@ func (s *workbenchSession) handleBinary(encoded []byte) {
 		if stream.closing.Load() {
 			return
 		}
+		if s.api.transitions.active(s.hostID, stream.paneID) {
+			_ = s.writer.JSON(s.ctx, map[string]any{"t": "error", "code": "pane_hibernated", "message": hibernationTransitionMessage, "stream_id": stream.id, "pane_id": stream.paneID})
+			return
+		}
 		if stream.input != nil {
 			if err := s.checkTerminalFeature("input", false); err != nil {
 				s.failInput(stream, err)
@@ -948,7 +952,7 @@ func (s *workbenchSession) call(message workbenchMessage) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
-	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.terminalInputBlocked(ctx, s.hostID, paneID) {
+	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.transitions.active(s.hostID, paneID) {
 		s.writeRequestError(message.RequestID, "pane_hibernated", hibernationTransitionMessage)
 		return
 	}

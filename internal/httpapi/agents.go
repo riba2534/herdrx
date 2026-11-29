@@ -41,6 +41,7 @@ type agentOverviewItem struct {
 	StateChangeSeq int64  `json:"state_change_seq"`
 	CWD            string `json:"cwd,omitempty"`
 	Hibernation    string `json:"hibernation,omitempty"` // Hibernation state; empty while Claude runs.
+	SessionID      string `json:"session_id,omitempty"`  // Claude session Herdr reports, as hibernationSessionID reads it; hibernate requests carry it.
 
 	activeAt                   time.Time
 	workspaceNumber, tabNumber int
@@ -230,7 +231,7 @@ func hostAgentItems(host store.Host, snapshot herdr.Snapshot, panes map[string]h
 			WorkspaceID: agent.WorkspaceID, TabID: agent.TabID,
 			WorkspaceLabel: workspace.Label, WorkspaceIndex: workspaceIndexes[agent.WorkspaceID], TabLabel: tab.Label,
 			Agent: agent.Agent, Name: agent.Name, Label: pane.Label, Title: pane.TerminalTitleStripped,
-			AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, CWD: cwd,
+			AgentStatus: agent.AgentStatus, StateChangeSeq: agent.StateChangeSeq, CWD: cwd, SessionID: hibernationSessionID(pane, agent),
 			Attention:       agentstate.Classify(agent.AgentStatus, agent.StateChangeSeq, seenSeq),
 			workspaceNumber: workspace.Number, tabNumber: tab.Number,
 		})

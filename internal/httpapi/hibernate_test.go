@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -21,7 +23,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/riba2534/herdrx/internal/herdr"
+	"github.com/riba2534/herdrx/internal/hostruntime"
 	"github.com/riba2534/herdrx/internal/store"
+	"github.com/riba2534/herdrx/internal/terminalwire"
+	"github.com/riba2534/herdrx/internal/testpaths"
 )
 
 const (
@@ -71,6 +76,7 @@ type hibernateTestEndpoint struct {
 	snapshotErr error // Snapshot fails with it when set
 	snapshots   int
 	onSnapshot  func(*hibernateTestEndpoint)
+	onRead      func(*hibernateTestEndpoint) // runs on every pane.read with the mutex held
 }
 
 func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
@@ -116,6 +122,9 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 	}
 	switch method {
 	case "pane.read":
+		if e.onRead != nil {
+			e.onRead(e)
+		}
 		screen := e.screen
 		if !e.running && e.hintReads > 0 {
 			if e.hintReads--; e.hintReads == 0 {
@@ -694,6 +703,128 @@ func TestHibernateReadsALongLogAcrossRequests(t *testing.T) {
 	}
 }
 
+// The page sends the session it shows; a pane that has moved on to another Claude session is left alone.
+func TestHibernateChecksTheSessionThePageShows(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	target := f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/hibernate")
+	got := requestJSON(t, f.client, "POST", target, f.csrf, map[string]any{"session_id": "9b1f2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"}, 409)
+	if got["code"] != "session_changed" || got["error"] != "这个终端里已经换成了别的 Claude 会话，请刷新后重新选择" {
+		t.Fatalf("reply %v", got)
+	}
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("typed %v", inputs)
+	}
+	if row, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+	requestJSON(t, f.client, "POST", target, f.csrf, map[string]any{"session_id": hibernateTestSession}, 200)
+}
+
+// An exit interrupted between /exit and Enter (the access was revoked, the budget ran out) presses nothing more:
+// /exit stays in Claude's input box and the outcome is recorded as failed.
+func TestExitClaudeDoesNotPressEnterOnceTheRequestEnds(t *testing.T) {
+	endpoint := newHibernateTestEndpoint(claudeScreen(t, "idle-accept-edits"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	interrupting := &exitInterrupter{hibernateTestEndpoint: endpoint, cancel: cancel}
+	state, code := exitClaude(ctx, interrupting, "w1:p2", 41)
+	if state != store.HibernationFailed || code != "exit_interrupted" {
+		t.Fatalf("state %q code %q", state, code)
+	}
+	if !slices.Equal(interrupting.sent, []string{"/exit"}) {
+		t.Fatalf("sent %q", interrupting.sent)
+	}
+}
+
+// exitInterrupter ends the request right after /exit goes in, and records every input it is asked to send.
+type exitInterrupter struct {
+	*hibernateTestEndpoint
+	cancel context.CancelFunc
+	sent   []string
+}
+
+func (e *exitInterrupter) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if method == "pane.send_input" {
+		values, _ := params.(map[string]any)
+		text, _ := values["text"].(string)
+		if keys, _ := values["keys"].([]string); len(keys) > 0 {
+			text += "+" + strings.Join(keys, "+")
+		}
+		e.sent = append(e.sent, text)
+		if text == "/exit" {
+			defer e.cancel()
+		}
+	}
+	return e.hibernateTestEndpoint.Call(ctx, method, params)
+}
+
+// Dismissing waits for the pane lock only briefly: a long hibernation or wake on the pane answers pane_busy.
+func TestDismissDoesNotWaitLongForThePane(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	if err := f.db.PutAgentHibernation(context.Background(), store.AgentHibernation{HostID: f.host.ID, PaneID: "w1:p2", SessionID: hibernateTestSession, State: store.HibernationFailed, ErrorCode: hibernationPaneClosed}); err != nil {
+		t.Fatal(err)
+	}
+	holdPaneLock(t, f.api, f.host.ID, "w1:p2", 3*time.Second)
+	started := time.Now()
+	if got := requestJSON(t, f.client, "DELETE", f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/hibernation"), f.csrf, nil, 409); got["code"] != "pane_busy" {
+		t.Fatalf("reply %v", got)
+	}
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("waited %v for the pane", waited)
+	}
+	if _, err := f.row(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// holdPaneLock takes the pane lock as a long request would and lets it go after hold.
+func holdPaneLock(t *testing.T, api *API, hostID, paneID string, hold time.Duration) {
+	t.Helper()
+	unlock, err := api.prompts.answers.lock(context.Background(), hostID+"\x00"+paneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(hold, unlock)
+	t.Cleanup(func() {
+		if timer.Stop() {
+			unlock()
+		}
+	})
+}
+
+func TestTheOverviewCarriesTheClaudeSessionID(t *testing.T) {
+	for name, test := range map[string]struct {
+		evidence *herdr.AgentSession
+		want     any
+	}{
+		"id":           {&herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: hibernateTestSession}, hibernateTestSession},
+		"path":         {&herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "path", Value: "/home/u/.claude/projects/-srv-proj/" + hibernateTestSession + ".jsonl"}, hibernateTestSession},
+		"upper case":   {&herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: strings.ToUpper(hibernateTestSession)}, nil},
+		"other source": {&herdr.AgentSession{Source: "herdr:codex", Agent: "claude", Kind: "id", Value: hibernateTestSession}, nil},
+		"none":         {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+			f.endpoint.snapshot.Panes[0].AgentSession = test.evidence
+			agents := f.overview(t)["agents"].([]any)
+			if len(agents) != 1 || agents[0].(map[string]any)["session_id"] != test.want {
+				t.Fatalf("agents %v", agents)
+			}
+		})
+	}
+	// A hibernated session keeps its id in the list, so the page can still name it.
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.hibernate(t, 200)
+	f.endpoint.edit(func(e *hibernateTestEndpoint) {
+		e.snapshot.Agents, e.snapshot.Panes[0].Agent, e.snapshot.Panes[0].AgentSession = nil, "", nil
+	})
+	if agents := f.overview(t)["agents"].([]any); len(agents) != 1 || agents[0].(map[string]any)["session_id"] != hibernateTestSession {
+		t.Fatalf("hibernated agents %v", agents)
+	}
+}
+
 func TestHibernateKeepsThePromptOnlyOnceTheShellDrewIt(t *testing.T) {
 	shortenHibernationWaits(t, 2*time.Second)
 	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
@@ -1262,7 +1393,8 @@ func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T
 }
 
 // Terminal input waits only while Claude is leaving or coming back; a hibernated pane is an ordinary shell,
-// where Esc, Ctrl+C and pastes must work.
+// where Esc, Ctrl+C and pastes must work. What counts is the request under way, not the row: a row a restart
+// left behind holds nothing back.
 func TestWorkbenchInputIsRefusedOnlyWhileAHibernationOrWakeIsUnderWay(t *testing.T) {
 	a, db, srv, client, admin := authFixture(t)
 	endpoint := &screenTestEndpoint{}
@@ -1272,6 +1404,9 @@ func TestWorkbenchInputIsRefusedOnlyWhileAHibernationOrWakeIsUnderWay(t *testing
 	if err := db.CreateHost(t.Context(), store.Host{ID: "hst_fixture", OwnerID: owner, Name: "Screen", Transport: "ssh", Port: 22}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", TerminalID: "term_fixture", SessionID: hibernateTestSession, State: store.HibernationHibernating}); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
 	ws := fixtureSocketHello(t, ctx, srv, client, `{"t":"hello","protocol":1,"browser_instance_id":"hibernate-browser-instance"}`)
@@ -1279,20 +1414,20 @@ func TestWorkbenchInputIsRefusedOnlyWhileAHibernationOrWakeIsUnderWay(t *testing
 	browser := &screenBrowser{t: t, ctx: ctx, ws: ws}
 	sent := int32(0)
 	for _, test := range []struct {
-		state   string
+		name    string
+		active  bool
 		refused bool
 	}{
-		{store.HibernationHibernating, true},
-		{store.HibernationWaking, true},
-		{store.HibernationHibernated, false},
-		{store.HibernationWakeFailed, false},
-		{store.HibernationFailed, false},
+		{"under way", true, true},
+		{"row only", false, false},
 	} {
-		if err := db.PutAgentHibernation(t.Context(), store.AgentHibernation{HostID: "hst_fixture", PaneID: "p_fixture", TerminalID: "term_fixture", SessionID: hibernateTestSession, State: test.state}); err != nil {
-			t.Fatal(err)
+		end := a.transitions.begin("hst_fixture", "other_pane")
+		if test.active {
+			end()
+			end = a.transitions.begin("hst_fixture", "p_fixture")
 		}
 		for _, method := range []string{"pane.send_input", "pane.send_keys"} {
-			id := test.state + "/" + method
+			id := test.name + "/" + method
 			browser.send(map[string]any{"t": "call", "id": id, "method": method, "params": map[string]any{"pane_id": "p_fixture", "text": "ls", "keys": []string{"esc"}}})
 			if test.refused {
 				if reply := browser.next("error", "res"); reply["t"] != "error" || reply["code"] != "pane_hibernated" || reply["message"] != hibernationTransitionMessage || reply["id"] != id {
@@ -1308,9 +1443,132 @@ func TestWorkbenchInputIsRefusedOnlyWhileAHibernationOrWakeIsUnderWay(t *testing
 				t.Fatalf("%s reply %v", id, reply)
 			}
 		}
+		end()
 		if got := endpoint.inputs.Load(); got != sent {
-			t.Fatalf("%s: inputs %d, want %d", test.state, got, sent)
+			t.Fatalf("%s: inputs %d, want %d", test.name, got, sent)
 		}
+	}
+}
+
+// Keys typed into a Web Shell terminal stop at the workbench with an error while the pane hibernates or wakes,
+// without closing the terminal; afterwards they reach the pane again.
+func TestTerminalKeysWaitWhileAHibernationIsUnderWay(t *testing.T) {
+	dir := testpaths.ShortTempDir(t)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "herdr"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(dir, "herdr", "herdr.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	typed := make(chan string, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				var request struct {
+					Method string
+					Params struct{ Text string }
+				}
+				if json.NewDecoder(conn).Decode(&request) != nil {
+					return
+				}
+				if request.Method == "pane.send_text" {
+					typed <- request.Params.Text
+					_ = json.NewEncoder(conn).Encode(map[string]any{"result": map[string]any{}})
+					return
+				}
+				_ = json.NewEncoder(conn).Encode(map[string]any{"result": map[string]any{"snapshot": map[string]any{"version": "0.9.1", "protocol": 22}}})
+			}()
+		}
+	}()
+	a, db, srv, client, admin := authFixture(t)
+	observer := filepath.Join(dir, "observer")
+	if err := os.WriteFile(observer, []byte("#!/bin/sh\nexec cat\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.hosts.(*hostruntime.Factory).Config.HerdrBinary = observer
+	owner := admin["user"].(map[string]any)["id"].(string)
+	if err := db.CreateHost(t.Context(), store.Host{ID: "hst_fixture", OwnerID: owner, Name: "Input fixture", Transport: "local", Port: 22}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws := fixtureSocket(t, ctx, srv, client)
+	browser := &screenBrowser{t: t, ctx: ctx, ws: ws}
+	browser.send(map[string]any{"t": "terminal.open", "id": "input", "pane_id": "p_fixture", "mode": "observe", "cols": 80, "rows": 24})
+	streamID := uint32(browser.next("terminal.opened")["stream_id"].(float64))
+	input := func(data string) {
+		t.Helper()
+		if err := ws.Write(ctx, websocket.MessageBinary, terminalwire.Encode(terminalwire.Frame{Opcode: terminalwire.OpcodeInput, StreamID: streamID, Payload: []byte(data)})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := a.transitions.begin("hst_fixture", "p_fixture")
+	input("ls")
+	if reply := browser.next("error", "terminal.closed"); reply["t"] != "error" || reply["code"] != "pane_hibernated" || reply["stream_id"] != float64(streamID) || reply["pane_id"] != "p_fixture" {
+		t.Fatalf("reply %v", reply)
+	}
+	browser.send(map[string]any{"t": "ping"})
+	browser.next("pong")
+	select {
+	case text := <-typed:
+		t.Fatalf("%q reached the pane while it hibernated", text)
+	default:
+	}
+	end()
+	input("ls")
+	select {
+	case text := <-typed:
+		if text != "ls" {
+			t.Fatalf("typed %q", text)
+		}
+	case <-ctx.Done():
+		t.Fatal("input stayed stopped after the hibernation ended")
+	}
+}
+
+// An image pasted while the pane hibernates or wakes is not even uploaded.
+func TestPasteWaitsWhileAHibernationIsUnderWay(t *testing.T) {
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	target := f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/paste-image")
+	end := f.api.transitions.begin(f.host.ID, "w1:p2")
+	if got := postMultipart(t, f.client, target, f.csrf, "file", "shot.png", []byte("\x89PNG\r\n\x1a\nfake"), http.StatusConflict); got["code"] != "pane_hibernated" {
+		t.Fatalf("reply %v", got)
+	}
+	end()
+	// The fixture refuses to stage, which shows the request got that far.
+	if got := postMultipart(t, f.client, target, f.csrf, "file", "shot.png", []byte("\x89PNG\r\n\x1a\nfake"), http.StatusInternalServerError); got["code"] != "stage_image_failed" {
+		t.Fatalf("reply %v", got)
+	}
+	if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+		t.Fatalf("typed %v", inputs)
+	}
+}
+
+// From the hibernating row to the recorded result, the pane counts as under way: that covers the seconds the shell
+// takes to draw its prompt, whose last line is what a resume later checks.
+func TestHibernationHoldsInputBackUntilThePromptIsRecorded(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	var held []bool
+	f.endpoint.onRead = func(e *hibernateTestEndpoint) {
+		if !e.running {
+			held = append(held, f.api.transitions.active(f.host.ID, "w1:p2"))
+		}
+	}
+	f.hibernate(t, 200)
+	if len(held) == 0 || slices.Contains(held, false) {
+		t.Fatalf("held back during the prompt reads: %v", held)
+	}
+	if f.api.transitions.active(f.host.ID, "w1:p2") {
+		t.Fatal("input stayed held back after the request")
 	}
 }
 

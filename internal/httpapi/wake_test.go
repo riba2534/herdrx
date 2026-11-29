@@ -47,6 +47,7 @@ type wakeTestEndpoint struct {
 	ready       string
 	rejectInput bool
 	loseInput   bool
+	onCall      func(method string) // runs on every call with the mutex held
 	calls       []promptCall
 }
 
@@ -77,6 +78,9 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 	defer e.mu.Unlock()
 	values, _ := params.(map[string]any)
 	e.calls = append(e.calls, promptCall{method, values})
+	if e.onCall != nil {
+		e.onCall(method)
+	}
 	paneID, _ := values["pane_id"].(string)
 	pane := e.panes[paneID]
 	switch method {
@@ -692,11 +696,72 @@ func TestWakeRecordsTheOutcomeAfterALongWait(t *testing.T) {
 	}
 }
 
+// Another program in the original pane is not the session coming back, even while Herdr still reports an agent there:
+// the row stays, nothing is typed, and the session waits for a new tab.
+func TestWakeDoesNotTakeAnotherProgramForTheSession(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"a pager":              {"less", "notes.md"},
+		"another claude":       {"claude", "--resume", "9b1f2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"},
+		"claude without an id": {"claude"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			f.endpoint.panes["w1:p2"].running, f.endpoint.panes["w1:p2"].argv = true, argv
+			f.endpoint.snapshot.Panes[0].Agent = "claude"
+			got := f.wake(t, map[string]any{}, 409)
+			if details, _ := got["details"].(map[string]any); got["code"] != "wake_needs_new_tab" || details["reason"] != "shell_busy" {
+				t.Fatalf("reply %v", got)
+			}
+			if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+				t.Fatalf("row %+v, %v", row, err)
+			}
+			if typed := f.endpoint.typed(); len(typed) != 0 {
+				t.Fatalf("typed %q", typed)
+			}
+		})
+	}
+}
+
+// The original pane is held back from the first check of it: keys typed between that check and the resume
+// command would run with it.
+func TestWakeHoldsInputBackFromTheFirstCheck(t *testing.T) {
+	f := newWakeFixture(t)
+	var held []bool
+	f.endpoint.onCall = func(method string) {
+		if method == "pane.read" || method == "pane.process_info" {
+			held = append(held, f.api.transitions.active("session-host", "w1:p2"))
+		}
+	}
+	f.wake(t, map[string]any{}, 200)
+	if len(held) == 0 || slices.Contains(held, false) {
+		t.Fatalf("held back during the checks: %v", held)
+	}
+	if f.api.transitions.active("session-host", "w1:p2") {
+		t.Fatal("input stayed held back after the wake")
+	}
+}
+
+// A wake waits for the pane lock only briefly: a long operation on the pane answers pane_busy.
+func TestWakeDoesNotWaitLongForThePane(t *testing.T) {
+	f := newWakeFixture(t)
+	holdPaneLock(t, f.api, "session-host", "w1:p2", 3*time.Second)
+	started := time.Now()
+	if got := f.wake(t, map[string]any{}, 409); got["code"] != "pane_busy" {
+		t.Fatalf("reply %v", got)
+	}
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("waited %v for the pane", waited)
+	}
+	if typed := f.endpoint.typed(); len(typed) != 0 {
+		t.Fatalf("typed %q", typed)
+	}
+}
+
 func TestWakeOfASessionThatIsNotHibernated(t *testing.T) {
 	f := newWakeFixture(t)
 	ctx := context.Background()
 	// Claude is back already (resumed by hand): only the row goes.
-	f.endpoint.panes["w1:p2"].running = true
+	f.endpoint.panes["w1:p2"].running, f.endpoint.panes["w1:p2"].argv = true, []string{"claude", "--resume", hibernateTestSession}
 	f.endpoint.snapshot.Panes[0].Agent = "claude"
 	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" {
 		t.Fatalf("running: %v", got)
