@@ -194,11 +194,16 @@ func (v *SSRFValidator) ValidateDialAddr(raw string) (string, error) {
 	return string(ci.Addr()), nil
 }
 
-func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
-	derpPort := node.DERPPort
-	if derpPort == 0 {
-		derpPort = 443
+// DERPNodePort is the port a DERP node serves on; zero means the HTTPS default.
+func DERPNodePort(node *tailcfg.DERPNode) int {
+	if node.DERPPort == 0 {
+		return 443
 	}
+	return node.DERPPort
+}
+
+func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
+	derpPort := DERPNodePort(node)
 	ips, err := v.resolveTarget(node.HostName, derpPort)
 	if err != nil {
 		return fmt.Errorf("DERP host: %w", err)

@@ -197,11 +197,7 @@ func (rn relayNetwork) register(ctx context.Context, bootstrap RelayBootstrap, n
 // the real connection somewhere the probe never went.
 func publishByName(region *tailcfg.DERPRegion) {
 	for _, node := range region.Nodes {
-		port := node.DERPPort
-		if port == 0 {
-			port = 443
-		}
-		resolved, err := DefaultSSRFValidator.resolveTarget(node.HostName, port)
+		resolved, err := DefaultSSRFValidator.resolveTarget(node.HostName, DERPNodePort(node))
 		if err != nil || slices.ContainsFunc(resolved, func(ip netip.Addr) bool { return !publicWorkbenchIP(ip) }) {
 			continue
 		}

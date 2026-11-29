@@ -96,11 +96,7 @@ func sameWorkbenchRelay(region *tailcfg.DERPRegion, bootstrap *tunnel.RelayBoots
 		if node == nil || node.STUNOnly {
 			continue
 		}
-		nodePort := node.DERPPort
-		if nodePort == 0 {
-			nodePort = 443
-		}
-		if node.HostName == u.Hostname() && nodePort == port {
+		if node.HostName == u.Hostname() && tunnel.DERPNodePort(node) == port {
 			return true
 		}
 	}
@@ -112,9 +108,5 @@ func describeRelay(region *tailcfg.DERPRegion) string {
 		return "an automatically selected public relay"
 	}
 	node := region.Nodes[0]
-	port := node.DERPPort
-	if port == 0 {
-		port = 443
-	}
-	return "relay " + node.HostName + ":" + strconv.Itoa(port)
+	return "relay " + node.HostName + ":" + strconv.Itoa(tunnel.DERPNodePort(node))
 }
