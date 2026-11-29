@@ -10,10 +10,6 @@ import (
 	"github.com/riba2534/herdrx/internal/launchers"
 )
 
-// discoveryReasonRevoked is fileview.ReasonRevoked for launcher discovery and
-// the agent probe: the Tailcat daemon no longer accepts this connection.
-const discoveryReasonRevoked = "revoked"
-
 // launcherRemoteSlack is the round trip on top of the remote timeout, so the
 // remote watchdog reports a timeout before this side stops waiting.
 const launcherRemoteSlack = 3 * time.Second
@@ -79,7 +75,7 @@ func (e *SSHEndpoint) discover(ctx context.Context, sshCommand, daemonCommand st
 			case broken != nil:
 				return nil, launchers.ReasonReadFailed, fmt.Errorf("start discovery: %w", broken)
 			case refusal == agent.RefusedAccess:
-				return nil, discoveryReasonRevoked, nil
+				return nil, launchers.ReasonRevoked, nil
 			}
 			// A daemon from before discovery refuses the unknown name. Not
 			// cached: once the CLI is updated the next request works.

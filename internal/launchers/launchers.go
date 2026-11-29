@@ -36,6 +36,10 @@ const (
 	ReasonShellUnavailable = "shell_unavailable"
 	ReasonTimeout          = "timeout"
 	ReasonReadFailed       = "read_failed"
+	// ReasonRevoked: the Tailcat daemon no longer accepts this connection
+	// (access revoked, an earlier pairing, pairing unfinished); reconnecting
+	// the host helps, upgrading does not.
+	ReasonRevoked = "revoked"
 )
 
 // Exit statuses shared by the Tailcat daemon command and the SSH wrapper.
