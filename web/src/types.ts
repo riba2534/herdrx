@@ -314,6 +314,8 @@ export type StartSessionInput = {
   label?: string
   /** Claude only: append --dangerously-skip-permissions. */
   bypass_permissions?: boolean
+  /** Claude only, ignored with bypass_permissions: append --allow-dangerously-skip-permissions so bypass can be switched to later. */
+  allow_bypass_later?: boolean
 }
 export type StartSessionResult = {
   workspace_id: string
