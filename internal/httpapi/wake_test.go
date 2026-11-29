@@ -757,6 +757,50 @@ func TestWakeDoesNotWaitLongForThePane(t *testing.T) {
 	}
 }
 
+// A Claude in the original terminal may be this session resumed by hand (`claude -c` and `-r` carry no id):
+// no second copy starts in a new tab.
+func TestWakeInANewTabLeavesAClaudeInTheOldTerminalAlone(t *testing.T) {
+	for name, test := range map[string]struct {
+		argv        []string
+		herdrAgent  string
+		paneClosed  bool
+		status      int
+		wantCreated int
+	}{
+		"continued by hand":        {argv: []string{"claude", "-c"}, herdrAgent: "claude", status: 409},
+		"picked from the list":     {argv: []string{"/usr/local/bin/claude", "-r"}, status: 409},
+		"reported by herdr":        {argv: []string{"node", "/opt/claude/cli.js"}, herdrAgent: "claude", status: 409},
+		"a pager":                  {argv: []string{"less", "notes.md"}, status: 200, wantCreated: 1},
+		"pane id of another shell": {argv: []string{"claude", "-c"}, herdrAgent: "claude", paneClosed: true, status: 200, wantCreated: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWakeFixture(t)
+			if test.paneClosed {
+				f.put(t, func(row *store.AgentHibernation) {
+					row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
+				})
+			}
+			f.endpoint.panes["w1:p2"].running, f.endpoint.panes["w1:p2"].argv = true, test.argv
+			f.endpoint.snapshot.Panes[0].Agent = test.herdrAgent
+			got := f.wake(t, map[string]any{"new_tab": true}, test.status)
+			if test.status == 409 && (got["code"] != "claude_running" || got["error"] != "原来的终端里正在运行 Claude（可能是手动恢复的），请先打开原终端确认") {
+				t.Fatalf("reply %v", got)
+			}
+			if created := f.endpoint.called("tab.create"); len(created) != test.wantCreated {
+				t.Fatalf("tab.create %v", created)
+			}
+			if test.status == 409 {
+				if typed := f.endpoint.typed(); len(typed) != 0 {
+					t.Fatalf("typed %q", typed)
+				}
+				if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+					t.Fatalf("row %+v, %v", row, err)
+				}
+			}
+		})
+	}
+}
+
 func TestWakeOfASessionThatIsNotHibernated(t *testing.T) {
 	f := newWakeFixture(t)
 	ctx := context.Background()

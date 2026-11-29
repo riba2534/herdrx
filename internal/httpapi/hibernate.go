@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -302,28 +301,13 @@ func (p paneProcess) runsSession(sessionID string) bool {
 	return sessionID != "" && (created == sessionID || resumed == sessionID)
 }
 
-// hibernationSessionID 取 Herdr 集成上报的 Claude 会话编号。它之后会拼进 shell 命令行，
-// 只接受规范的小写 UUID。
+// hibernationSessionID 取 Herdr 集成上报的 Claude 会话编号（herdr.ClaudeSessionID），pane 上没有时看 Agent 上的。
 func hibernationSessionID(pane herdr.Pane, agent herdr.Agent) string {
 	evidence := pane.AgentSession
 	if evidence == nil {
 		evidence = agent.AgentSession
 	}
-	if evidence == nil || evidence.Source != "herdr:claude" || evidence.Agent != "claude" {
-		return ""
-	}
-	value := evidence.Value
-	switch evidence.Kind {
-	case "id":
-	case "path":
-		value = strings.TrimSuffix(path.Base(value), ".jsonl")
-	default:
-		return ""
-	}
-	if parsed, err := uuid.Parse(value); err != nil || parsed.String() != value {
-		return ""
-	}
-	return value
+	return herdr.ClaudeSessionID(evidence)
 }
 
 // replacingSession 是 pane 里新起的别的会话的编号，只用已经读到的 Herdr 上报和 argv。
@@ -528,6 +512,8 @@ func (a *API) exitForHibernation(ctx context.Context, host store.Host, endpoint 
 		reply.status, reply.body = http.StatusConflict, apiError{Error: hibernationRefusals[code], Code: code}
 	case code == "exit_send_failed":
 		reply.status, reply.body = http.StatusBadGateway, apiError{Error: "Herdr 拒绝输入 /exit，什么都没有输入，请重试", Code: code}
+	case code == "exit_interrupted":
+		reply.status, reply.body = http.StatusBadGateway, apiError{Error: "已输入 /exit 但没有按回车：请打开终端，删掉输入框里的 /exit 后再试", Code: code}
 	default:
 		reply.status, reply.body = http.StatusBadGateway, apiError{Error: "已输入 /exit，但没能确认 Claude 退出，不会再按一次。请切到终端视图查看", Code: "exit_unconfirmed"}
 	}
@@ -563,7 +549,7 @@ func exitClaude(ctx context.Context, endpoint herdr.Endpoint, paneID string, she
 		}
 		return store.HibernationFailed, "exit_unknown"
 	}
-	// 请求结束（访问授权撤销、预算用完）时不再按回车：/exit 留在 Claude 的输入框里，按失败记下。
+	// 请求结束（访问授权撤销、预算用完）时不再按回车：/exit 留在 Claude 的输入框里，按失败记下，提示用户去删掉。
 	select {
 	case <-ctx.Done():
 		return store.HibernationFailed, "exit_interrupted"

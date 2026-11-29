@@ -77,6 +77,7 @@ type hibernateTestEndpoint struct {
 	snapshots   int
 	onSnapshot  func(*hibernateTestEndpoint)
 	onRead      func(*hibernateTestEndpoint) // runs on every pane.read with the mutex held
+	onExit      func()                       // runs once /exit is typed, with the mutex held
 }
 
 func newHibernateTestEndpoint(screen string) *hibernateTestEndpoint {
@@ -147,6 +148,9 @@ func (e *hibernateTestEndpoint) Call(ctx context.Context, method string, params 
 			return nil, errors.New("connection lost")
 		}
 		e.typed += values["text"].(string)
+		if values["text"] == "/exit" && e.onExit != nil {
+			e.onExit()
+		}
 		if slices.Contains(keys, "Enter") {
 			if e.typed == "/exit" {
 				switch e.exitTo {
@@ -757,6 +761,42 @@ func (e *exitInterrupter) Call(ctx context.Context, method string, params any) (
 		}
 	}
 	return e.hibernateTestEndpoint.Call(ctx, method, params)
+}
+
+// The access ends between /exit and Enter: nothing more is pressed, and the user is told to clear the /exit
+// left in Claude's input box.
+func TestHibernateInterruptedBeforeEnterSaysToClearTheExit(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.onExit = func() {
+		if err := f.api.access.change(f.owner, "", true, func() error { return nil }); err != nil {
+			t.Error(err)
+		}
+	}
+	got := f.hibernate(t, 502)
+	if got["code"] != "exit_interrupted" || got["error"] != "已输入 /exit 但没有按回车：请打开终端，删掉输入框里的 /exit 后再试" {
+		t.Fatalf("reply %v", got)
+	}
+	if inputs := strings.Join(f.endpoint.inputs(), ","); inputs != `/exit|[]` {
+		t.Fatalf("inputs %s", inputs)
+	}
+	if row, err := f.row(t); err != nil || row.State != store.HibernationFailed || row.ErrorCode != "exit_interrupted" {
+		t.Fatalf("row %+v, %v", row, err)
+	}
+}
+
+// The workbench snapshot names the Claude session of each pane by its id alone, so the menu can send it with a
+// hibernate request; Herdr's evidence and its path stay on the server.
+func TestTheSnapshotNamesThePanesClaudeSession(t *testing.T) {
+	shortenHibernationWaits(t, 2*time.Second)
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.snapshot.Panes[0].AgentSession = &herdr.AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "path", Value: "/home/u/.claude/projects/-srv-proj/" + hibernateTestSession + ".jsonl"}
+	snapshot := requestJSON(t, f.client, "GET", f.url(f.host.ID, "/snapshot"), f.csrf, nil, 200)["snapshot"].(map[string]any)
+	pane := snapshot["panes"].([]any)[0].(map[string]any)
+	if pane["claude_session_id"] != hibernateTestSession || pane["agent_session"] != nil {
+		t.Fatalf("pane %v", pane)
+	}
+	requestJSON(t, f.client, "POST", f.url(f.host.ID, "/panes/"+url.PathEscape("w1:p2")+"/hibernate"), f.csrf, map[string]any{"session_id": pane["claude_session_id"]}, 200)
 }
 
 // Dismissing waits for the pane lock only briefly: a long hibernation or wake on the pane answers pane_busy.
@@ -1503,7 +1543,8 @@ func TestTerminalKeysWaitWhileAHibernationIsUnderWay(t *testing.T) {
 	ws := fixtureSocket(t, ctx, srv, client)
 	browser := &screenBrowser{t: t, ctx: ctx, ws: ws}
 	browser.send(map[string]any{"t": "terminal.open", "id": "input", "pane_id": "p_fixture", "mode": "observe", "cols": 80, "rows": 24})
-	streamID := uint32(browser.next("terminal.opened")["stream_id"].(float64))
+	opened := browser.next("terminal.opened")
+	streamID := uint32(opened["stream_id"].(float64))
 	input := func(data string) {
 		t.Helper()
 		if err := ws.Write(ctx, websocket.MessageBinary, terminalwire.Encode(terminalwire.Frame{Opcode: terminalwire.OpcodeInput, StreamID: streamID, Payload: []byte(data)})); err != nil {
@@ -1512,7 +1553,8 @@ func TestTerminalKeysWaitWhileAHibernationIsUnderWay(t *testing.T) {
 	}
 	end := a.transitions.begin("hst_fixture", "p_fixture")
 	input("ls")
-	if reply := browser.next("error", "terminal.closed"); reply["t"] != "error" || reply["code"] != "pane_hibernated" || reply["stream_id"] != float64(streamID) || reply["pane_id"] != "p_fixture" {
+	if reply := browser.next("error", "terminal.closed"); reply["t"] != "error" || reply["code"] != "pane_hibernated" || reply["stream_id"] != float64(streamID) || reply["pane_id"] != "p_fixture" ||
+		reply["stream_epoch"] == nil || reply["stream_epoch"] != opened["stream_epoch"] {
 		t.Fatalf("reply %v", reply)
 	}
 	browser.send(map[string]any{"t": "ping"})

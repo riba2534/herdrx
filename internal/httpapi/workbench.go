@@ -631,7 +631,7 @@ func (s *workbenchSession) handleBinary(encoded []byte) {
 			return
 		}
 		if s.api.transitions.active(s.hostID, stream.paneID) {
-			_ = s.writer.JSON(s.ctx, map[string]any{"t": "error", "code": "pane_hibernated", "message": hibernationTransitionMessage, "stream_id": stream.id, "pane_id": stream.paneID})
+			_ = s.writer.JSON(s.ctx, map[string]any{"t": "error", "code": "pane_hibernated", "message": hibernationTransitionMessage, "stream_id": stream.id, "stream_epoch": stream.epoch, "pane_id": stream.paneID})
 			return
 		}
 		if stream.input != nil {
