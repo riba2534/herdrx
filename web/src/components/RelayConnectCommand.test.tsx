@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../lib/api'
-import { RelayConnectCommand } from './RelayConnectCommand'
+import { RelayConnectCommand, keepsEndpointWhenRelayFails } from './RelayConnectCommand'
 
 vi.mock('../lib/api', () => ({ api: { cliRelease: vi.fn(), relayOffer: vi.fn() } }))
 afterEach(() => vi.resetAllMocks())
@@ -22,12 +22,49 @@ it('gives a CLI that predates workbench relay support the plain command', async 
   expectNoForkCopy()
 })
 
-it('offers a scoped relay command for endpoint migration after release discovery', async () => {
-  vi.mocked(api.cliRelease).mockResolvedValue({ status: 'available', version: 'v0.1.0-rc.2' })
+const plainRefresh = /^~\/\.local\/bin\/herdrx connect --refresh-endpoint --plain$/
+
+it('knows which CLI keeps the endpoint when the workbench relay fails', () => {
+  for (const version of ['v0.1.0-rc.5', 'v0.1.0-rc.12', 'v0.1.0', 'v0.1.1-rc.1', 'v0.2.0', 'v1.0.0']) expect(keepsEndpointWhenRelayFails(version)).toBe(true)
+  for (const version of ['v0.1.0-rc.2', 'v0.1.0-rc.4', 'v0.0.9', 'v0.1.0-beta.1', '']) expect(keepsEndpointWhenRelayFails(version)).toBe(false)
+})
+
+it('offers a scoped relay command for endpoint migration to a CLI that keeps the endpoint on failure', async () => {
+  vi.mocked(api.cliRelease).mockResolvedValue({ status: 'available', version: 'v0.1.0-rc.5' })
   vi.mocked(api.relayOffer).mockResolvedValue({ ...valid, address: '203.0.113.20' })
   render(<RelayConnectCommand refresh/>)
   expect(await screen.findByLabelText('生成端点更新包')).toHaveTextContent(`~/.local/bin/herdrx connect --refresh-endpoint --plain --workbench 'https://workbench.example.com' --relay-token '${'a'.repeat(43)}' --relay-address '203.0.113.20'`)
-  expect(screen.getByText(/保留原端点，不会改用公共中继/)).toBeInTheDocument()
+  expect(screen.getByText(/v0\.1\.0-rc\.5 及以上的 CLI 连不通时报错并保留原端点.*请先运行 ~\/\.local\/bin\/herdrx update 再刷新/)).toBeInTheDocument()
+  expect(screen.queryByText(/删掉 --workbench/)).toBeNull()
+})
+
+it('keeps the current relay for an endpoint refresh when the CLI would fall back to a public relay', async () => {
+  vi.mocked(api.cliRelease).mockResolvedValue({ status: 'available', version: 'v0.1.0-rc.4' })
+  vi.mocked(api.relayOffer).mockResolvedValue(valid)
+  render(<RelayConnectCommand refresh/>)
+  expect(await screen.findByLabelText('生成端点更新包')).toHaveTextContent(plainRefresh)
+  expect(screen.getByText(/v0\.1\.0-rc\.4 早于 v0\.1\.0-rc\.5，这些版本在工作台中继连不通时会把端点改到公共中继，所以这里只给保留当前中继的命令/)).toBeInTheDocument()
+  expect(screen.queryByText(/删掉 --workbench|不会改用公共中继/)).toBeNull()
+})
+
+it.each([
+  ['the workbench cannot be reached', () => Promise.reject(new Error('offline')), /无法向工作台查询可下载的 CLI 版本/],
+  ['GitHub times out or rate limits', () => Promise.resolve({ status: 'unavailable' as const }), /GitHub 超时、限流/],
+  ['nothing is published yet', () => Promise.resolve({ status: 'unpublished' as const }), /还没有发布 CLI 版本/],
+])('keeps the current relay for an endpoint refresh when %s', async (_, lookup, reason) => {
+  vi.mocked(api.cliRelease).mockImplementation(lookup)
+  vi.mocked(api.relayOffer).mockResolvedValue(valid)
+  render(<RelayConnectCommand refresh/>)
+  expect(await screen.findByLabelText('生成端点更新包')).toHaveTextContent(plainRefresh)
+  expect(screen.getByText(reason)).toHaveTextContent(/无法确认远程主机的 CLI 是否为 v0\.1\.0-rc\.5 及以上.*只给保留当前中继的命令/)
+  expect(screen.queryByText(/删掉 --workbench/)).toBeNull()
+})
+
+it('waits for the release before choosing an endpoint refresh command', async () => {
+  vi.mocked(api.relayOffer).mockResolvedValue(valid)
+  render(<RelayConnectCommand refresh release={null}/>)
+  expect(await screen.findByText('正在准备连接命令…')).toBeInTheDocument()
+  expect(screen.queryByLabelText('生成端点更新包')).toBeNull()
 })
 
 it.each([

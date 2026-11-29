@@ -182,13 +182,6 @@ func (v *SSRFValidator) ValidateDialAddr(raw string) (string, error) {
 			if err := v.validateDERPNode(node); err != nil {
 				return "", err
 			}
-			// Same rule as the workbench relay offer: a fake-IP DNS proxy's
-			// synthetic address is not where the relay is.
-			for _, raw := range []string{node.IPv4, node.IPv6} {
-				if ip, err := netip.ParseAddr(raw); err == nil && syntheticDNSPrefix.Contains(ip.Unmap()) {
-					return "", fmt.Errorf("DERP host %s resolves to %s in 198.18.0.0/15, a fake-IP DNS proxy's synthetic address rather than the relay's real IP; exclude %s from the proxy's fake-IP mode on the workbench host and reconnect", node.HostName, ip, node.HostName)
-				}
-			}
 		}
 	}
 	return string(ci.Addr()), nil
@@ -218,11 +211,13 @@ func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
 		target *string
 		ipv4   bool
 	}{{&node.IPv4, true}, {&node.IPv6, false}} {
+		resolved := false
 		if *family.target == "" {
 			*family.target = "none"
 			for _, ip := range ips {
 				if ip.Is4() == family.ipv4 {
 					*family.target = ip.String()
+					resolved = true
 					break
 				}
 			}
@@ -233,6 +228,15 @@ func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
 		ip, err := netip.ParseAddr(*family.target)
 		if err != nil || ip.Is4() != family.ipv4 || ip.Zone() != "" {
 			return errors.New("DERP address family must contain a literal matching IP or none")
+		}
+		// Same rule on both ends and in the workbench relay offer: only the
+		// address this node will dial counts, so a pinned real IP still works
+		// next to a fake-IP DNS answer.
+		if syntheticDNSPrefix.Contains(ip.Unmap()) {
+			if resolved {
+				return fmt.Errorf("this machine's local DNS resolved DERP host %s to %s; 198.18.0.0/15 is what a fake-IP DNS proxy hands out, not the relay's real address. Exclude %s from the fake-IP mode of the proxy on this machine, then retry", node.HostName, ip, node.HostName)
+			}
+			return fmt.Errorf("DERP host %s is pinned to %s; 198.18.0.0/15 is what a fake-IP DNS proxy hands out, not a relay's real address. Use the relay's real IP", node.HostName, ip)
 		}
 		if err := v.validateIP(ip.Unmap(), uint16(derpPort)); err != nil {
 			return err
