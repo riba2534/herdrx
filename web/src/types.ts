@@ -108,11 +108,9 @@ export type Pane = {
   revision: number
   right_click_passthrough?: boolean
   scroll?: { max_offset_from_bottom: number; offset_from_bottom: number; viewport_rows: number }
-  agent_session?: AgentSession
+  // 服务端从 Herdr 上报的会话引用里认出的 Claude 会话编号（规范小写 UUID）；原始引用带路径，不下发。
+  claude_session_id?: string
 }
-
-// Herdr 集成上报的 provider 会话引用：pane 正在写哪个会话的证据（source 如 herdr:claude，kind 为 id 或 path）。
-export type AgentSession = { source: string; agent: string; kind: string; value: string }
 
 export type Agent = {
   name?: string
@@ -125,7 +123,6 @@ export type Agent = {
   focused: boolean
   // Omitted by Herdr when 0.
   state_change_seq?: number
-  agent_session?: AgentSession
 }
 
 export type Rect = { x: number; y: number; width: number; height: number }

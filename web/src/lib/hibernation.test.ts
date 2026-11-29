@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closedSessionTitle, hibernationMode, noHibernation, reportedClaudeSession, withHibernationMarks } from './hibernation'
+import { closedSessionTitle, hibernationMode, noHibernation, withHibernationMarks } from './hibernation'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
 import type { ClosedHibernation, HibernationEvent } from '../types'
@@ -69,28 +69,5 @@ describe('closedSessionTitle', () => {
     const session: ClosedHibernation = { pane_id: 'w1:p7', workspace_id: 'w1', session_id: 'session-7', name: 'agent-7', title: '修登录', closed_at: '2026-11-20T08:00:00Z' }
     expect(closedSessionTitle(session)).toBe('agent-7')
     expect(closedSessionTitle({ ...session, label: '登录修复' })).toBe('登录修复')
-  })
-})
-
-describe('reportedClaudeSession', () => {
-  const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
-  it('reads the session the way the server does', () => {
-    expect(reportedClaudeSession({ source: 'herdr:claude', agent: 'claude', kind: 'id', value: id })).toBe(id)
-    expect(reportedClaudeSession({ source: 'herdr:claude', agent: 'claude', kind: 'path', value: `/home/u/.claude/projects/app/${id}.jsonl` })).toBe(id)
-    // pane 自带的优先，没有才看 Agent 上的。
-    expect(reportedClaudeSession(undefined, { source: 'herdr:claude', agent: 'claude', kind: 'id', value: id })).toBe(id)
-    expect(reportedClaudeSession({ source: 'herdr:claude', agent: 'claude', kind: 'id', value: id }, { source: 'herdr:claude', agent: 'claude', kind: 'id', value: '11111111-1111-4111-8111-111111111111' })).toBe(id)
-  })
-
-  it('gives nothing for evidence the server would not accept', () => {
-    for (const evidence of [
-      { source: 'herdr:codex', agent: 'claude', kind: 'id', value: id },
-      { source: 'herdr:claude', agent: 'codex', kind: 'id', value: id },
-      { source: 'herdr:claude', agent: 'claude', kind: 'name', value: id },
-      { source: 'herdr:claude', agent: 'claude', kind: 'id', value: id.toUpperCase() },
-      { source: 'herdr:claude', agent: 'claude', kind: 'id', value: `${id}; rm -rf /` },
-      { source: 'herdr:claude', agent: 'claude', kind: 'path', value: `/tmp/${id}.json` },
-    ]) expect(reportedClaudeSession(evidence), JSON.stringify(evidence)).toBe('')
-    expect(reportedClaudeSession()).toBe('')
   })
 })

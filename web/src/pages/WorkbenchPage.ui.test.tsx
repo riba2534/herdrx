@@ -568,8 +568,8 @@ describe('Web UI mode', () => {
 
   it('hibernates a Claude session from its menu only after confirming, then marks it hibernated', async () => {
     vi.mocked(api.hibernate).mockReset().mockResolvedValue({ state: 'hibernated', pane_id: 'p1', session_id: '11111111-1111-4111-8111-111111111111' })
-    // Herdr 只在 Agent 上报了会话文件路径：取文件名作会话编号。
-    snapshot.agents = [{ ...snapshot.agents[0], agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'path', value: '/home/u/.claude/projects/app/11111111-1111-4111-8111-111111111111.jsonl' } }]
+    // 服务端从 Herdr 的上报里认出的会话编号随 pane 下发。
+    snapshot.panes = snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, claude_session_id: '11111111-1111-4111-8111-111111111111' } : item)
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
@@ -592,9 +592,7 @@ describe('Web UI mode', () => {
 
   it('shows the reason as given when a session cannot be hibernated, sending the session the user saw', async () => {
     vi.mocked(api.hibernate).mockReset().mockRejectedValue(new APIError(409, 'session_changed', '这个终端里已经换成了另一个 Claude 会话，什么都没有输入。请刷新后再确认'))
-    // pane 自带的上报优先于 Agent 上的。
-    snapshot.panes = snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value: '22222222-2222-4222-8222-222222222222' } } : item)
-    snapshot.agents = [{ ...snapshot.agents[0], agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value: '33333333-3333-4333-8333-333333333333' } }]
+    snapshot.panes = snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, claude_session_id: '22222222-2222-4222-8222-222222222222' } : item)
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))

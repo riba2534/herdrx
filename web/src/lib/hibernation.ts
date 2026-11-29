@@ -6,7 +6,7 @@ import { agentStatusLabel, overviewTitle } from './labels'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
 import { useWakeState, wakePane, type WakeState } from './wake'
-import type { AgentSession, ClosedHibernation, HibernationEvent, HibernationState, HibernationStatus, WakeResult } from '../types'
+import type { ClosedHibernation, HibernationEvent, HibernationState, HibernationStatus, WakeResult } from '../types'
 
 /** 休眠在界面上的判断和文案只在这里：会话是否休眠、状态和横幅显示什么、终端已关闭的会话怎么提示、对话里的分隔线。 */
 
@@ -44,19 +44,6 @@ export const hibernateConfirmation = {
   danger: false,
   message: 'Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。'
     + '如果这个终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。',
-}
-
-const canonicalUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-/**
- * Herdr 集成上报的 Claude 会话编号，规则和服务端的 hibernationSessionID 一致：只认 herdr:claude 上报的
- * id，或会话文件路径的文件名，并且是规范的小写 UUID；pane 自带的优先，其次是 Agent 上的。认不出时为空。
- */
-export function reportedClaudeSession(...evidence: Array<AgentSession | undefined>) {
-  const session = evidence.find(Boolean)
-  if (!session || session.source !== 'herdr:claude' || session.agent !== 'claude') return ''
-  const value = session.kind === 'id' ? session.value : session.kind === 'path' ? (session.value.split('/').pop() || '').replace(/\.jsonl$/, '') : ''
-  return canonicalUUID.test(value) ? value : ''
 }
 
 /** 会话菜单和任务列表里「休眠此会话」那一项的文字；图标和点击由各自的菜单给。 */

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"path"
+	"strings"
+	"uuid"
 
 	"github.com/riba2534/herdrx/internal/terminalgeometry"
 )
@@ -93,14 +96,35 @@ type AgentSession struct {
 	Value  string `json:"value"`
 }
 
-// Agent 会话引用可能带远端绝对路径，浏览器也用不到它；下发 snapshot 时去掉。
+// ClaudeSessionID 是 Herdr Claude 集成上报的会话编号：kind 为 id 时取 value，为 path 时取文件名去掉 .jsonl。
+// 它之后会拼进 shell 命令行，只接受规范的小写 UUID；别的来源或形状都为空。
+func ClaudeSessionID(evidence *AgentSession) string {
+	if evidence == nil || evidence.Source != "herdr:claude" || evidence.Agent != "claude" {
+		return ""
+	}
+	value := evidence.Value
+	switch evidence.Kind {
+	case "id":
+	case "path":
+		value = strings.TrimSuffix(path.Base(value), ".jsonl")
+	default:
+		return ""
+	}
+	if parsed, err := uuid.Parse(value); err != nil || parsed.String() != value {
+		return ""
+	}
+	return value
+}
+
+// Agent 会话引用可能带远端绝对路径，浏览器也用不到它；下发 snapshot 时去掉，只给出由它认出的 Claude 会话编号。
 // 外层同名字段的 JSON 深度更浅，会遮蔽内嵌结构体里的 agent_session。
 func (p Pane) MarshalJSON() ([]byte, error) {
 	type plain Pane
 	return json.Marshal(struct {
 		plain
-		AgentSession *AgentSession `json:"agent_session,omitempty"`
-	}{plain: plain(p)})
+		AgentSession    *AgentSession `json:"agent_session,omitempty"`
+		ClaudeSessionID string        `json:"claude_session_id,omitempty"`
+	}{plain: plain(p), ClaudeSessionID: ClaudeSessionID(p.AgentSession)})
 }
 
 func (a Agent) MarshalJSON() ([]byte, error) {
