@@ -394,10 +394,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const scroller = tabsRef.current
     if (!scroller) return
     const update = () => {
-      setTabOverflow({
-        left: scroller.scrollLeft > 1,
-        right: scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
-      })
+      const left = scroller.scrollLeft > 1
+      const right = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1
+      // 快照每次推送都会重跑这里，没变就保留原对象，免得整页再渲染一遍。
+      setTabOverflow((current) => current.left === left && current.right === right ? current : { left, right })
     }
     update()
     scroller.addEventListener('scroll', update)
