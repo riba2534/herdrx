@@ -235,6 +235,22 @@ describe('Web UI mode', () => {
     expect(call).toHaveBeenCalledWith('workspace.move', { workspace_id: 'w2', insert_index: 0 })
   })
 
+  it('asks to upgrade Herdr when it does not know how to move a workspace, instead of the raw error', async () => {
+    twoWorkspaces()
+    call.mockImplementation(async (method: string) => { if (method === 'workspace.move') throw Object.assign(new Error('invalid_request: unknown variant `workspace.move`, expected one of `workspace.create`'), { code: 'herdr_error' }); return {} })
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: 'alpha 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '下移' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前 Herdr 版本不支持调整工作区顺序，请在远程主机升级 Herdr 后重试')
+    expect(screen.queryByText(/unknown variant/)).not.toBeInTheDocument()
+
+    // 别的失败照原样说。
+    call.mockImplementation(async (method: string) => { if (method === 'workspace.move') throw new Error('主机连接尚未就绪'); return {} })
+    fireEvent.click(screen.getByRole('button', { name: 'beta 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '上移' }))
+    expect(await screen.findByText('主机连接尚未就绪')).toBeInTheDocument()
+  })
+
   it('selects the session last used on this host after visiting another host', async () => {
     twoWorkspaces()
     const first = render(<WorkbenchPage hostID="host"/>)

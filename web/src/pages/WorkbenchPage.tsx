@@ -30,6 +30,7 @@ import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
+import { herdrMethodUnsupported } from '../lib/herdrErrors'
 import { canHibernate, hibernateConfirmation, hibernateError, hibernationMode, paneHibernation, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
@@ -1262,7 +1263,16 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   const moveWorkspace = (workspaceID: string, index: number) => {
     const target = workspaceMoveTarget(workspaceID, index)
-    if (target >= 0) runAction(async () => { await client.call('workspace.move', { workspace_id: workspaceID, insert_index: target }) })
+    if (target < 0) return
+    runAction(async () => {
+      try {
+        await client.call('workspace.move', { workspace_id: workspaceID, insert_index: target })
+      } catch (reason) {
+        // 旧版 Herdr 没有这个方法：说清楚要升级 Herdr，不显示原始的英文报错。
+        if (herdrMethodUnsupported(reason, 'workspace.move')) throw new Error('当前 Herdr 版本不支持调整工作区顺序，请在远程主机升级 Herdr 后重试')
+        throw reason
+      }
+    })
   }
   const groupReorder = (workspace: Workspace, index: number): SessionGroupReorder => ({
     dragging: groupDrag?.workspaceID === workspace.workspace_id,
