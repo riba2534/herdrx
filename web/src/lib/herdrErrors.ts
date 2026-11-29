@@ -1,3 +1,6 @@
+/** 远程读取返回 reason 为 revoked（受控端不再接受当前连接）时，各处共用的说明和下一步。 */
+export const CONTROLLED_HOST_REVOKED_TEXT = '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。'
+
 /**
  * 工作台 RPC 失败时，服务端把 Herdr 的错误原样转成 `"<code>: <message>"`（code 为 herdr_error），
  * 外面可能还包着一层连接说明。判断「这个 Herdr 不认识该方法」和服务端 internal/herdr 的

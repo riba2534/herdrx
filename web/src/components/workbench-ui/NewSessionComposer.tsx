@@ -4,6 +4,7 @@ import { Form, Input } from '../Form'
 import { Select, SelectOption } from '../Select'
 import { Button } from '../ui'
 import { APIError, api } from '../../lib/api'
+import { CONTROLLED_HOST_REVOKED_TEXT } from '../../lib/herdrErrors'
 import { createClientID } from '../../lib/workbench'
 import type { Launcher, LaunchersResult, SessionAgent, Snapshot, StartSessionResult } from '../../types'
 import { DirectoryBrowser, DirectoryField, expandHome, recentDirectories, rememberDirectory } from './DirectoryField'
@@ -53,7 +54,7 @@ function cwdSuggestions(hostID: string, snapshot: Snapshot | null, workspaceID: 
 const TYPE_A_NAME = '可以在上面填写 zsh 里的 alias 名，或直接用 claude。'
 const fallbackHints: Record<string, string> = {
   unsupported_agent: `这台主机的受控端版本较旧，列不出 zsh 里的 Claude 启动器；在远程主机执行 herdrx update 升级后重新打开新建页面即可从列表选择。现在${TYPE_A_NAME}`,
-  revoked: `${'这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。'}现在${TYPE_A_NAME}`,
+  revoked: `${CONTROLLED_HOST_REVOKED_TEXT}现在${TYPE_A_NAME}`,
   shell_unavailable: `远程主机上没有找到 zsh，读不到 alias。${TYPE_A_NAME}`,
   timeout: `读取 zsh alias 超时（.zshrc 加载较慢）；可以点「重新读取」。也${TYPE_A_NAME}`,
   read_failed: `读取 zsh alias 失败；可以点「重新读取」。也${TYPE_A_NAME}`,

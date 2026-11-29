@@ -1,4 +1,5 @@
 import { api, currentSessionID, onAuthEvent } from './api'
+import { CONTROLLED_HOST_REVOKED_TEXT } from './herdrErrors'
 import type { PaneSkill, PaneSkillsResult } from '../types'
 
 // 对话视图输入框的 skill 补全：取数、缓存、触发判断、过滤和填入。
@@ -112,7 +113,7 @@ export function skillsNote(result: PaneSkillsResult): string {
     case '':
       if (!result.skills.length) return '发出第一条消息后才能列出 skill'
       if (result.manual === 'unsupported_agent') return '这台主机的受控端版本较旧，列不出只能手动调用的 skill；在远程主机执行 herdrx update 升级后即可补全。'
-      if (result.manual === 'revoked') return '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。'
+      if (result.manual === 'revoked') return CONTROLLED_HOST_REVOKED_TEXT
       return result.stale || result.manual ? '列表可能不全' : ''
     case 'unsupported_transport':
       return '当前接入方式读不到 skill 列表，可打开终端输入 / 查看。'

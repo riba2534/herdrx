@@ -6,6 +6,7 @@ import { LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { api, APIError } from '../../lib/api'
 import { basename } from '../../lib/chat/toolDescriptor'
 import { resolveFileRef, suffixCandidates, type FileRef } from '../../lib/fileRefs'
+import { CONTROLLED_HOST_REVOKED_TEXT } from '../../lib/herdrErrors'
 import { createClientID } from '../../lib/workbench'
 import type { FileContent } from '../../types'
 import { Form } from '../Form'
@@ -64,7 +65,7 @@ const RENDER_LIMIT = 256 * 1024 // 更大的 md 默认看源码：手机上渲�
 
 const UNSUPPORTED: Record<string, string> = {
   unsupported_agent: '这台主机的受控端版本较旧，打不开文件预览；在远程主机执行 herdrx update 升级受控端后即可预览。',
-  revoked: '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。',
+  revoked: CONTROLLED_HOST_REVOKED_TEXT,
   python_unavailable: '远程主机上没有 python3，读不了文件。',
   timeout: '读取超时，请稍后重试。',
   read_failed: '读取失败，请稍后重试。',
