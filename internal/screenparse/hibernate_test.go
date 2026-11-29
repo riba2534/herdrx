@@ -86,12 +86,12 @@ func TestHasBackgroundAgents(t *testing.T) {
 		}
 	}
 	for footer, want := range map[string]bool{
-		"  ⏵⏵ accept edits on · ← 1 agent":               false,
+		"  ⏵⏵ accept edits on · ← 1 agent":                             false,
 		"  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents": false,
-		"  ⏵⏵ accept edits on · 2 teammates":             true,
-		"  ⏸ manual mode on · ← for agents":              false,
-		"  ⏵⏵ accept edits on (shift+tab to cycle)":      false,
-		"  ⏵⏵ accept edits on · /tasks to see subagents": false,
+		"  ⏵⏵ accept edits on · 2 teammates":                           true,
+		"  ⏸ manual mode on · ← for agents":                            false,
+		"  ⏵⏵ accept edits on (shift+tab to cycle)":                    false,
+		"  ⏵⏵ accept edits on · /tasks to see subagents":               false,
 	} {
 		if got := HasBackgroundAgents(screen(rule, "❯ ", rule, footer)); got != want {
 			t.Errorf("%q: HasBackgroundAgents = %v, want %v", footer, got, want)

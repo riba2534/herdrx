@@ -103,6 +103,21 @@ describe('terminal size control contract', () => {
     expect(await pending).toBe(false)
   })
 
+  it('shows keys held back during a hibernation on their terminal without touching size control', async () => {
+    await open(); await control()
+    const hostState = vi.fn(); client.onState(hostState)
+    const controlState = vi.fn(); client.onTerminalControl('p1', controlState)
+    socket.receive({ t: 'error', code: 'pane_hibernated', message: 'stale stream', stream_id: 7, stream_epoch: 'epoch-old', pane_id: 'p1' })
+    expect(controlState).toHaveBeenCalledTimes(1)
+    socket.receive({ t: 'error', code: 'pane_hibernated', message: '这个会话正在休眠或恢复，输入没有发出去，免得打断它。请几秒后再试', stream_id: 7, stream_epoch: 'epoch-a', pane_id: 'p1' })
+    expect(controlState).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'owned', control_generation: 'generation-a', reason: '这个会话正在休眠或恢复，输入没有发出去，免得打断它。请几秒后再试' }))
+    expect(hostState).not.toHaveBeenCalled()
+    client.resize(7, 50, 20)
+    expect(socket.messages('terminal.resize_v2')).toHaveLength(1)
+    vi.advanceTimersByTime(5000)
+    expect(controlState).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'owned', reason: undefined }))
+  })
+
   it('contains lease errors to their stream and ignores errors from an old generation', async () => {
     await open(); await control()
     const hostState = vi.fn(); client.onState(hostState)

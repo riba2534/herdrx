@@ -501,7 +501,18 @@ export class WorkbenchClient {
       }
     } else if (message.t === 'error' && !message.id && typeof message.stream_id === 'number') {
       const metadata = this.streamMetadata.get(message.stream_id), lease = this.controlLeases.get(message.stream_id)
-      if (!metadata || metadata.epoch !== message.stream_epoch || !lease || lease.control_generation !== message.control_generation) return
+      if (!metadata || metadata.epoch !== message.stream_epoch) return
+      // 休眠或恢复进行中，服务端拦下了这条流的按键：尺寸控制不变，只把原因挂到这个终端上，几秒后撤掉。
+      if (message.code === 'pane_hibernated') {
+        const paneID = metadata.paneID, reason = String(message.message || '这个会话正在休眠或恢复，输入没有发出去，请几秒后再试')
+        this.emitControl({ ...(this.controlStates.get(paneID) || { pane_id: paneID, state: 'available' }), reason })
+        setTimeout(() => {
+          const state = this.controlStates.get(paneID)
+          if (state?.reason === reason) this.emitControl({ ...state, reason: undefined })
+        }, 5000)
+        return
+      }
+      if (!lease || lease.control_generation !== message.control_generation) return
       this.releaseControl(message.stream_id)
       this.emitControl({ pane_id: metadata.paneID, state: 'blocked', stream_id: message.stream_id, stream_epoch: metadata.epoch, reason: String(message.message || '尺寸控制已结束，请重新选择。') })
     } else if (message.t === 'error' && !message.id) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -90,7 +91,7 @@ func (a *API) wakePane(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	defer release()
-	// 和休眠、发送共用 pane 锁；同一会话的几次唤醒依次进行，后来的看到已经醒了直接返回。
+	// 和休眠、发送共用 pane 锁，最多等 paneLockWait，等不到回 pane_busy；同一会话的几次唤醒依次进行，后来的看到已经醒了直接返回。
 	unlock, err := a.lockPane(ctx, host.ID, paneID)
 	if err != nil {
 		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，请稍后重试")
@@ -170,7 +171,7 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 		}
 		return reply
 	}
-	pane, _ := hibernationTarget(snapshot, row.PaneID)
+	pane, agent := hibernationTarget(snapshot, row.PaneID)
 	if pane == nil {
 		if newTab {
 			return a.wakeInNewTab(ctx, endpoint, host, row, row.PaneLabel) // pane 关了，名字取休眠时记下的。
@@ -179,6 +180,17 @@ func (a *API) runWake(ctx context.Context, host store.Host, row store.AgentHiber
 	}
 	// 原来的 pane 里跑着别的程序（Herdr 还报着 Agent 也一样）不算醒了：sessionRunningIn 只认跑着这个会话的。
 	if newTab {
+		// `claude -c`、`-r` 手动恢复时 argv 里没有会话编号，认不出是不是同一个会话：原来的终端里在跑 Claude 就不另起一份。
+		// 终端已关闭、pane 编号已归别的终端的会话不看它。
+		if row.ErrorCode != hibernationPaneClosed && pane.TerminalID == row.TerminalID {
+			process, err := readPaneProcess(ctx, endpoint, row.PaneID)
+			if err != nil {
+				return wakeError(http.StatusBadGateway, "check_failed", "没能核对原来的终端，什么都没有输入，请重试")
+			}
+			if process.claudeRunning() && (pane.Agent == "claude" || (agent != nil && agent.Agent == "claude") || len(process.argv) > 0 && path.Base(process.argv[0]) == "claude") {
+				return wakeError(http.StatusConflict, "claude_running", "原来的终端里正在运行 Claude（可能是手动恢复的），请先打开原终端确认")
+			}
+		}
 		return a.wakeInNewTab(ctx, endpoint, host, row, pane.Label)
 	}
 	reason, err := wakeInPlaceBlocked(ctx, endpoint, *pane, row)
