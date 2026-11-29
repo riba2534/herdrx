@@ -16,7 +16,6 @@ import { backPath, navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
-import { withWorkbenchMode } from '../lib/workbenchMode'
 import { lastWorkbenchHost } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewClosed, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal, WakeResult } from '../types'
 import './TaskListPage.css'
@@ -166,8 +165,8 @@ export function TaskListPage() {
     setFilter(value)
   }
 
-  // 「打开」进对话或画面，「打开终端」原地打开它的终端；都在 Web UI 里，只管这一次，不改设备上记的模式。
-  const go = (task: Task, terminal: boolean) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id, terminal), 'ui'))
+  // 「打开」选中这个会话，「打开终端」再打开它的终端；都按这台设备记住的模式打开，和推送通知一样。
+  const go = (task: Task, terminal: boolean) => navigate(workbenchPaneURL(task.item.host_id, task.item.pane_id, terminal))
   const open = (task: Task) => go(task, false)
 
   const run = (action: () => Promise<unknown>) => {
@@ -182,13 +181,13 @@ export function TaskListPage() {
     run(() => callHost(item.host_id, 'pane.close', { pane_id: item.pane_id }))
   }
 
-  // 「休眠此会话」：只在用户确认后休眠；不能休眠时原样显示服务端的原因。
+  // 「休眠此会话」：只在用户确认后休眠，带上列表里这个会话的编号；不能休眠时原样显示服务端的原因。
   const hibernate = async (item: AgentOverviewItem) => {
     const { message, ...options } = hibernateConfirmation
     if (!await confirm(message, options)) return
     setActionError('')
     try {
-      await api.hibernate(item.host_id, item.pane_id)
+      await api.hibernate(item.host_id, item.pane_id, item.session_id)
     } catch (reason) {
       setActionError(hibernateError(reason))
     }
@@ -244,7 +243,7 @@ export function TaskListPage() {
   const unreadable = Boolean(filter.host) && failedHosts.length > 0 && <EmptyState icon={<TriangleAlert size={32}/>} title="暂时无法读取这台主机" detail="请查看下方原因，主机恢复后这里会自动更新。"/>
   const closedSessions = inHost(overview?.closed || [])
   const openIdleHibernation = () => setIdleSessions(agents.filter(idleHibernationCandidate).map((item) => ({
-    host_id: item.host_id, pane_id: item.pane_id, title: overviewTitle(item),
+    host_id: item.host_id, pane_id: item.pane_id, session_id: item.session_id, title: overviewTitle(item),
     place: [...new Set([showHost && item.host_name, item.workspace_label, lastPathSegment(item.cwd)].filter(Boolean))].join(' · '),
   })))
   const pendingCount = overview?.attention_count || 0
@@ -298,7 +297,7 @@ export function TaskListPage() {
       {closedSessions.length > 0 && <section className="task-group" aria-labelledby="tasks-closed">
         <h2 id="tasks-closed">终端已关闭的会话<span className="task-count">{closedSessions.length}</span></h2>
         <ul className="task-list">{closedSessions.map((session) => <ClosedSessionRow key={`${session.host_id}:${session.pane_id}`} session={session} showHost={showHost}
-          onResumed={(location) => navigate(withWorkbenchMode(workbenchPaneURL(session.host_id, location.pane_id), 'ui'))}
+          onResumed={(location) => navigate(workbenchPaneURL(session.host_id, location.pane_id))}
           onDismissed={() => void load()}/>)}</ul>
       </section>}
       {overview && failedHosts.length > 0 && <section className="task-group" aria-labelledby="tasks-failed">

@@ -168,8 +168,9 @@ export const api = {
   startSession: (hostID: string, input: StartSessionInput) =>
     request<StartSessionResult>(`/api/hosts/${encodeURIComponent(hostID)}/sessions`, { method: 'POST', body: JSON.stringify(input) }),
   // 只在用户确认「休眠此会话」后调用；不能休眠时 409，error 是给用户看的中文说明。
-  hibernate: (hostID: string, paneID: string) =>
-    request<HibernateResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernate`, { method: 'POST', body: JSON.stringify({}) }),
+  // sessionID 是用户确认时看到的会话；服务端发现换了会话就回 409 session_changed，什么都不输入。
+  hibernate: (hostID: string, paneID: string, sessionID?: string) =>
+    request<HibernateResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernate`, { method: 'POST', body: JSON.stringify(sessionID ? { session_id: sessionID } : {}) }),
   wake: (hostID: string, paneID: string, input: { new_tab?: boolean; retry?: boolean }) =>
     request<WakeResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/wake`, { method: 'POST', body: JSON.stringify(input) }),
   sessionHibernations: (hostID: string, sessionID: string) =>

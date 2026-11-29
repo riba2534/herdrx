@@ -229,6 +229,46 @@ describe('TerminalPane paste interception', () => {
     act(() => send!('new explicit input'))
     expect(input).toHaveBeenLastCalledWith(8, 'new explicit input')
   })
+  it('sends no keys, text or images while the session is hibernating or waking, and says to wait', async () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    const input = vi.spyOn(client, 'sendInput').mockReturnValue(true)
+    const call = vi.spyOn(client, 'call').mockResolvedValue({})
+    const paste = vi.spyOn(api, 'pasteImage').mockResolvedValue({ ok: true, path: '/staged/a.png', injected: true })
+    let send: ((data: string) => void) | null = null
+    let sendKey: ((key: string) => void) | undefined
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, onControlReady: (handler: ((data: string) => void) | null, key?: (key: string) => void) => { send = handler; sendKey = key }, theme: {}, enhancedContrast: false, toolsTarget: document.body }
+    const view = render(<TerminalPane {...props} hibernation="hibernating"/>)
+    await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('status')).toHaveTextContent('正在休眠，稍等几秒')
+    const typeAll = () => {
+      act(() => terminalHarness.dataHandler?.('typed'))
+      act(() => send!('from the dock'))
+      act(() => sendKey!('shift+enter'))
+    }
+    typeAll()
+    const pasteImage = () => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(pasteEvent, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => new File(['png'], 'a.png', { type: 'image/png' }) }] } })
+      fireEvent(document.querySelector('.terminal-host')!, pasteEvent)
+    }
+    pasteImage()
+    expect(await screen.findByText('正在休眠，稍等几秒后再粘贴图片。')).toBeInTheDocument()
+    view.rerender(<TerminalPane {...props} hibernation="waking"/>)
+    expect(screen.getByRole('status')).toHaveTextContent('正在恢复，稍等几秒')
+    typeAll()
+    await act(async () => {})
+    expect(input).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+    expect(paste).not.toHaveBeenCalled()
+    // 已休眠（shell 在前台）照常能打字。
+    view.rerender(<TerminalPane {...props} hibernation="hibernated"/>)
+    for (const text of ['正在休眠，稍等几秒', '正在恢复，稍等几秒']) expect(screen.queryByText(text)).not.toBeInTheDocument()
+    act(() => terminalHarness.dataHandler?.('ls'))
+    expect(input).toHaveBeenLastCalledWith(7, 'ls')
+  })
+
   it('sends input typed before the first open, but never replays input typed while reconnecting', async () => {
     const client = new WorkbenchClient('hst_test')
     const resolvers: Array<(id: number) => void> = []

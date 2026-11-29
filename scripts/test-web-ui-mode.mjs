@@ -153,7 +153,7 @@ function overviewOf(snapshot) {
 }
 
 const HIBERNATE_REFUSED = [409, { code: 'agent_busy', error: 'Claude 正在回复，等这一轮结束后再休眠' }]
-const HIBERNATE_CONFIRM = 'Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。'
+const HIBERNATE_CONFIRM = 'Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。如果这个终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。'
 
 // 每个 fixture 一份状态；同一时刻只有一个 fixture 在用。
 let state = null

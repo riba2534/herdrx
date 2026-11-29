@@ -320,7 +320,7 @@ describe('workbench shell sidebar', () => {
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
     act(() => emitSnapshot(snapshot, { panes: { 'w1:p1': 'hibernated' }, modes: {}, closed: [] }))
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
-    expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · 1 · 已休眠')
+    expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · alpha · 已休眠')
   })
 })
 
@@ -350,7 +350,7 @@ describe('workbench session restore', () => {
     vi.mocked(api.workbenchSession).mockResolvedValue({ session: savedW2 })
     render(<WorkbenchPage hostID="host"/>)
     await waitFor(() => expect(screen.getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true'))
-    expect(screen.queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /agent1/ })).not.toHaveAttribute('aria-current')
     expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta')
     await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({
       host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', client_class: 'desktop',
@@ -440,7 +440,7 @@ describe('workbench session restore', () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('alpha'))
     expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
-    expect(screen.queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /agent2/ })).not.toHaveAttribute('aria-current')
   })
 })
 
@@ -498,15 +498,15 @@ describe('workbench sidebar context menus', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w1:p2', label: 'renamed-agent' }))
   })
 
-  it('lists only the current workspace\'s Agents, labelled by tab', async () => {
+  it('lists the Agents of every workspace, labelled by workspace, whichever workspace is open', async () => {
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
     const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
-    expect(within(sidebar).getByRole('button', { name: /agent1/ })).toHaveTextContent(/agent1\s*1/)
-    expect(within(sidebar).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
-    fireEvent.click(within(sidebar).getByRole('button', { name: /beta/ }))
-    expect(await within(sidebar).findByRole('button', { name: /agent2/ })).toBeInTheDocument()
-    expect(within(sidebar).queryByRole('button', { name: /agent1/ })).not.toBeInTheDocument()
+    const agentRows = () => [...sidebar.querySelectorAll('.agent-row')].map((row) => row.querySelector('.agent-meta')?.textContent)
+    expect(agentRows()).toEqual(['agent1alpha', 'agent2beta'])
+    fireEvent.click(within(sidebar).getAllByRole('button', { name: /beta/ }).find((row) => row.classList.contains('workspace-row'))!)
+    await waitFor(() => expect(within(sidebar).getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true'))
+    expect(agentRows()).toEqual(['agent1alpha', 'agent2beta'])
   })
 
   it('shows a finished round the user has seen as idle, up through its tab and workspace', async () => {
@@ -522,7 +522,7 @@ describe('workbench sidebar context menus', () => {
     const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
     const dots = () => [
       within(sidebar).getByRole('button', { name: /agent3/ }),
-      within(sidebar).getByRole('button', { name: /alpha/ }),
+      within(sidebar).getAllByRole('button', { name: /alpha/ }).find((row) => row.classList.contains('workspace-row'))!,
       document.querySelectorAll('.tab-select')[1] as HTMLElement,
     ].map((row) => row.querySelector('.status-dot')?.getAttribute('aria-label'))
     // The marker is for an earlier round: Herdr's status stays.
@@ -539,7 +539,9 @@ describe('workbench sidebar context menus', () => {
     const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
     const titles = within(switcher).getAllByRole('heading', { level: 3 }).map((item) => item.textContent)
     expect(titles.slice(0, 4)).toEqual(['工作区', '标签页', '终端', 'Agent'])
-    expect(within(switcher).queryByRole('button', { name: /agent2/ })).not.toBeInTheDocument()
+    // Agent 组和侧栏一样列出所有工作区的 Agent，标出所在工作区。
+    const agentGroup = within(switcher).getByRole('heading', { name: 'Agent', level: 3 }).parentElement as HTMLElement
+    expect(within(agentGroup).getByRole('button', { name: /agent2/ })).toHaveTextContent(/beta/)
   })
 })
 
