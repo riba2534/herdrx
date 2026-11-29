@@ -725,11 +725,14 @@ func (s *IPCServer) revokePendingEnrollment(cfg Config) (Config, error) {
 		return nil
 	})
 	if err != nil {
-		valid := "the old connection string is still valid"
-		if !cfg.Enrollment.ExpiresAt.IsZero() {
-			valid += " until " + cfg.Enrollment.ExpiresAt.UTC().Format("15:04:05 UTC")
+		if !shouldRestoreEphemeral(cfg) {
+			return cfg, fmt.Errorf("revoke pending connection string: %w", err)
 		}
-		return cfg, fmt.Errorf("%s because revoking it failed: %v; make %s writable, then rerun herdrx connect --renew --plain to revoke it, or run herdrx unpair", valid, err, s.store.ConfigPath())
+		until := cfg.Enrollment.ExpiresAt
+		if cfg.Binding.Status == "prepared" && cfg.Binding.PreparedExpiresAt.After(until) {
+			until = cfg.Binding.PreparedExpiresAt
+		}
+		return cfg, fmt.Errorf("the old connection string is still valid until %s because revoking it failed: %v; make %s writable, then rerun herdrx connect --renew --plain to revoke it, or run herdrx unpair", until.Local().Format("15:04:05 MST"), err, s.store.ConfigPath())
 	}
 	s.mu.Lock()
 	s.closeEphemeralLocked()
