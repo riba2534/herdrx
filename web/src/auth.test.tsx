@@ -5,6 +5,7 @@ import { AUTH_CHECK_TIMEOUT_MS, AuthProvider, useAuth } from './auth'
 import { api, csrf, currentSessionID, invalidateAuthentication } from './lib/api'
 import { FakeIndexedDB } from './lib/chatOfflineCopy.fakeIndexedDB'
 import { chatCopyKey } from './lib/chatOfflineCopyStore'
+import { lastWorkbenchHost, rememberHostLocation, retainHostLocations } from './lib/workbenchSession'
 
 const user = { id: 'user-a', email: 'user@example.test', display_name: 'Member', role: 'user' as const }
 const login = (id = 'login-a') => ({ user, csrf_token: 'csrf-' + id, session_id: id })
@@ -215,5 +216,46 @@ describe('chat offline copy cleanup', () => {
     await waitFor(() => expect(screen.getByTestId('error')).toHaveTextContent('network unavailable'))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
     expect(keys()).toHaveLength(2)
+  })
+})
+
+// 这些用例只经 AuthProvider 的登录事件：每台主机的位置和上次用的主机只属于登录的账号。
+describe('workbench location cleanup', () => {
+  const remembered = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) || '').filter((key) => key.startsWith('herdrx.workbench-location.') || key === 'herdrx.workbench-last-host').sort()
+  // 记录是 owner 这个账号登录时留下的。
+  const seed = (owner: string) => {
+    retainHostLocations(owner)
+    rememberHostLocation({ host_id: 'h1', workspace_id: 'w1', tab_id: 't1', pane_id: 'p1' })
+    rememberHostLocation({ host_id: 'h2', workspace_id: 'w2' })
+  }
+  beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  it('keeps the records through a reload of the same account and clears them on sign-out', async () => {
+    seed(user.id)
+    await mountSignedIn()
+    expect(remembered()).toEqual(['herdrx.workbench-last-host', 'herdrx.workbench-location.h1', 'herdrx.workbench-location.h2'])
+    expect(lastWorkbenchHost()).toBe('h2')
+    fetchMock.mockResolvedValueOnce(response({ ok: true }))
+    fireEvent.click(screen.getByRole('button', { name: '退出' }))
+    await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent('anonymous'))
+    expect(remembered()).toEqual([])
+  })
+
+  it('clears them when a protected request finds the login expired', async () => {
+    seed(user.id)
+    await mountSignedIn()
+    expect(remembered()).toHaveLength(3)
+    fetchMock.mockResolvedValueOnce(response({ code: 'unauthorized' }, 401))
+    await act(async () => { await expect(api.hosts()).rejects.toMatchObject({ status: 401 }) })
+    expect(remembered()).toEqual([])
+  })
+
+  it('clears another account\'s records when this one signs in', async () => {
+    seed('user-b')
+    expect(remembered()).toHaveLength(3)
+    await mountSignedIn()
+    expect(remembered()).toEqual([])
+    expect(lastWorkbenchHost()).toBe('')
   })
 })

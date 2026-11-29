@@ -49,6 +49,36 @@ function hostLocationKey(hostID: string) {
   return `herdrx.workbench-location.${hostID}`
 }
 
+// 上面两项记下时登录的账号：每台主机的位置和上次用的主机只属于这个账号。
+const LOCATION_OWNER_KEY = 'herdrx.workbench-location-owner'
+
+/** 登出、登录失效（401）时清掉每台主机的位置和上次用的主机，下一个用这台设备的人看不到。 */
+export function clearHostLocations(storage: Storage | undefined = localStorage) {
+  try {
+    if (!storage) return
+    for (let index = storage.length - 1; index >= 0; index--) {
+      const key = storage.key(index)
+      if (key?.startsWith('herdrx.workbench-location.')) storage.removeItem(key)
+    }
+    storage.removeItem(LAST_HOST_KEY)
+    storage.removeItem(LOCATION_OWNER_KEY)
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
+/** 登录后：换了账号（或记录不知道属于谁）就先清掉，再记下现在的账号；同一账号刷新、重新登录都保留。 */
+export function retainHostLocations(userID: string, storage: Storage | undefined = localStorage) {
+  try {
+    if (!storage || !userID) return
+    if (storage.getItem(LOCATION_OWNER_KEY) === userID) return
+    clearHostLocations(storage)
+    storage.setItem(LOCATION_OWNER_KEY, userID)
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
 export function rememberHostLocation(location: WorkbenchLocation, storage: Storage | undefined = localStorage) {
   try {
     storage?.setItem(hostLocationKey(location.host_id), JSON.stringify({ workspace_id: location.workspace_id, tab_id: location.tab_id, pane_id: location.pane_id }))
