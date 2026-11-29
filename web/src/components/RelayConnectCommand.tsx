@@ -15,8 +15,9 @@ function quote(value: string) { return `'${value.replaceAll("'", "'\\''")}'` }
 // 发行版查不到时照样给命令；这段只解释为什么没法确认远程主机的 CLI 认不认识 --workbench。
 function releaseNote(release: CLIRelease | 'failed' | null) {
   const old = '若远程主机的 herdrx 提示 flag provided but not defined: -workbench，说明版本较旧'
-  if (release === 'failed') return `无法向工作台查询可下载的 CLI 版本（请检查网络与登录状态）。${old}：运行 ~/.local/bin/herdrx update 升级后重试，或删掉 --workbench 及之后的参数改用公共中继。`
-  if (release?.status === 'unavailable') return `暂时查不到 GitHub 上的 CLI 版本（GitHub 超时、限流，或工作台主机连不上 GitHub）。${old}：运行 ~/.local/bin/herdrx update 升级后重试，或删掉 --workbench 及之后的参数改用公共中继。`
+  const upgrade = `${old}：运行 ~/.local/bin/herdrx update 升级后重试，或删掉 --workbench 及之后的参数改用公共中继。`
+  if (release === 'failed') return `无法向工作台查询可下载的 CLI 版本（请检查网络与登录状态）。${upgrade}`
+  if (release?.status === 'unavailable') return `暂时查不到 GitHub 上的 CLI 版本（GitHub 超时、限流，或工作台主机连不上 GitHub）。${upgrade}`
   if (release?.status === 'unpublished') return `GitHub 上还没有发布 CLI 版本。${old}，请删掉 --workbench 及之后的参数改用公共中继。`
   return ''
 }
