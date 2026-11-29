@@ -52,7 +52,7 @@ function cwdSuggestions(hostID: string, snapshot: Snapshot | null, workspaceID: 
 // 列表不可用或为空时，服务端接受任何合法的名字：可以手填 alias 名，或直接用 claude。
 const TYPE_A_NAME = '可以在上面填写 zsh 里的 alias 名，或直接用 claude。'
 const fallbackHints: Record<string, string> = {
-  unsupported_agent: `这台主机的受控端版本较旧，列不出 zsh 里的 Claude 启动器；升级受控端后重新打开新建页面即可从列表选择。现在${TYPE_A_NAME}`,
+  unsupported_agent: `这台主机的受控端版本较旧，列不出 zsh 里的 Claude 启动器；在远程主机执行 herdrx update 升级后重新打开新建页面即可从列表选择。现在${TYPE_A_NAME}`,
   shell_unavailable: `远程主机上没有找到 zsh，读不到 alias。${TYPE_A_NAME}`,
   timeout: `读取 zsh alias 超时（.zshrc 加载较慢）；可以点「重新读取」。也${TYPE_A_NAME}`,
   read_failed: `读取 zsh alias 失败；可以点「重新读取」。也${TYPE_A_NAME}`,
