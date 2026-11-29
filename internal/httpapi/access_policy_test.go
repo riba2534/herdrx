@@ -136,10 +136,14 @@ func TestLocalAndRemoteHostHTTPAuthorization(t *testing.T) {
 		requestJSON(t, member, "POST", root+"/panes/w1G:p1/wake", mcsrf, map[string]any{"new_tab": true}, 404)
 		requestJSON(t, member, "GET", root+"/sessions/4720c859-4662-4415-ad2d-8cb5e4ff2ecc/hibernations", "", nil, 404)
 		requestJSON(t, member, "DELETE", root+"/panes/w1G:p1/hibernation", mcsrf, nil, 404)
+		requestJSON(t, member, "GET", root+"/panes/w1G:p1/skills?session=s1", mcsrf, nil, 404)
 		requestJSON(t, member, "POST", root+"/file", mcsrf, map[string]any{"path": "/etc/hosts"}, 404)
 		requestJSON(t, member, "DELETE", root, mcsrf, nil, 404)
 	}
 	deny(local)
+	// Reading skills lists directories on the remote host: like the launcher probe it needs the CSRF header,
+	// even on the member's own host.
+	requestJSON(t, member, "GET", srv.URL+"/api/hosts/"+ssh+"/panes/w1G:p1/skills?session=s1", "", nil, 403)
 	// Simulate a legacy local record and role loss through an independent SQLite connection.
 	raw, err := sql.Open("sqlite", filepath.Join(a.config.DataDir, "herdrx.db"))
 	if err != nil {

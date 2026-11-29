@@ -102,6 +102,7 @@ type transcriptFixture struct {
 	db     *store.Store
 	server string
 	client *http.Client
+	csrf   string
 	owner  string
 	host   store.Host
 	pool   *transcriptTestPool
@@ -120,7 +121,7 @@ func newTranscriptFixture(t *testing.T, endpoint herdr.Endpoint) *transcriptFixt
 	}
 	pool := &transcriptTestPool{endpoint: endpoint}
 	value.hosts = pool
-	return &transcriptFixture{api: value, db: db, server: server.URL, client: client, owner: owner, host: host, pool: pool}
+	return &transcriptFixture{api: value, db: db, server: server.URL, client: client, csrf: info["csrf_token"].(string), owner: owner, host: host, pool: pool}
 }
 
 // get 发一次读取请求并返回原始响应；不需要 CSRF（只读 GET）。
