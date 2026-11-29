@@ -9,7 +9,6 @@ package fileview
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,17 +39,14 @@ const (
 	Timeout = 8 * time.Second
 )
 
-// Machine-readable reasons, matching FilePreview.reason in web/src/types.ts.
+// Machine-readable reasons, matching FileContent.reason in web/src/types.ts.
+// They are dirlist's: both readers run through the same transport.
 const (
-	ReasonUnsupportedAgent  = "unsupported_agent"
-	ReasonPythonUnavailable = "python_unavailable"
-	ReasonTimeout           = "timeout"
-	ReasonReadFailed        = "read_failed"
-	// ReasonRevoked: the Tailcat daemon no longer accepts this connection. Its
-	// access was revoked, the connection belongs to an earlier pairing (the
-	// epoch expired) or pairing has not finished; reconnecting the host helps,
-	// upgrading does not.
-	ReasonRevoked = "revoked"
+	ReasonUnsupportedAgent  = dirlist.ReasonUnsupportedAgent
+	ReasonPythonUnavailable = dirlist.ReasonPythonUnavailable
+	ReasonTimeout           = dirlist.ReasonTimeout
+	ReasonReadFailed        = dirlist.ReasonReadFailed
+	ReasonRevoked           = dirlist.ReasonRevoked
 )
 
 // Request is what the workbench sends. Path is absolute, "~" or "~/...".
@@ -298,10 +294,4 @@ sys.stdout.buffer.write(b"\x1eherdrx-reply\x1e" + json.dumps(preview(), ensure_a
 `
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.
-// Base64 has no quote or shell syntax, so one pair of single quotes is enough.
-// -I: isolated, so a json.py or base64.py in the remote home (the working
-// directory), PYTHONPATH and user site-packages cannot stand in for the
-// standard library. -B: no bytecode cache, which Apple's python3 writes under
-// the user's ~/Library.
-var SSHCommand = "python3 -I -B -c 'import base64;exec(base64.b64decode(\"" +
-	base64.StdEncoding.EncodeToString([]byte(pythonReader)) + "\").decode())'"
+var SSHCommand = dirlist.PythonSSHCommand(pythonReader)
