@@ -52,8 +52,6 @@ herdrx update --version v0.1.0-rc.4    # 明确选择预发布或固定版本
 herdrx rollback                       # 回到已验证的兼容版本
 ```
 
-自有中继版注意：`herdrx update` 固定从上游 `riba2534/herdrx` Release 下载，并用源码内置的上游公钥验签。版本比较只拒绝降级，上游版本不低于本地版本时就会安装上游程序，替换本地的“不回退公共中继”补丁。网站和服务不会自动触发更新；使用自有中继版时不要执行 `herdrx update`，需要更新时重新安装自有构建。
-
 没有正式 Release 时，默认更新会明确报告下载失败；预发布必须使用 `--version` 指定。下载有超时和大小限制，先校验清单签名、平台、协议、状态格式和时效，再从该版本标签下载程序。清单覆盖的是二进制 SHA-256，归档不向任意路径解包。清单默认有效 180 天，过期后不能继续安装；维护者需发布新版本，不覆盖已发行的包。`--check` 不修改服务或安装文件。
 
 离线更新先下载对应架构压缩包和 `.manifest.json`，在独立目录解包后执行 `herdrx update --manifest ./herdrx-linux-amd64.manifest.json --binary ./herdrx`。私有发行才使用独立可信渠道取得的 `--pubkey`。默认拒绝降级；明确需要时用 `--allow-downgrade`，仍需通过当前身份格式兼容检查。
@@ -68,9 +66,9 @@ Chat 视图读取 Tailcat 主机上的会话记录依赖受控端只读命令 `h
 
 Web UI「新建 Agent」在 Tailcat 主机上列出 Claude 启动器依赖受控端只读命令 `herdrx-launchers`，最低版本为 v0.1.0-rc.4；旧版本可手动填写启动器名字。本机和 SSH 主机不需要更新受控端。
 
-Web UI「新建会话」的目录补全和「浏览」在 Tailcat 主机上依赖受控端只读命令 `herdrx-dirs`，需要包含该命令的 CLI；旧版本会提示升级，仍可手动填写路径。基础 SSH 主机需要 python3，本机主机不需要更新受控端。
+Web UI「新建会话」的目录补全和「浏览」在 Tailcat 主机上依赖受控端只读命令 `herdrx-dirs`，最低版本为 v0.1.0-rc.5；旧版本会提示升级，仍可手动填写路径。基础 SSH 主机需要 python3，本机主机不需要更新受控端。
 
-对话视图的文件预览在 Tailcat 主机上依赖受控端只读命令 `herdrx-file`，需要包含该命令的 CLI；旧版本提示「升级受控端后即可预览」，对话和其他功能照常。重新安装配套 CLI 并执行 `herdrx service restart` 后再点开即可，不需要重新绑定。路径经 stdin 传入，只读普通 UTF-8 文本文件的前 1 MiB，不影响远程 Herdr 和任务。基础 SSH 主机需要 python3，本机主机不需要更新受控端。
+对话视图的文件预览在 Tailcat 主机上依赖受控端只读命令 `herdrx-file`，最低版本为 v0.1.0-rc.5；旧版本提示「升级受控端后即可预览」，对话和其他功能照常。执行 `herdrx update` 和 `herdrx service restart` 后再点开即可，不需要重新绑定。路径经 stdin 传入，只读普通 UTF-8 文本文件的前 1 MiB，不影响远程 Herdr 和任务。基础 SSH 主机需要 python3，本机主机不需要更新受控端。
 
 ## 配对恢复
 

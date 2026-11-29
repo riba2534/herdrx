@@ -361,10 +361,10 @@ Tailcat 主机要把受控端 CLI 更新到带 `herdrx-transcript` 的版本（�
 4. **上限 1 MiB**：只回文件的前 1 MiB，截断时去掉被切开的半个字符，带 `truncated` 和整个文件的大小。请求不超过 8 KiB，响应不超过 6 MiB + 64 KiB（全是控制字符时 JSON 转义后的上界）；远程读取限时 8 秒。
 5. **不留存**：响应带 `Cache-Control: no-store`；内容不进数据库、日志、审计和浏览器的离线副本，只在当前页面的状态里。
 6. **审计只记路径和大小**：读到文件时写一条 `file.previewed`（host_id、解析后的路径、大小、是否截断），读不到不写。
-7. **读不了如实说明**：路径不合规返回 400 `invalid_path`，连不上主机按主机连接错误返回。连上主机后读不了仍返回 200，读取器不可用时 `supported: false`，原因是 `unsupported_agent`（旧受控端，提示升级受控端）、`python_unavailable`、`timeout` 或 `read_failed`；文件本身的问题放在 `error`（`bad_request`、`home_unavailable`、`not_found`、`not_file`、`denied`、`binary`、`read_failed`）。界面逐一说明原因，超时和读取失败给重试按钮。
+7. **读不了如实说明**：路径不合规返回 400 `invalid_path`，连不上主机按主机连接错误返回。连上主机后读不了仍返回 200，读取器不可用时 `supported: false`，原因是 `unsupported_agent`（旧受控端，提示升级受控端）、`revoked`（受控端已不再接受当前连接：授权被撤销、已重新配对或配对未完成）、`python_unavailable`、`timeout`（远程读取 8 秒内没完成，受控端同时最多处理 4 个读取）或 `read_failed`；文件本身的问题放在 `error`（`bad_request`、`home_unavailable`、`not_found`、`not_file`、`denied`、`binary`、`read_failed`）。界面逐一说明原因，超时和读取失败给重试按钮。
 8. **不进 RPC 白名单**：不经 Herdr 协议，见 §1。
 
-三种读取器同一语义：本机在进程内读；基础 SSH 经登录 shell 运行固定的 `python3 -B -c` 脚本，请求走 stdin，`TestPythonReaderMatchesServe` 对比它和 Go 实现；Tailcat 用白名单命令 `herdrx-file`，与 `herdrx-transcript` 一样只认这个名字、命令行不带路径，daemon 在进程内执行与本机相同的读取，只对已配对的永久凭据开放。旧版受控端按白名单拒绝这个名字，工作台返回 `unsupported_agent`，不缓存成永久不支持。
+三种读取器同一语义：本机在进程内读；基础 SSH 经登录 shell 运行固定的 `python3 -I -B -c` 脚本（隔离模式，不受远程主目录里同名模块影响），请求走 stdin，回复包在起止标记之间，登录 shell 启动文件的输出不影响解析，`TestPythonReaderMatchesServe` 对比它和 Go 实现；Tailcat 用白名单命令 `herdrx-file`，与 `herdrx-transcript` 一样只认这个名字、命令行不带路径，daemon 在进程内执行与本机相同的读取，只对已配对的永久凭据开放。旧版受控端按白名单拒绝这个名字，工作台返回 `unsupported_agent`，不缓存成永久不支持。
 
 ---
 
