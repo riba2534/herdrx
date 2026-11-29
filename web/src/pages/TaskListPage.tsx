@@ -9,7 +9,7 @@ import { Button, EmptyState, StatusDot } from '../components/ui'
 import { needsAttention, overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
-import { canHibernate, hibernateConfirmation, hibernateError, idleHibernationCandidate, sessionStatusText, useClosedSession } from '../lib/hibernation'
+import { canHibernate, hibernateConfirmation, hibernateError, hibernateMenuEntry, idleHibernationCandidate, sessionStatusText, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
 import { lastPathSegment, overviewTitle } from '../lib/labels'
 import { backPath, navigate } from '../lib/navigation'
@@ -202,7 +202,7 @@ export function TaskListPage() {
       { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || '', placeholder: overviewTitle({ ...item, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
     ]
     if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
-    if (task.kind === 'agent' && canHibernate(task.item.agent, task.item.hibernation)) items.push({ id: 'hibernate', label: '休眠此会话', icon: <Moon size={15}/>, tooltip: 'Claude 退出以释放远程主机资源，会话记录保留', onSelect: () => void hibernate(task.item) })
+    if (task.kind === 'agent' && canHibernate(task.item.agent, task.item.hibernation)) items.push({ ...hibernateMenuEntry, icon: <Moon size={15}/>, onSelect: () => void hibernate(task.item) })
     items.push(
       { id: 'open-terminal', label: '打开终端', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, true) },
       { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },

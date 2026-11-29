@@ -31,7 +31,7 @@ import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferen
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
 import { CONTROLLED_HOST_REVOKED_TEXT, herdrMethodUnsupported } from '../lib/herdrErrors'
-import { canHibernate, hibernateConfirmation, hibernateError, hibernationMode, paneHibernation, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
+import { canHibernate, hibernateConfirmation, hibernateError, hibernateMenuEntry, hibernationMode, paneHibernation, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
 import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
@@ -983,7 +983,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => renameSession(pane) },
     ]
     if (pane.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.rename', { pane_id: pane.pane_id, label: null }) }) })
-    if (canHibernate(pane.agent, paneHibernation(hibernation, pane.pane_id))) items.push({ id: 'hibernate', label: '休眠此会话', icon: <Moon size={15}/>, tooltip: 'Claude 退出以释放远程主机资源，会话记录保留', onSelect: () => void hibernateSession(pane) })
+    if (canHibernate(pane.agent, paneHibernation(hibernation, pane.pane_id))) items.push({ ...hibernateMenuEntry, icon: <Moon size={15}/>, onSelect: () => void hibernateSession(pane) })
     if (consoleShowsChat(pane)) {
       const screen = showsScreen(pane)
       items.push({ id: 'view', label: screen ? '显示为对话' : '显示为画面', icon: screen ? <MessageSquare size={15}/> : <ScrollText size={15}/>, tooltip: screen ? undefined : '按屏幕宽度重排终端文字，不改远端尺寸', onSelect: () => setPaneMode(pane.pane_id, screen ? 'chat' : 'screen') })

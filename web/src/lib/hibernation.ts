@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 import type { ConsoleMode } from './console/claudeScreen'
+import { errorText } from './console/errorText'
 import { agentStatusLabel, overviewTitle } from './labels'
 import { formatChatTime } from './structuredChat'
 import type { ChatRecord } from './structuredChatTypes'
@@ -44,6 +45,9 @@ export const hibernateConfirmation = {
   message: 'Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。',
 }
 
+/** 会话菜单和任务列表里「休眠此会话」那一项的文字；图标和点击由各自的菜单给。 */
+export const hibernateMenuEntry = { id: 'hibernate', label: hibernateConfirmation.title, tooltip: 'Claude 退出以释放远程主机资源，会话记录保留' }
+
 /** 休眠成功后先在本页标成已休眠，不等下一份快照。 */
 export function withHibernated(status: HibernationStatus | null, paneID: string): HibernationStatus {
   const current = status ?? noHibernation
@@ -51,9 +55,7 @@ export function withHibernated(status: HibernationStatus | null, paneID: string)
 }
 
 /** 休眠接口的失败原因：服务端的中文说明原样给用户看。 */
-export function hibernateError(reason: unknown) {
-  return reason instanceof Error && reason.message ? reason.message : '没能休眠这个会话，请稍后重试'
-}
+export const hibernateError = (reason: unknown) => errorText(reason, '没能休眠这个会话，请稍后重试')
 
 /** 终端已关闭的会话恢复或忽略后先从本页拿掉，不等下一份快照。 */
 export function withoutClosed(status: HibernationStatus, paneID: string): HibernationStatus {
