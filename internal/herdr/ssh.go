@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/secure"
 	"github.com/riba2534/herdrx/internal/store"
 	"golang.org/x/crypto/ssh"
@@ -35,8 +34,6 @@ type SSHOptions struct {
 	Secret    []byte
 	Timeout   time.Duration
 	OnHostKey func(key, fingerprint string)
-	// Wake 答复受控端经这条连接转来的唤醒请求；只有 Tailcat 接入设置。
-	Wake func(context.Context, agent.WakeRequest) agent.WakeReply
 }
 
 type sshSession interface {
@@ -257,9 +254,6 @@ func DialSSHOnConn(ctx context.Context, networkConn net.Conn, target string, opt
 	if err != nil {
 		_ = endpoint.Close()
 		return nil, err
-	}
-	if options.Wake != nil {
-		serveWakes(client, options.Wake)
 	}
 	return endpoint, nil
 }

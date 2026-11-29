@@ -548,7 +548,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			row, err := f.row(t)
 			if err != nil || row.State != store.HibernationHibernated || row.ErrorCode != "" || row.SessionID != hibernateTestSession || row.Launcher != "xcc" || !row.AllowBypass ||
-				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.PrefillPrompt != promptHash(hibernateTestPrompt+line) || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.PaneLabel != "Login fix" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" || row.ClaudePID != 52 {
+				row.PermissionMode != mode || row.ShellPrompt != promptHash("user@host ~/proj $") || row.PrefillPrompt != promptHash(hibernateTestPrompt+line) || row.TerminalID != "term_2" || row.TabID != "w1:t2" || row.CWD != "/srv/proj" || row.PaneLabel != "Login fix" || row.Title != "Fix login" || row.StateChangeSeq != 7 || row.AgentStatus != "idle" {
 				t.Fatalf("row %+v, %v", row, err)
 			}
 			audits := f.audits(t)
@@ -557,7 +557,7 @@ func TestHibernatePaneExitsAnIdleClaudeOnce(t *testing.T) {
 			}
 			var details map[string]any
 			_ = json.Unmarshal(audits[0].Details, &details)
-			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" || details["claude_pid"] != float64(52) || details["prefilled"] != true {
+			if details["result"] != store.HibernationHibernated || details["launcher"] != "xcc" || details["permission_mode"] != mode || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" || details["prefilled"] != true {
 				t.Fatalf("details %v", details)
 			}
 			f.assertNoArgv(t)
@@ -791,7 +791,7 @@ func TestAnExitThatFinishesAfterTheWaitIsAuditedWhenReconciled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if details["result"] != store.HibernationHibernated || details["reconciled_from"] != "exit_timeout" || details["session_id"] != hibernateTestSession ||
-		details["claude_pid"] != float64(52) || details["launcher"] != "xcc" || details["pane_id"] != "w1:p2" {
+		details["launcher"] != "xcc" || details["pane_id"] != "w1:p2" {
 		t.Fatalf("reconciled audit %s", audits[0].Details)
 	}
 	got := requestJSON(t, f.client, "GET", f.url(f.host.ID, "/sessions/"+hibernateTestSession+"/hibernations"), f.csrf, nil, 200)
@@ -1467,7 +1467,7 @@ func TestPromptToAHibernatedPaneIsRefusedWithoutTyping(t *testing.T) {
 func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T) {
 	f := newPromptFixture(t, promptScreen("$ "))
 	ctx := context.Background()
-	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, ClaudePID: 52, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
+	if err := f.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationFailed, ErrorCode: "exit_timeout"}); err != nil {
 		t.Fatal(err)
 	}
 	f.endpoint.processErr = errors.New("connection reset")
@@ -1488,7 +1488,7 @@ func TestPromptAfterAnUnconfirmedExitFindsClaudeGoneAndTypesNothing(t *testing.T
 	}
 	entries, err := f.db.ListAudit(ctx, store.AuditFilter{Page: store.Page{Limit: 20}, Action: "agent.hibernate"})
 	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"result":"hibernated"`) ||
-		!strings.Contains(string(entries[0].Details), `"reconciled_from":"exit_timeout"`) || !strings.Contains(string(entries[0].Details), `"claude_pid":52`) {
+		!strings.Contains(string(entries[0].Details), `"reconciled_from":"exit_timeout"`) || strings.Contains(string(entries[0].Details), "claude_pid") {
 		t.Fatalf("audits %+v, %v", entries, err)
 	}
 }

@@ -93,7 +93,6 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 		enrollmentRunning: make(map[string]bool),
 		cliReleases:       newCLIReleaseCache(),
 	}
-	hosts.Wake = api.wakeFromHost
 	// Voice is off unless HERDRX_VOICE_ENABLED is set and both the upstream
 	// origin and the credential are configured. A half-configured deployment
 	// that asked for voice fails loudly here instead of silently disabling it,

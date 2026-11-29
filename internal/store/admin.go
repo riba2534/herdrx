@@ -167,27 +167,6 @@ func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) ([]AuditEntry
 	return items, rows.Err()
 }
 
-// AuditSessionsByPID lists the distinct sessions named by a host's audit entries of the action that recorded
-// the Claude pid since a time, most recent first.
-func (s *Store) AuditSessionsByPID(ctx context.Context, hostID, action string, pid int, since time.Time) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT json_extract(details,'$.session_id') FROM audit_log
-WHERE target_type='host' AND target_id=? AND action=? AND julianday(created_at)>=julianday(?)
-AND json_valid(details) AND json_extract(details,'$.claude_pid')=? GROUP BY 1 ORDER BY MAX(id) DESC`, hostID, action, since.UTC().Format(timeFormat), pid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sessions := make([]string, 0)
-	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
-			return nil, err
-		}
-		sessions = append(sessions, sessionID)
-	}
-	return sessions, rows.Err()
-}
-
 // SessionAudit lists a host's audit entries of the given actions that name one Agent session, oldest first.
 func (s *Store) SessionAudit(ctx context.Context, hostID, sessionID string, actions ...string) ([]AuditEntry, error) {
 	if len(actions) == 0 {

@@ -638,7 +638,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 	}
 	row := store.AgentHibernation{HostID: host.ID, PaneID: paneID, TerminalID: pane.TerminalID, WorkspaceID: pane.WorkspaceID, TabID: pane.TabID, SessionID: sessionID, CWD: cwd,
 		Launcher: launch.launcher, AllowBypass: launch.allowBypass, PermissionMode: mode, PaneLabel: pane.Label, Name: agent.Name, Title: pane.TerminalTitleStripped,
-		AgentStatus: status, StateChangeSeq: agent.StateChangeSeq, ClaudePID: process.group, State: store.HibernationHibernating}
+		AgentStatus: status, StateChangeSeq: agent.StateChangeSeq, State: store.HibernationHibernating}
 	if err := a.store.PutAgentHibernation(ctx, row); err != nil {
 		return "database_error", false
 	}
@@ -670,8 +670,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, settings store
 			a.logger.Warn("record hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
 		}
 	}
-	// claude_pid 让唤醒后的旧 uds 地址还能找回会话。
-	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome, "claude_pid": process.group}
+	details := map[string]any{"pane_id": paneID, "session_id": sessionID, "launcher": launch.launcher, "permission_mode": mode, "result": outcome}
 	if code != "" {
 		details["error_code"] = code
 	}
@@ -691,7 +690,7 @@ func (a *API) auditReconciledHibernation(ctx context.Context, ownerID string, pr
 		from = previous.State
 	}
 	details := map[string]any{"pane_id": previous.PaneID, "session_id": previous.SessionID, "launcher": previous.Launcher, "permission_mode": previous.PermissionMode,
-		"result": store.HibernationHibernated, "claude_pid": previous.ClaudePID, "reconciled_from": from}
+		"result": store.HibernationHibernated, "reconciled_from": from}
 	encoded, _ := json.Marshal(details)
 	a.store.Audit(ctx, ownerID, "agent.hibernate", "host", previous.HostID, "", string(encoded))
 }
