@@ -170,13 +170,18 @@ async function screenshot(page, name) {
 }
 
 // 直接读库；库还不存在时不去打开，免得建出一个没有 store 的空库。
+// 只读看库：库在这次打开时才被建出来（刚被应用删掉，或者从没建过）就中止，不在测试里造出一个空库；
+// 没有 copies 表时也算没有副本。轮询期间撞上应用删库时，open 会排在删除后面，不能当成出错。
 const storedCopies = (page) => page.evaluate(async () => {
   if (!(await indexedDB.databases()).some((db) => db.name === 'herdrx-chat-copy')) return []
   return new Promise((resolve, reject) => {
     const open = indexedDB.open('herdrx-chat-copy')
-    open.onerror = () => reject(open.error)
+    let created = false
+    open.onupgradeneeded = (event) => { if (event.oldVersion === 0) { created = true; open.transaction.abort() } }
+    open.onerror = () => (created ? resolve([]) : reject(open.error))
     open.onsuccess = () => {
       const db = open.result
+      if (!db.objectStoreNames.contains('copies')) { db.close(); resolve([]); return }
       const store = db.transaction('copies').objectStore('copies')
       const keys = store.getAllKeys()
       const values = store.getAll()
