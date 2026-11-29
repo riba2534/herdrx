@@ -45,6 +45,11 @@ const (
 	ReasonPythonUnavailable = "python_unavailable"
 	ReasonTimeout           = "timeout"
 	ReasonReadFailed        = "read_failed"
+	// ReasonRevoked: the Tailcat daemon no longer accepts this connection. Its
+	// access was revoked, the connection belongs to an earlier pairing (the
+	// epoch expired) or pairing has not finished; reconnecting the host helps,
+	// upgrading does not.
+	ReasonRevoked = "revoked"
 )
 
 // Request is what the workbench sends. Path is absolute, "~" or "~/...", or

@@ -69,16 +69,28 @@ func (e *SSHEndpoint) Directories(ctx context.Context, request dirlist.Request) 
 	if err != nil {
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
+	stderr, err := tailcatStderr(session, tailcat)
+	if err != nil {
+		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
+	}
 	if err := session.Start(command); err != nil {
 		switch {
 		case timedOut():
 			return dirlist.Unsupported(dirlist.ReasonTimeout), nil
 		case tailcat:
+			refusal, broken := tailcatStartFailure(err, stderr)
+			switch {
+			case broken != nil:
+				return dirlist.Unsupported(dirlist.ReasonReadFailed), fmt.Errorf("start directory listing: %w", broken)
+			case refusal == agent.RefusedAccess:
+				return dirlist.Unsupported(dirlist.ReasonRevoked), nil
+			}
 			// A daemon from before the picker refuses the unknown name.
 			return dirlist.Unsupported(dirlist.ReasonUnsupportedAgent), nil
 		}
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
+	go drain(stderr)
 	go func() {
 		_, _ = stdin.Write(payload)
 		_ = stdin.Close()

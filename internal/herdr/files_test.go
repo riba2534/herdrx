@@ -3,11 +3,15 @@ package herdr
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/fileview"
+	"github.com/riba2534/herdrx/internal/launchers"
+	"github.com/riba2534/herdrx/internal/store"
 )
 
 // framed is what the python reader prints on a basic SSH host, between what
@@ -63,5 +67,72 @@ func TestSSHFileClassifiesFailures(t *testing.T) {
 				t.Fatalf("result %+v err %v", result, err)
 			}
 		})
+	}
+}
+
+// refusingSession is a Tailcat session whose exec request the daemon refused,
+// leaving notice on stderr.
+type refusingSession struct {
+	launcherSession
+	notice string
+}
+
+func (s *refusingSession) StderrPipe() (io.Reader, error) { return strings.NewReader(s.notice), nil }
+
+func tailcatEndpoint(session sshSession) *SSHEndpoint {
+	return &SSHEndpoint{host: store.Host{Transport: "tailcat"}, client: sessionTransport{session}}
+}
+
+// A refused request on Tailcat is an older daemon only when the daemon says
+// it does not know the command; a connection it no longer accepts is revoked,
+// and a request that got no answer at all is a broken transport, returned as
+// an error so that the shared connection is dropped. The reasons are the same
+// for every remote read.
+func TestTailcatReadsTellRefusalsApart(t *testing.T) {
+	reads := map[string]func(*SSHEndpoint) (string, error){
+		fileview.Command: func(e *SSHEndpoint) (string, error) {
+			result, err := e.File(context.Background(), fileview.Request{Path: "/srv/a.md"})
+			return result.Reason, err
+		},
+		dirlist.Command: func(e *SSHEndpoint) (string, error) {
+			result, err := e.Directories(context.Background(), dirlist.Request{})
+			return result.Reason, err
+		},
+		launchers.AgentsDaemonCommand: func(e *SSHEndpoint) (string, error) {
+			result, err := e.Agents(context.Background())
+			return result.Reason, err
+		},
+		launchers.AgentCommand: func(e *SSHEndpoint) (string, error) {
+			result, err := e.Launchers(context.Background())
+			return result.Reason, err
+		},
+	}
+	for command, read := range reads {
+		refused := func(notice string) *refusingSession {
+			return &refusingSession{launcherSession: launcherSession{startErr: fmt.Errorf("ssh: command %s failed", command)}, notice: notice}
+		}
+		for _, tc := range []struct {
+			name, reason string
+			session      sshSession
+		}{
+			{"older daemon", fileview.ReasonUnsupportedAgent, refused("command is not allowed\n")},
+			{"legacy listener says nothing", fileview.ReasonUnsupportedAgent, refused("")},
+			{"revoked or older epoch", fileview.ReasonRevoked, refused("connection epoch expired or agent revoked\n")},
+			{"pairing credential", fileview.ReasonRevoked, refused("command prohibited before binding is active\n")},
+		} {
+			reason, err := read(tailcatEndpoint(tc.session))
+			if err != nil || reason != tc.reason {
+				t.Fatalf("%s, %s: reason %q err %v", command, tc.name, reason, err)
+			}
+		}
+		reason, err := read(tailcatEndpoint(&launcherSession{startErr: io.EOF}))
+		if !errors.Is(err, io.EOF) || reason != fileview.ReasonReadFailed {
+			t.Fatalf("%s, broken transport: reason %q err %v", command, reason, err)
+		}
+	}
+	// Basic SSH keeps its own classification: no daemon, no notice.
+	result, err := launcherEndpoint("ssh", &launcherSession{startErr: errors.New("ssh: command x failed")}).File(context.Background(), fileview.Request{Path: "/srv/a.md"})
+	if err != nil || result != fileview.Unsupported(fileview.ReasonReadFailed) {
+		t.Fatalf("ssh: %+v %v", result, err)
 	}
 }

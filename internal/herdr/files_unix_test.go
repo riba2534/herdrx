@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -165,5 +166,42 @@ func TestFileOverANoisyLoginShell(t *testing.T) {
 	want := fileview.Result{Supported: true, File: fileview.File{Path: filepath.Join(home, "notes.md"), Size: int64(len(content)), Content: content}}
 	if err != nil || result != want {
 		t.Fatalf("result %+v err %v", result, err)
+	}
+}
+
+// refuseWith answers an exec request the way a daemon refuses one: a failed
+// reply, then the notice on stderr and exit status 126.
+func refuseWith(notice string) func(*ssh.ServerConn, ssh.Channel, *ssh.Request, string) {
+	return func(_ *ssh.ServerConn, channel ssh.Channel, request *ssh.Request, _ string) {
+		_ = request.Reply(false, nil)
+		if notice != "" {
+			_, _ = channel.Stderr().Write([]byte(notice))
+			sendFakeExit(channel, 126)
+		}
+	}
+}
+
+// The same three cases through the real ssh library: its refusal error, the
+// notice that follows a failed reply, and a connection that drops while the
+// request waits for its answer.
+func TestTailcatFileRefusalsOverTheWire(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(*ssh.ServerConn, ssh.Channel, *ssh.Request, string)
+		reason string
+	}{
+		{"older daemon", refuseWith("command is not allowed\n"), fileview.ReasonUnsupportedAgent},
+		{"legacy listener", refuseWith(""), fileview.ReasonUnsupportedAgent},
+		{"revoked", refuseWith("connection epoch expired or agent revoked\n"), fileview.ReasonRevoked},
+	} {
+		result, err := dialFakeSSH(t, "tailcat", tc.answer).File(context.Background(), fileview.Request{Path: "/srv/a.md"})
+		if err != nil || result != fileview.Unsupported(tc.reason) {
+			t.Fatalf("%s: %+v %v", tc.name, result, err)
+		}
+	}
+	dropped := func(conn *ssh.ServerConn, _ ssh.Channel, _ *ssh.Request, _ string) { _ = conn.Close() }
+	result, err := dialFakeSSH(t, "tailcat", dropped).File(context.Background(), fileview.Request{Path: "/srv/a.md"})
+	if !errors.Is(err, io.EOF) || result != fileview.Unsupported(fileview.ReasonReadFailed) {
+		t.Fatalf("dropped: %+v %v", result, err)
 	}
 }

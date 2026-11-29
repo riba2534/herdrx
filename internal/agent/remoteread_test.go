@@ -188,3 +188,40 @@ func TestSSHServerBoundsEachRemoteRead(t *testing.T) {
 		})
 	}
 }
+
+// The legacy listener refuses an unknown command with the parse error and a
+// revoked connection with nothing: neither reads as the formal endpoint's
+// notice of a connection it no longer accepts.
+func TestClassifyRefusal(t *testing.T) {
+	for notice, want := range map[string]ExecRefusal{
+		"connection epoch expired or agent revoked\n":   RefusedAccess,
+		"command prohibited before binding is active\n": RefusedAccess,
+		"command is not allowed\n":                      RefusedCommand,
+		"":                                              RefusedCommand,
+	} {
+		if got := ClassifyRefusal([]byte(notice)); got != want {
+			t.Fatalf("%q: %v, want %v", notice, got, want)
+		}
+	}
+	_, server, clientConfig, _, _ := setupTestSSH(t, true, false)
+	client, err := dialLocalTCP(t, server, clientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	stderr, err := session.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Start("herdrx-from-the-future"); err == nil {
+		t.Fatal("the listener ran an unknown command")
+	}
+	if notice, _ := io.ReadAll(stderr); len(notice) == 0 || ClassifyRefusal(notice) != RefusedCommand {
+		t.Fatalf("notice %q", notice)
+	}
+}
