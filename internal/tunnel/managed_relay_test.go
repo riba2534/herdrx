@@ -254,3 +254,26 @@ func TestDialAddressRejectsSyntheticDNSLikeTheRelayOffer(t *testing.T) {
 		t.Fatalf("public answer not pinned: %v", err)
 	}
 }
+
+// The remote host validates regions with the same rule: setup --derp-config,
+// the region a workbench serves, and a doctor probe of a name-published relay.
+func TestDERPRegionRejectsSyntheticDNSOnTheRemoteHostToo(t *testing.T) {
+	region := func(ipv4 string) []byte {
+		return []byte(`{"RegionID":901,"Nodes":[{"Name":"herdrx","HostName":"workbench.example.com","IPv4":"` + ipv4 + `","IPv6":"none","DERPPort":443,"STUNPort":-1}]}`)
+	}
+	swapResolver(t, "198.18.1.10")
+	if _, err := ParseDERPConfig(region("")); err == nil || !strings.Contains(err.Error(), "this machine's local DNS resolved DERP host workbench.example.com to 198.18.1.10") || !strings.Contains(err.Error(), "fake-IP") {
+		t.Fatalf("remote host pinned a fake-IP DNS answer: %v", err)
+	}
+	if _, err := ParseDERPConfig(region("198.19.0.1")); err == nil || !strings.Contains(err.Error(), "pinned to 198.19.0.1") {
+		t.Fatalf("remote host accepted a synthetic literal address: %v", err)
+	}
+	// A real IP pinned by --relay-address still works next to the fake answer.
+	pinned, err := ParseDERPConfig(region("8.8.8.8"))
+	if err != nil || pinned.Nodes[0].IPv4 != "8.8.8.8" {
+		t.Fatalf("pinned real IP refused: %v", err)
+	}
+	if probe := ProbeDERPRegion(context.Background(), &tailcfg.DERPRegion{RegionID: 901, Nodes: []*tailcfg.DERPNode{{Name: "herdrx", HostName: "workbench.example.com", IPv6: "none", DERPPort: 443, STUNPort: -1}}}); probe[0].Reachable || !strings.Contains(probe[0].Error, "fake-IP") {
+		t.Fatalf("doctor probe dialed a fake-IP DNS answer: %+v", probe)
+	}
+}
