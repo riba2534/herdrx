@@ -18,7 +18,7 @@
     "properties": [
       {
         "name": "herdrx:go.mod:sha256",
-        "value": "99afd9f4bff984a719842b578d0ff687dadd0d511445947226bd2aa007796601"
+        "value": "49bbadd260a5a4b924fcb135b476330966f17308618ce1b6f7066a79148a127d"
       },
       {
         "name": "herdrx:go.sum:sha256",
