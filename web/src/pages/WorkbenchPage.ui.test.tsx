@@ -538,16 +538,18 @@ describe('Web UI mode', () => {
   })
 
   it('hibernates a Claude session from its menu only after confirming, then marks it hibernated', async () => {
-    vi.mocked(api.hibernate).mockReset().mockResolvedValue({ state: 'hibernated', pane_id: 'p1', session_id: 's1' })
+    vi.mocked(api.hibernate).mockReset().mockResolvedValue({ state: 'hibernated', pane_id: 'p1', session_id: '11111111-1111-4111-8111-111111111111' })
+    // Herdr 只在 Agent 上报了会话文件路径：取文件名作会话编号。
+    snapshot.agents = [{ ...snapshot.agents[0], agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'path', value: '/home/u/.claude/projects/app/11111111-1111-4111-8111-111111111111.jsonl' } }]
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
     const confirm = await screen.findByRole('alertdialog', { name: '休眠此会话' })
-    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。')
+    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。如果这个终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。')
     expect(api.hibernate).not.toHaveBeenCalled()
     fireEvent.click(within(confirm).getByRole('button', { name: '休眠' }))
-    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('host', 'p1'))
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('host', 'p1', '11111111-1111-4111-8111-111111111111'))
     expect(await screen.findByText(/会话已休眠：Claude 已退出/)).toBeInTheDocument()
     expect(sessionRow(/Claude 会话\s*已休眠$/)).toBeInTheDocument()
     // 已休眠的会话不再给这一项；没有 Agent 的终端也没有。
@@ -559,14 +561,18 @@ describe('Web UI mode', () => {
     expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /保持唤醒/ })).not.toBeInTheDocument()
   })
 
-  it('shows the reason as given when a session cannot be hibernated', async () => {
-    vi.mocked(api.hibernate).mockReset().mockRejectedValue(new APIError(409, 'not_idle', 'Claude 正在工作，等这一轮结束后再休眠'))
+  it('shows the reason as given when a session cannot be hibernated, sending the session the user saw', async () => {
+    vi.mocked(api.hibernate).mockReset().mockRejectedValue(new APIError(409, 'session_changed', '这个终端里已经换成了另一个 Claude 会话，什么都没有输入。请刷新后再确认'))
+    // pane 自带的上报优先于 Agent 上的。
+    snapshot.panes = snapshot.panes.map((item) => item.pane_id === 'p1' ? { ...item, agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value: '22222222-2222-4222-8222-222222222222' } } : item)
+    snapshot.agents = [{ ...snapshot.agents[0], agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value: '33333333-3333-4333-8333-333333333333' } }]
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
     fireEvent.click(within(await screen.findByRole('alertdialog', { name: '休眠此会话' })).getByRole('button', { name: '休眠' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Claude 正在工作，等这一轮结束后再休眠')
+    expect(await screen.findByRole('alert')).toHaveTextContent('这个终端里已经换成了另一个 Claude 会话，什么都没有输入。请刷新后再确认')
+    expect(api.hibernate).toHaveBeenCalledWith('host', 'p1', '22222222-2222-4222-8222-222222222222')
     expect(screen.queryByText(/会话已休眠/)).not.toBeInTheDocument()
   })
 

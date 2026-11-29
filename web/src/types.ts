@@ -108,7 +108,11 @@ export type Pane = {
   revision: number
   right_click_passthrough?: boolean
   scroll?: { max_offset_from_bottom: number; offset_from_bottom: number; viewport_rows: number }
+  agent_session?: AgentSession
 }
+
+// Herdr 集成上报的 provider 会话引用：pane 正在写哪个会话的证据（source 如 herdr:claude，kind 为 id 或 path）。
+export type AgentSession = { source: string; agent: string; kind: string; value: string }
 
 export type Agent = {
   name?: string
@@ -121,6 +125,7 @@ export type Agent = {
   focused: boolean
   // Omitted by Herdr when 0.
   state_change_seq?: number
+  agent_session?: AgentSession
 }
 
 export type Rect = { x: number; y: number; width: number; height: number }
@@ -187,6 +192,8 @@ export type AgentOverviewItem = {
   state_change_seq: number
   cwd?: string
   hibernation?: HibernationState
+  // Herdr 上报的 Claude 会话编号；休眠时带上，服务端核对用户确认的还是不是这个会话。
+  session_id?: string
 }
 // A pane without an Agent; phones list these under the 终端 filter.
 export type AgentOverviewTerminal = {

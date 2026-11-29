@@ -5,7 +5,8 @@ import { api } from '../lib/api'
 import { hibernateError } from '../lib/hibernation'
 import './HibernateIdleDialog.css'
 
-export type IdleSession = { host_id: string; pane_id: string; title: string; place: string }
+// session_id 是打开对话框时列表里的会话编号：中途换了会话，服务端回 session_changed，这一条记为跳过。
+export type IdleSession = { host_id: string; pane_id: string; session_id?: string; title: string; place: string }
 type Outcome = { ok: true } | { ok: false; error: string }
 
 const sessionKey = (session: IdleSession) => `${session.host_id}:${session.pane_id}`
@@ -35,7 +36,7 @@ export function HibernateIdleDialog({ sessions, onClose, onDone }: { sessions: I
       setCurrent(key)
       let outcome: Outcome
       try {
-        await api.hibernate(session.host_id, session.pane_id)
+        await api.hibernate(session.host_id, session.pane_id, session.session_id)
         outcome = { ok: true }
       } catch (reason) {
         outcome = { ok: false, error: hibernateError(reason) }
@@ -61,7 +62,7 @@ export function HibernateIdleDialog({ sessions, onClose, onDone }: { sessions: I
         <div className="modal-actions"><Button className="button-primary" data-initial-focus onClick={onClose}>关闭</Button></div>
       </>
       : <>
-        <p id={descriptionID} className="hibernate-idle-hint">勾选的会话里 Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在会话里发消息，会在原终端恢复。</p>
+        <p id={descriptionID} className="hibernate-idle-hint">勾选的会话里 Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在会话里发消息，会在原终端恢复。如果终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。</p>
         <ul className="hibernate-idle-list" aria-label="空闲会话">
           {sessions.map((session) => {
             const key = sessionKey(session)

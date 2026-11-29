@@ -25,7 +25,7 @@ const overview: AgentOverview = {
     item({ host_id: 'h2', host_name: '构建机', pane_id: 'w9:p1', workspace_id: 'w9', tab_id: 'w9:t1', workspace_label: '发布', workspace_index: 0, agent_status: 'done', attention: 'unseen_done', title: '跑发布' }),
     item({ pane_id: 'w1:p1', agent_status: 'blocked', attention: 'needs_you', label: '修登录', state_change_seq: 5 }),
     item({ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', workspace_label: 'herdrx', workspace_index: 0, agent_status: 'working', attention: 'working', name: 'reviewer' }),
-    item({ pane_id: 'w1:p3', title: '整理文档', state_change_seq: 9 }),
+    item({ pane_id: 'w1:p3', title: '整理文档', state_change_seq: 9, session_id: '33333333-3333-4333-8333-333333333333' }),
   ],
   terminals: [{ host_id: 'h1', host_name: '开发机', pane_id: 'w1:p9', workspace_id: 'w1', tab_id: 'w1:t2', workspace_label: '后端', title: 'zsh' }],
   hosts: [{ host_id: 'h1', host_name: '开发机', status: 'ok' }, { host_id: 'h2', host_name: '构建机', status: 'ok' }],
@@ -237,11 +237,12 @@ describe('TaskListPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
     const confirm = await screen.findByRole('alertdialog', { name: '休眠此会话' })
-    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。')
+    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。如果这个终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。')
     expect(api.hibernate).not.toHaveBeenCalled()
     const loads = vi.mocked(api.agents).mock.calls.length
     fireEvent.click(within(confirm).getByRole('button', { name: '休眠' }))
-    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3'))
+    // 带上列表里这个会话的编号，服务端据此核对确认的还是不是它。
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3', '33333333-3333-4333-8333-333333333333'))
     await waitFor(() => expect(vi.mocked(api.agents).mock.calls.length).toBeGreaterThan(loads))
 
     // 取消就什么都不做。
@@ -278,19 +279,21 @@ describe('TaskListPage', () => {
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '休眠空闲会话' }))
     const dialog = screen.getByRole('dialog', { name: '休眠空闲会话' })
+    expect(dialog).toHaveAccessibleDescription(/如果终端是用「claude; exit」一类命令启动的，Claude 退出后终端会跟着关闭。/)
     // 只列空闲或已完成、还没休眠的 Claude 会话，默认全选；等你确认和工作中的不列。
     const list = within(dialog).getByRole('list', { name: '空闲会话' })
     expect(within(list).getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['跑发布', '整理文档'])
     expect(within(list).getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)).toEqual([true, true])
     fireEvent.click(within(dialog).getByRole('button', { name: '休眠所选（2）' }))
     await waitFor(() => expect(api.hibernate).toHaveBeenCalledTimes(1))
-    expect(api.hibernate).toHaveBeenLastCalledWith('h2', 'w9:p1')
+    // 跑发布没有上报会话编号：不带，服务端照快照取。
+    expect(api.hibernate).toHaveBeenLastCalledWith('h2', 'w9:p1', undefined)
     expect(within(dialog).getByText('正在休眠…')).toBeInTheDocument()
     expect(within(dialog).getByText('等待中')).toBeInTheDocument()
     // 一个一个来：前一个有结果才发下一个。
     await act(async () => { finishFirst({ state: 'hibernated', pane_id: 'w9:p1', session_id: 's' }) })
     await waitFor(() => expect(api.hibernate).toHaveBeenCalledTimes(2))
-    expect(api.hibernate).toHaveBeenLastCalledWith('h1', 'w1:p3')
+    expect(api.hibernate).toHaveBeenLastCalledWith('h1', 'w1:p3', '33333333-3333-4333-8333-333333333333')
     expect(await within(dialog).findByText('跳过：会话在等你确认，处理完再休眠')).toBeInTheDocument()
     expect(within(dialog).getByText('已休眠')).toBeInTheDocument()
     expect(within(list).getAllByRole('checkbox').every((box) => (box as HTMLInputElement).disabled)).toBe(true)
@@ -308,7 +311,7 @@ describe('TaskListPage', () => {
     expect(await within(dialog).findByText('已休眠')).toBeInTheDocument()
     expect(within(dialog).getByText('未选择')).toBeInTheDocument()
     expect(api.hibernate).toHaveBeenCalledTimes(1)
-    expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3')
+    expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3', '33333333-3333-4333-8333-333333333333')
   })
 
   it('says so when no idle session can be hibernated', async () => {

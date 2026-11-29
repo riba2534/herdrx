@@ -31,7 +31,7 @@ import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferen
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
 import { CONTROLLED_HOST_REVOKED_TEXT, herdrMethodUnsupported } from '../lib/herdrErrors'
-import { canHibernate, hibernateConfirmation, hibernateError, hibernateMenuEntry, hibernationMode, paneHibernation, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
+import { canHibernate, hibernateConfirmation, hibernateError, hibernateMenuEntry, hibernationMode, paneHibernation, reportedClaudeSession, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
 import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
@@ -962,13 +962,14 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const paneKind = (pane: Pane) => snapshot?.agents.some((agent) => agent.pane_id === pane.pane_id) ? '会话' : '终端'
   const renameSession = (pane: Pane) => openPrompt({ title: `重命名${paneKind(pane)}`, label: '名称', value: pane.label || '', placeholder: paneTitle({ ...pane, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
   const sessionStatusLabel = (pane: Pick<Pane, 'pane_id' | 'agent_status'>) => sessionStatusText(paneHibernation(hibernation, pane.pane_id), pane.agent_status)
-  // 「休眠此会话」：只在用户确认后休眠；不能休眠时原样显示服务端的原因。
+  // 「休眠此会话」：只在用户确认后休眠，带上点这一项时看到的会话编号；不能休眠时原样显示服务端的原因。
   const hibernateSession = async (pane: Pane) => {
+    const sessionID = reportedClaudeSession(pane.agent_session, snapshot?.agents.find((agent) => agent.pane_id === pane.pane_id)?.agent_session)
     const { message, ...options } = hibernateConfirmation
     if (!await confirm(message, options)) return
     setActionError('')
     try {
-      await api.hibernate(hostID, pane.pane_id)
+      await api.hibernate(hostID, pane.pane_id, sessionID || undefined)
       setHibernation((current) => withHibernated(current, pane.pane_id))
     } catch (reason) {
       setActionError(hibernateError(reason))
