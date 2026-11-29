@@ -6,8 +6,13 @@ import (
 	"io"
 	"time"
 
+	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/launchers"
 )
+
+// discoveryReasonRevoked is fileview.ReasonRevoked for launcher discovery and
+// the agent probe: the Tailcat daemon no longer accepts this connection.
+const discoveryReasonRevoked = "revoked"
 
 // launcherRemoteSlack is the round trip on top of the remote timeout, so the
 // remote watchdog reports a timeout before this side stops waiting.
@@ -16,7 +21,8 @@ const launcherRemoteSlack = 3 * time.Second
 // Launchers runs discovery on the remote host. Basic SSH sends the fixed
 // wrapper and script (launchers.SSHCommand) to the login shell; Tailcat sends
 // the daemon's one whitelisted name. Neither carries user input, and the reply
-// holds launcher lines only. Nothing here ever reads, logs or returns stderr.
+// holds launcher lines only. Nothing here ever logs or returns stderr; on
+// Tailcat only the daemon's own notice of a refused request is read from it.
 func (e *SSHEndpoint) Launchers(ctx context.Context) (launchers.Result, error) {
 	data, reason, err := e.discover(ctx, launchers.SSHCommand, launchers.AgentCommand)
 	if reason != "" {
@@ -62,14 +68,26 @@ func (e *SSHEndpoint) discover(ctx context.Context, sshCommand, daemonCommand st
 	if err != nil {
 		return nil, launchers.ReasonReadFailed, nil
 	}
+	stderr, err := tailcatStderr(session, tailcat)
+	if err != nil {
+		return nil, launchers.ReasonReadFailed, nil
+	}
 	if err := session.Start(command); err != nil {
 		if tailcat && !timedOut() {
+			refusal, broken := tailcatStartFailure(err, stderr)
+			switch {
+			case broken != nil:
+				return nil, launchers.ReasonReadFailed, fmt.Errorf("start discovery: %w", broken)
+			case refusal == agent.RefusedAccess:
+				return nil, discoveryReasonRevoked, nil
+			}
 			// A daemon from before discovery refuses the unknown name. Not
 			// cached: once the CLI is updated the next request works.
 			return nil, launchers.ReasonUnsupportedAgent, nil
 		}
 		return nil, launchers.ReasonReadFailed, nil
 	}
+	go drain(stderr)
 	data, readErr := io.ReadAll(io.LimitReader(stdout, launchers.MaxOutput+1))
 	if len(data) > launchers.MaxOutput {
 		_ = session.Close()

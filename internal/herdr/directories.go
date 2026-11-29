@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/dirlist"
 )
 
@@ -68,16 +69,28 @@ func (e *SSHEndpoint) Directories(ctx context.Context, request dirlist.Request) 
 	if err != nil {
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
+	stderr, err := tailcatStderr(session, tailcat)
+	if err != nil {
+		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
+	}
 	if err := session.Start(command); err != nil {
 		switch {
 		case timedOut():
 			return dirlist.Unsupported(dirlist.ReasonTimeout), nil
 		case tailcat:
+			refusal, broken := tailcatStartFailure(err, stderr)
+			switch {
+			case broken != nil:
+				return dirlist.Unsupported(dirlist.ReasonReadFailed), fmt.Errorf("start directory listing: %w", broken)
+			case refusal == agent.RefusedAccess:
+				return dirlist.Unsupported(dirlist.ReasonRevoked), nil
+			}
 			// A daemon from before the picker refuses the unknown name.
 			return dirlist.Unsupported(dirlist.ReasonUnsupportedAgent), nil
 		}
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
+	go drain(stderr)
 	go func() {
 		_, _ = stdin.Write(payload)
 		_ = stdin.Close()
@@ -95,12 +108,24 @@ func (e *SSHEndpoint) Directories(ctx context.Context, request dirlist.Request) 
 	case len(data) > dirlist.MaxResponse || readErr != nil:
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	case waitErr != nil:
-		if !tailcat && remoteExitStatus(waitErr) == 127 {
+		switch status := remoteExitStatus(waitErr); {
+		case !tailcat && status == 127:
 			return dirlist.Unsupported(dirlist.ReasonPythonUnavailable), nil
+		case tailcat && status == agent.ExitRemoteReadTimeout:
+			// The daemon gave up on a stuck read, or every read slot stayed busy.
+			return dirlist.Unsupported(dirlist.ReasonTimeout), nil
 		}
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
 	var listing dirlist.Listing
+	if !tailcat {
+		// The login shell's startup files print to the same stdout before
+		// python3 starts: only the framed reply counts.
+		var ok bool
+		if data, ok = dirlist.Unframe(data); !ok {
+			return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
+		}
+	}
 	if json.Unmarshal(data, &listing) != nil {
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}

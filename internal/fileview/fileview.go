@@ -46,6 +46,11 @@ const (
 	ReasonPythonUnavailable = "python_unavailable"
 	ReasonTimeout           = "timeout"
 	ReasonReadFailed        = "read_failed"
+	// ReasonRevoked: the Tailcat daemon no longer accepts this connection. Its
+	// access was revoked, the connection belongs to an earlier pairing (the
+	// epoch expired) or pairing has not finished; reconnecting the host helps,
+	// upgrading does not.
+	ReasonRevoked = "revoked"
 )
 
 // Request is what the workbench sends. Path is absolute, "~" or "~/...".
@@ -124,8 +129,22 @@ func Read(request Request) File {
 	if !absolute(resolved) {
 		return File{Error: "read_failed"}
 	}
-	// Non-blocking, so a FIFO opens without waiting for a writer; it is refused below.
-	file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// The type is checked before the open: opening a device can act on it (a
+	// tape rewinds, a watchdog arms, a modem hangs up), and opening a terminal
+	// can make it the daemon's controlling terminal.
+	if info, err := os.Stat(resolved); err != nil {
+		return File{Error: failure(err)}
+	} else if !info.Mode().IsRegular() {
+		return File{Error: "not_file"}
+	}
+	if beforeOpen != nil {
+		beforeOpen(resolved)
+	}
+	// The path can be swapped between the two: O_NOCTTY never takes a terminal
+	// as the controlling one, O_NONBLOCK opens a FIFO without waiting for a
+	// writer, and the fstat below refuses whatever was opened unless it is a
+	// regular file.
+	file, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOCTTY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return File{Error: failure(err)}
 	}
@@ -150,6 +169,10 @@ func Read(request Request) File {
 	}
 	return File{Path: resolved, Size: info.Size(), Truncated: truncated, Content: string(content)}
 }
+
+// beforeOpen runs between the type check and the open; tests swap the file
+// there.
+var beforeOpen func(path string)
 
 // dropSplitRune drops a character the MaxContent cut split in two.
 func dropSplitRune(content []byte) []byte {
@@ -176,7 +199,8 @@ func failure(err error) string {
 
 // pythonReader is Serve for basic SSH hosts. Keep the two in step:
 // TestPythonReaderMatchesServe compares them. The decoder is not final on a
-// truncated file, so it drops a split character as dropSplitRune does.
+// truncated file, so it drops a split character as dropSplitRune does. The
+// reply is framed by dirlist.ReplyBegin and dirlist.ReplyEnd.
 const pythonReader = `import codecs, json, os, signal, stat, sys
 
 MAX_CONTENT = 1048576
@@ -233,7 +257,10 @@ def preview():
         if not valid_path(resolved):
             result["error"] = "read_failed"
             return result
-        fd = os.open(resolved, os.O_RDONLY | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.stat(resolved).st_mode):
+            result["error"] = "not_file"
+            return result
+        fd = os.open(resolved, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
@@ -267,11 +294,14 @@ def preview():
 
 
 signal.alarm(10)
-sys.stdout.buffer.write(json.dumps(preview(), ensure_ascii=False).encode("utf-8"))
+sys.stdout.buffer.write(b"\x1eherdrx-reply\x1e" + json.dumps(preview(), ensure_ascii=False).encode("utf-8") + b"\x1eherdrx-end\x1e")
 `
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.
 // Base64 has no quote or shell syntax, so one pair of single quotes is enough.
-// -B: no bytecode cache, which Apple's python3 writes under the user's ~/Library.
-var SSHCommand = "python3 -B -c 'import base64;exec(base64.b64decode(\"" +
+// -I: isolated, so a json.py or base64.py in the remote home (the working
+// directory), PYTHONPATH and user site-packages cannot stand in for the
+// standard library. -B: no bytecode cache, which Apple's python3 writes under
+// the user's ~/Library.
+var SSHCommand = "python3 -I -B -c 'import base64;exec(base64.b64decode(\"" +
 	base64.StdEncoding.EncodeToString([]byte(pythonReader)) + "\").decode())'"

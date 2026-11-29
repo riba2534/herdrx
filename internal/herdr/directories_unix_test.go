@@ -58,3 +58,22 @@ func TestDirectoriesWithoutPython(t *testing.T) {
 		t.Fatalf("result %+v err %v", result, err)
 	}
 }
+
+func TestDirectoriesOverANoisyLoginShell(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	result, err := dialFakeSSH(t, "ssh", noisyLoginShell).Directories(context.Background(), dirlist.Request{Path: "~"})
+	want := dirlist.Result{Supported: true, Listing: dirlist.Listing{Path: home, Home: home, Entries: []dirlist.Entry{{Name: "proj"}}}}
+	if err != nil || !reflect.DeepEqual(result, want) {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+}

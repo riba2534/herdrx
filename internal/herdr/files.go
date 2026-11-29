@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
+	"github.com/riba2534/herdrx/internal/agent"
+	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/fileview"
 )
 
@@ -68,16 +71,28 @@ func (e *SSHEndpoint) File(ctx context.Context, request fileview.Request) (filev
 	if err != nil {
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
+	stderr, err := tailcatStderr(session, tailcat)
+	if err != nil {
+		return fileview.Unsupported(fileview.ReasonReadFailed), nil
+	}
 	if err := session.Start(command); err != nil {
 		switch {
 		case timedOut():
 			return fileview.Unsupported(fileview.ReasonTimeout), nil
 		case tailcat:
+			refusal, broken := tailcatStartFailure(err, stderr)
+			switch {
+			case broken != nil:
+				return fileview.Unsupported(fileview.ReasonReadFailed), fmt.Errorf("start file preview: %w", broken)
+			case refusal == agent.RefusedAccess:
+				return fileview.Unsupported(fileview.ReasonRevoked), nil
+			}
 			// A daemon from before the preview refuses the unknown name.
 			return fileview.Unsupported(fileview.ReasonUnsupportedAgent), nil
 		}
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
+	go drain(stderr)
 	go func() {
 		_, _ = stdin.Write(payload)
 		_ = stdin.Close()
@@ -95,14 +110,60 @@ func (e *SSHEndpoint) File(ctx context.Context, request fileview.Request) (filev
 	case len(data) > fileview.MaxResponse || readErr != nil:
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	case waitErr != nil:
-		if !tailcat && remoteExitStatus(waitErr) == 127 {
+		switch status := remoteExitStatus(waitErr); {
+		case !tailcat && status == 127:
 			return fileview.Unsupported(fileview.ReasonPythonUnavailable), nil
+		case tailcat && status == agent.ExitRemoteReadTimeout:
+			// The daemon gave up on a stuck read, or every read slot stayed busy.
+			return fileview.Unsupported(fileview.ReasonTimeout), nil
 		}
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
 	var file fileview.File
+	if !tailcat {
+		// The login shell's startup files print to the same stdout before
+		// python3 starts: only the framed reply counts.
+		var ok bool
+		if data, ok = dirlist.Unframe(data); !ok {
+			return fileview.Unsupported(fileview.ReasonReadFailed), nil
+		}
+	}
 	if json.Unmarshal(data, &file) != nil {
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
 	return fileview.Found(file), nil
+}
+
+// tailcatStderr opens stderr before Start on a Tailcat host: when the daemon
+// refuses the exec request, the reason is written there, and the ssh library
+// only copies stderr of a session that started. Basic SSH hosts keep the
+// default of discarding it.
+func tailcatStderr(session sshSession, tailcat bool) (io.Reader, error) {
+	if !tailcat {
+		return nil, nil
+	}
+	return session.StderrPipe()
+}
+
+// drain discards what a started session writes to an opened stderr, so it
+// never holds the channel window.
+func drain(stderr io.Reader) {
+	if stderr != nil {
+		_, _ = io.Copy(io.Discard, stderr)
+	}
+}
+
+// tailcatStartFailure sorts out a failed Start on a Tailcat host. The ssh
+// library reports a refused exec request as "ssh: command ... failed", and
+// the daemon says why on stderr: an unknown command (an older daemon) or a
+// connection it no longer accepts. Any other error means the request got no
+// answer at all. The transport is broken then, and the error goes back so
+// that the shared connection is dropped.
+func tailcatStartFailure(err error, stderr io.Reader) (agent.ExecRefusal, error) {
+	message := err.Error()
+	if !strings.HasPrefix(message, "ssh: command ") || !strings.HasSuffix(message, " failed") {
+		return 0, err
+	}
+	notice, _ := io.ReadAll(io.LimitReader(stderr, 4<<10))
+	return agent.ClassifyRefusal(notice), nil
 }
