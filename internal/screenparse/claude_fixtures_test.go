@@ -218,6 +218,16 @@ func TestClaudePreviewQuestion(t *testing.T) {
 	if first, chat := ParseDialog(fixture(t, "question-preview-first")), ParseDialog(fixture(t, "question-preview-chat")); first == nil || chat == nil || first.Fingerprint != chat.Fingerprint {
 		t.Fatal("moving the cursor changed the fingerprint")
 	}
+	// 最后一项和 Chat 同时带 ❯：按光标在 Chat 上算，但标出分不清；只有 Chat 带 ❯ 时是确定的。
+	for name, unsure := range map[string]bool{"question-preview-chat": true, "question-preview-first": false, "question-preview-last": false} {
+		if dialog := ParseDialog(fixture(t, name)); dialog == nil || dialog.CursorUnsure != unsure {
+			t.Fatalf("%s: %+v", name, dialog)
+		}
+	}
+	lone := strings.Replace(Plain(fixture(t, "question-preview-chat")), "❯ 3. 三栏", "  3. 三栏", 1)
+	if dialog := ParseDialog(lone); dialog == nil || dialog.CursorUnsure || dialog.Selected() != 3 {
+		t.Fatalf("only Chat marked: %+v", dialog)
+	}
 	// 按 n 写备注时方向键不移动光标、数字会打进备注：不出卡片，发送照样拦。
 	notes := fixture(t, "question-preview-notes")
 	if dialog := ParseDialog(notes); dialog != nil || !LooksLikeDialog(notes) {

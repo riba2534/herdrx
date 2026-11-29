@@ -15,14 +15,15 @@ import (
 )
 
 // 多选题作答：卡片在本地改好勾选和自由项的字，一次提交。数字键是切换，按两次就抵消，所以服务端
-// 在 pane 锁里逐个按键，每按一个都读屏核对到位再按下一个；对不上就停，不重按。
+// 在 pane 锁里逐个按键，每按一个都读屏核对到位再按下一个；对不上就停，不重按。带预览的单选题
+// 移动光标也走同一套逐键核对（见 dialog.go）。
 
 const (
 	// 读屏、核对与全部按键的总预算。
 	paneMultiTimeout = 30 * time.Second
 	// 每按一个键后隔多久读一次屏、最多等多久画面到位。
-	multiStepPoll = 100 * time.Millisecond
-	multiStepWait = 2 * time.Second
+	stepPoll = 100 * time.Millisecond
+	stepWait = 2 * time.Second
 )
 
 // multiCursor 是光标从上往下数在第几行：选项和自由项就是编号，动作行是自由项编号加一，Chat 再加一。
@@ -36,13 +37,13 @@ func multiCursor(dialog *screenparse.Dialog) int {
 	return dialog.FreeIndex + 2
 }
 
-// multiMismatch 表示某一步按下后画面没有变成预期的样子，step 是这一步。
-type multiMismatch struct{ step string }
+// stepMismatch 表示某一步按下后画面没有变成预期的样子，step 是这一步。
+type stepMismatch struct{ step string }
 
-func (m *multiMismatch) Error() string { return m.step + " 之后终端画面和预期不一致" }
+func (m *stepMismatch) Error() string { return m.step + " 之后终端画面和预期不一致" }
 
-// multiAnswer 按键并逐步核对。dialog 是最近一次核对过的画面，done 是已经确认到位的步骤。
-type multiAnswer struct {
+// stepAnswer 按键并逐步核对。dialog 是最近一次核对过的画面，done 是已经确认到位的步骤。
+type stepAnswer struct {
 	ctx      context.Context
 	endpoint herdr.Endpoint
 	paneID   string
@@ -51,8 +52,8 @@ type multiAnswer struct {
 }
 
 // press 按键（text 不为空时改为打字，不带回车），再读屏等 want 成立。按键或读屏出错时原样返回，
-// 表示结果不确定；画面一直对不上时返回 *multiMismatch。
-func (m *multiAnswer) press(step string, keys []string, text string, want func(*screenparse.Dialog) bool) error {
+// 表示结果不确定；画面一直对不上时返回 *stepMismatch。
+func (m *stepAnswer) press(step string, keys []string, text string, want func(*screenparse.Dialog) bool) error {
 	var err error
 	if text != "" {
 		_, err = m.endpoint.Call(m.ctx, "pane.send_input", map[string]any{"pane_id": m.paneID, "text": text, "keys": []string{}})
@@ -62,12 +63,12 @@ func (m *multiAnswer) press(step string, keys []string, text string, want func(*
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(multiStepWait)
+	deadline := time.Now().Add(stepWait)
 	for {
 		select {
 		case <-m.ctx.Done():
 			return m.ctx.Err()
-		case <-time.After(multiStepPoll):
+		case <-time.After(stepPoll):
 		}
 		screen, err := readVisibleScreen(m.ctx, m.endpoint, m.paneID)
 		if err != nil {
@@ -78,13 +79,13 @@ func (m *multiAnswer) press(step string, keys []string, text string, want func(*
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return &multiMismatch{step}
+			return &stepMismatch{step}
 		}
 	}
 }
 
 // still 要求还是同一页，勾选、自由项的字和光标正好是给定的样子。
-func (m *multiAnswer) still(checked []int, input string, cursor int) func(*screenparse.Dialog) bool {
+func (m *stepAnswer) still(checked []int, input string, cursor int) func(*screenparse.Dialog) bool {
 	fingerprint := m.dialog.Fingerprint
 	return func(dialog *screenparse.Dialog) bool {
 		return dialog != nil && dialog.Action != nil && dialog.Fingerprint == fingerprint && slices.Equal(dialog.Checked, checked) && dialog.FreeInput == input && multiCursor(dialog) == cursor
@@ -92,7 +93,7 @@ func (m *multiAnswer) still(checked []int, input string, cursor int) func(*scree
 }
 
 // moveTo 用 ↑/↓ 一格一格把光标移到第 to 行（见 multiCursor），每格都核对。
-func (m *multiAnswer) moveTo(to int) error {
+func (m *stepAnswer) moveTo(to int) error {
 	for cursor := multiCursor(m.dialog); cursor != to; cursor = multiCursor(m.dialog) {
 		key, next := "Down", cursor+1
 		if cursor > to {
@@ -106,7 +107,7 @@ func (m *multiAnswer) moveTo(to int) error {
 }
 
 // leave 按完后要离开这一页：进了下一题或确认页（指纹变了），或者对话框没了。
-func (m *multiAnswer) leave(step string, keys []string) error {
+func (m *stepAnswer) leave(step string, keys []string) error {
 	fingerprint := m.dialog.Fingerprint
 	return m.press(step, keys, "", func(dialog *screenparse.Dialog) bool {
 		return dialog == nil || dialog.Fingerprint != fingerprint
@@ -209,7 +210,7 @@ func (a *API) answerPaneMultiDialog(writer http.ResponseWriter, request *http.Re
 	}
 	a.audit(request.WithContext(keysCtx), "pane.dialog_answer", "host", host.ID, map[string]any{"pane_id": paneID, "multiple": true, "toggle": toggles, "free_chars": freeChars, "then": input.Then})
 
-	answer := &multiAnswer{ctx: keysCtx, endpoint: endpoint, paneID: paneID, dialog: dialog}
+	answer := &stepAnswer{ctx: keysCtx, endpoint: endpoint, paneID: paneID, dialog: dialog}
 	err = func() error {
 		// 数字键只在光标停在真实选项上时切换勾选：在自由项上会打进文字，在动作行上没反应。
 		if (len(toggles) > 0 || input.Then == "chat") && multiCursor(dialog) >= dialog.FreeIndex {
@@ -246,7 +247,7 @@ func (a *API) answerPaneMultiDialog(writer http.ResponseWriter, request *http.Re
 		}
 		return answer.leave("按「"+dialog.Action.Label+"」", []string{"Enter"})
 	}()
-	var mismatch *multiMismatch
+	var mismatch *stepMismatch
 	switch {
 	case err == nil:
 		writeJSON(writer, http.StatusOK, map[string]any{"ok": true})

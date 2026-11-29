@@ -63,6 +63,9 @@ type Dialog struct {
 	FreeText bool `json:"-"`
 	// Preview：带预览的提问框，数字键只移动光标，回车才选中。
 	Preview bool `json:"-"`
+	// CursorUnsure：带预览的提问框里最后一项和“Chat about this”同时带 ❯（光标移到 Chat 上时最后一项的
+	// ❯ 还留着）。Selected 按光标在 Chat 上算，但单看这一屏分不清，作答前要先移一格核对。
+	CursorUnsure bool `json:"-"`
 	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
 	FreeIndex int `json:"free_index,omitempty"`
 	ChatIndex int `json:"chat_index,omitempty"`
@@ -815,7 +818,7 @@ func parsePreview(raw []string) (dialog *Dialog, preview bool) {
 	}
 	rows = append(rows, optionRow{line: chat, index: len(rows) + 1, label: "Chat about this", selected: chatSelected})
 	dialog = build(lines, rows, true, false)
-	dialog.Preview = true
+	dialog.Preview, dialog.CursorUnsure = true, chatSelected && selected == 1
 	return dialog, true
 }
 

@@ -221,6 +221,22 @@ describe('InteractionPanel', () => {
     expect(answer).toHaveBeenCalledTimes(1)
   })
 
+  it('points to the terminal when the keys stopped halfway, without answering again', async () => {
+    shown = q1
+    const onOpen = vi.fn()
+    mount({ records: ask(), openTerminal: { label: '打开终端', onOpen } })
+    await settle()
+    expect(screen.queryByRole('button', { name: '打开终端' })).toBeNull()
+    answer.mockRejectedValueOnce(new APIError(409, 'answer_partial', '移动光标后终端画面和预期不一致，没有按回车，这一题还没有选。请打开终端查看光标位置后再选'))
+    fireEvent.click(screen.getByRole('button', { name: /^unittest/ }))
+    await settle()
+    expect(screen.getByRole('status')).toHaveTextContent('没有按回车')
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    await settle(RECEIPT_TIMEOUT_MS)
+    expect(answer).toHaveBeenCalledTimes(1)
+  })
+
   it('does not count a read that started before the key press, and rereads right after it', async () => {
     shown = q1
     mount({ records: ask() })
