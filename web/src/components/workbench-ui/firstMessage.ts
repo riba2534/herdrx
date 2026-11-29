@@ -5,7 +5,7 @@ import type { Pane } from '../../types'
 
 /**
  * 新建 Claude 会话时填写的首条消息：会话刚启动时 Claude 还没就绪（可能先弹信任目录对话框），
- * 所以先记下，等新 pane 的 Agent 变成 Claude 且空闲、读屏没有对话框时**只发一次**。
+ * 所以先记下，等新 pane 的 Agent 变成 Claude 且空闲、读屏没有对话框且输入框已画出时**只发一次**。
  *
  * - 发送走 `api.panePrompt`（服务端读屏防护），`client_msg_id` 由新建会话的 `request_id` 固定为
  *   `first-<request_id>`，网络断在半路后服务端能认出重复请求。
@@ -92,8 +92,9 @@ async function attempt(entry: Entry, pane: Pane | undefined, notify: (notice: Fi
   changed()
   try {
     // 先读屏：信任目录等对话框还开着时文字会被当成选项，等用户答完再发。读不到画面也先不发。
-    const dialog = await api.paneDialog(entry.hostID, entry.paneID).then((result) => result.dialog, () => undefined)
-    if (dialog !== null) return
+    // Herdr 在 Claude 进程出现时就报 idle，这时发的回车只会把文字留在输入框里：等输入框画出来再发。
+    const screen = await api.paneDialog(entry.hostID, entry.paneID).catch(() => undefined)
+    if (!screen || screen.dialog !== null || !screen.input_ready) return
     try {
       await api.panePrompt(entry.hostID, entry.paneID, { text: entry.text, submit: true, client_msg_id: entry.clientMsgID })
     } catch (error) {

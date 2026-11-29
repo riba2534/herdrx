@@ -2,7 +2,6 @@ package agentcli
 
 import (
 	"bytes"
-	"context"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -25,6 +24,7 @@ type enrollmentProcess struct {
 	bin, config, runtime, dir string
 	env                       []string
 	cmd                       *exec.Cmd
+	stopCmd                   func()
 	log                       *os.File
 }
 
@@ -72,9 +72,7 @@ func (f *enrollmentProcess) start() {
 	}
 	f.cmd = exec.Command(f.bin, "serve", "--config", f.config, "--runtime-dir", f.runtime)
 	f.cmd.Env, f.cmd.Stdout, f.cmd.Stderr = f.env, f.log, f.log
-	if err := f.cmd.Start(); err != nil {
-		f.t.Fatal(err)
-	}
+	f.stopCmd = startServe(f.t, f.cmd)
 	waitDaemonReady(f.t, f.runtime, f.config, f.cmd.Process.Pid, 20*time.Second)
 }
 
@@ -82,8 +80,7 @@ func (f *enrollmentProcess) stop() {
 	if f.cmd == nil {
 		return
 	}
-	_ = f.cmd.Process.Kill()
-	_ = f.cmd.Wait()
+	f.stopCmd()
 	_ = f.log.Close()
 	data, _ := os.ReadFile(f.log.Name())
 	if bytes.Contains(data, []byte("WARNING: DATA RACE")) {
@@ -100,20 +97,15 @@ func dialEnrollmentSSH(t *testing.T, p *tunnel.ParsedConnection) *ssh.Client {
 	client := tailcat.NewClient(tailcat.Addr(p.Payload.TailcatAddr))
 	client.Key, client.Logf = p.ClientNode, func(string, ...any) {}
 	t.Cleanup(func() { _ = client.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	conn, err := client.DialTCPPort(ctx, 22)
+	conn, err := dialTailcatSSHPort(t, client)
 	if err != nil {
 		t.Fatalf("restored enrollment dial: %v", err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-	sshConn, chans, reqs, err := ssh.NewClientConn(conn, "", &ssh.ClientConfig{Auth: []ssh.AuthMethod{ssh.Password(p.Payload.PairSecret)}, HostKeyCallback: ssh.FixedHostKey(p.SSHHostKey)})
+	cl, err := handshakeSSH(conn, &ssh.ClientConfig{Auth: []ssh.AuthMethod{ssh.Password(p.Payload.PairSecret)}, HostKeyCallback: ssh.FixedHostKey(p.SSHHostKey)})
 	if err != nil {
 		_ = conn.Close()
 		t.Fatalf("restored enrollment SSH: %v", err)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	cl := ssh.NewClient(sshConn, chans, reqs)
 	t.Cleanup(func() { _ = cl.Close() })
 	return cl
 }

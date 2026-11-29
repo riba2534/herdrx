@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   resetFirstMessagesForTest()
   clearComposerDrafts()
-  vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null })
+  vi.mocked(api.paneDialog).mockReset().mockResolvedValue({ dialog: null, input_ready: true })
   vi.mocked(api.panePrompt).mockReset().mockResolvedValue({ delivered: 'sent' })
 })
 afterEach(() => vi.useRealTimers())
@@ -62,7 +62,7 @@ describe('first message after starting a Claude session', () => {
   })
 
   it('holds the message while the trust dialog is open and sends after the user answers it', async () => {
-    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: trust })
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: trust, input_ready: false })
     queueFirstMessage('host', 'p1', 'hello', 'trust001')
     mount([pane({ agent: 'claude', agent_status: 'idle' })])
     await flush()
@@ -73,7 +73,25 @@ describe('first message after starting a Claude session', () => {
     expect(firstMessageState('host', 'p1')).toBe('waiting')
 
     // 答完对话框后 Herdr 状态不一定变化：靠轮询发现。
-    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: null })
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: null, input_ready: true })
+    await act(async () => { vi.advanceTimersByTime(FIRST_MESSAGE_POLL_MS) })
+    await flush()
+    expect(api.panePrompt).toHaveBeenCalledTimes(1)
+  })
+
+  // Herdr 在 Claude 进程出现时就报 idle；输入框画出来之前发的回车只会把文字留在输入框里。
+  it('waits for the input box to be drawn even though Herdr already reports idle', async () => {
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: null, input_ready: false })
+    queueFirstMessage('host', 'p1', 'hello', 'starting1')
+    mount([pane({ agent: 'claude', agent_status: 'idle' })])
+    await flush()
+    await act(async () => { vi.advanceTimersByTime(FIRST_MESSAGE_POLL_MS) })
+    await flush()
+    expect(api.paneDialog).toHaveBeenCalledTimes(2)
+    expect(api.panePrompt).not.toHaveBeenCalled()
+    expect(firstMessageState('host', 'p1')).toBe('waiting')
+
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog: null, input_ready: true })
     await act(async () => { vi.advanceTimersByTime(FIRST_MESSAGE_POLL_MS) })
     await flush()
     expect(api.panePrompt).toHaveBeenCalledTimes(1)

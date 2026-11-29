@@ -157,7 +157,3 @@ export function keymapHelpGroups(): KeymapHelpGroup[] {
     })),
   }))
 }
-
-export function paneDisplayName(pane: { label?: string; agent?: string; terminal_title_stripped?: string; pane_id: string }): string {
-  return pane.label || pane.agent || pane.terminal_title_stripped || pane.pane_id
-}

@@ -11,19 +11,19 @@ import { setAppearanceScope } from './lib/appearance'
 import { api } from './lib/api'
 import { navigate } from './lib/navigation'
 import { usePWA } from './lib/pwa'
+import { readWorkbenchMode } from './lib/workbenchMode'
 import { readWorkbenchSession } from './lib/workbenchSessionPersistence'
 import {
+  compactWorkbench,
   hasWorkbenchVisit,
   markWorkbenchVisit,
   shouldRestoreWorkbenchSession,
   cacheWorkbenchSession,
-  workbenchClientClass,
-  workbenchDeviceID,
 } from './lib/workbenchSession'
 
 const WorkbenchPage = lazy(() => import('./pages/WorkbenchPage').then((module) => ({ default: module.WorkbenchPage })))
 const AdminPage = lazy(() => import('./pages/AdminPage').then((module) => ({ default: module.AdminPage })))
-const AgentsPage = lazy(() => import('./pages/AgentsPage').then((module) => ({ default: module.AgentsPage })))
+const TaskListPage = lazy(() => import('./pages/TaskListPage').then((module) => ({ default: module.TaskListPage })))
 const KeysPage = lazy(() => import('./pages/KeysPage').then((module) => ({ default: module.KeysPage })))
 
 function routePath() {
@@ -54,9 +54,9 @@ export default function App() {
   if (auth.user.must_change_password) return <AccountPage key={authKey} forced />
   if (path === '/account') return <AccountPage key={authKey} />
   if (path === '/keys') return <Suspense fallback={<main className="loading-screen">正在加载密钥…</main>}><KeysPage key={authKey}/></Suspense>
-  if (path === '/agents') return <Suspense fallback={<main className="loading-screen">正在加载 Agent 总览…</main>}><AgentsPage key={authKey}/></Suspense>
+  if (path === '/agents') return <Suspense fallback={<main className="loading-screen">正在加载任务…</main>}><TaskListPage key={authKey}/></Suspense>
   if (path === '/admin') {
-    if (auth.user.role !== 'admin') return <main className="auth-shell"><section className="auth-card"><h1>需要管理员权限</h1><p>当前账号无法访问管理页面。</p><a href="/">返回工作台</a></section></main>
+    if (auth.user.role !== 'admin') return <main className="auth-shell"><section className="auth-card"><h1>需要管理员权限</h1><p>当前账号无法访问管理页面。</p><Button className="button-primary" onClick={() => navigate('/')}>返回主机</Button></section></main>
     return <Suspense fallback={<main className="loading-screen">正在加载管理页面…</main>}><AdminPage key={authKey} /></Suspense>
   }
   if (window.location.hash.startsWith('#pair=') || path === '/pair') return <PairPage key={authKey} />
@@ -95,17 +95,23 @@ function useRootWorkbenchRestore(enabled: boolean, path: string) {
         const { session } = await readWorkbenchSession()
         if (cancelled) return
         cacheWorkbenchSession(session ?? null)
-        if (shouldRestoreWorkbenchSession(session, {
-          path,
-          deviceID: workbenchDeviceID(),
-          clientClass: workbenchClientClass(),
-          hasVisit: hasWorkbenchVisit(),
-        }) && session) {
+        // Phones in Web UI mode start on the task list; the host list stays one tap away from it.
+        if (compactWorkbench() && readWorkbenchMode() === 'ui') {
+          if (!hasWorkbenchVisit()) {
+            const { hosts } = await api.hosts()
+            if (cancelled) return
+            if (hosts?.length) {
+              markWorkbenchVisit()
+              navigate('/agents', { replace: true })
+              return
+            }
+          }
+        } else if (shouldRestoreWorkbenchSession(session, { path, hasVisit: hasWorkbenchVisit() }) && session) {
           const { hosts } = await api.hosts()
           if (cancelled) return
           if (hosts?.some((host) => host.id === session.host_id)) {
             markWorkbenchVisit()
-            navigate(`/h/${session.host_id}`)
+            navigate(`/h/${encodeURIComponent(session.host_id)}`)
             return
           }
         }

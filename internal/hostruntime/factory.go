@@ -13,6 +13,8 @@ import (
 
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/config"
+	"github.com/riba2534/herdrx/internal/dirlist"
+	"github.com/riba2534/herdrx/internal/fileview"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/secure"
@@ -35,6 +37,10 @@ type Factory struct {
 	dialSlots chan struct{}
 	closed    bool
 	dial      func(context.Context, store.Host) (herdr.Endpoint, error)
+	// Tests replace the address validation and the Tailcat dial; nil uses
+	// tunnel.DefaultSSRFValidator and dialTailcatSSH.
+	ssrf        *tunnel.SSRFValidator
+	dialTailcat func(context.Context, string, key.NodePrivate) (*tailcat.Client, net.Conn, error)
 }
 
 type sharedEndpoint struct {
@@ -47,6 +53,17 @@ type sharedEndpoint struct {
 }
 
 func (f *Factory) Open(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return f.open(ctx, host, false)
+}
+
+// OpenUnlessFailing is Open for pollers such as the task list: a failing host
+// returns its last error at once instead of holding every refresh for a dial
+// timeout, and is redialed in the background as its backoff allows.
+func (f *Factory) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return f.open(ctx, host, true)
+}
+
+func (f *Factory) open(ctx context.Context, host store.Host, poll bool) (herdr.Endpoint, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -73,7 +90,7 @@ func (f *Factory) Open(ctx context.Context, host store.Host) (herdr.Endpoint, er
 			return nil, net.ErrClosed
 		}
 	}
-	return f.openSharedLocked(ctx, host)
+	return f.openSharedLocked(ctx, host, poll)
 }
 
 func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
@@ -126,19 +143,27 @@ func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endp
 		if err := json.Unmarshal(secret, &tailcatSecret); err != nil {
 			return nil, fmt.Errorf("decode tailcat credential: %w", err)
 		}
-		targetAddr := tailcatSecret.DialFormalAddr
+		// Revalidated per dial so a relay published by name follows its DNS.
+		targetAddr := tailcatSecret.FormalTailcatAddr
 		if targetAddr == "" {
-			targetAddr = tailcatSecret.FormalTailcatAddr
+			targetAddr = tailcatSecret.DialFormalAddr
 		}
 		if targetAddr == "" {
 			targetAddr = host.TailcatAddr
 		}
-		if validated, err := tunnel.DefaultSSRFValidator.ValidateDialAddr(targetAddr); err == nil {
+		validator, dialTailcat := f.ssrf, f.dialTailcat
+		if validator == nil {
+			validator = tunnel.DefaultSSRFValidator
+		}
+		if dialTailcat == nil {
+			dialTailcat = dialTailcatSSH
+		}
+		if validated, err := validator.ValidateDialAddr(targetAddr); err == nil {
 			targetAddr = validated
 		} else {
 			return nil, fmt.Errorf("validate tailcat dial address: %w", err)
 		}
-		client, connection, err := dialTailcatSSH(ctx, targetAddr, tailcatSecret.NodePrivate)
+		client, connection, err := dialTailcat(ctx, targetAddr, tailcatSecret.NodePrivate)
 		if err != nil {
 			return nil, err
 		}
@@ -352,6 +377,30 @@ func (h *sharedHandle) TranscriptUnavailableReason() string {
 	return ""
 }
 
+func (h *sharedHandle) ClaudeLog(ctx context.Context, cwd, sessionID string, offset int64) (herdr.ClaudeLogChunk, error) {
+	endpoint, ok := herdr.AsClaudeLogEndpoint(h.entry.endpoint)
+	if !ok {
+		return herdr.ClaudeLogChunk{}, herdr.ErrClaudeLogUnsupported
+	}
+	value, err := endpoint.ClaudeLog(ctx, cwd, sessionID, offset)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+func (h *sharedHandle) ClaudeSkills(ctx context.Context, scope herdr.TranscriptScope, session string) (herdr.ClaudeSkillsResult, error) {
+	endpoint, ok := herdr.AsClaudeSkillsEndpoint(h.entry.endpoint)
+	if !ok {
+		return herdr.ClaudeSkillsResult{Reason: herdr.ChatReasonUnsupportedTransport}, nil
+	}
+	value, err := endpoint.ClaudeSkills(ctx, scope, session)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
 // Launchers forwards the optional launcher discovery. An endpoint without it
 // reports unsupported_agent; a failed discovery is a result, and only a broken
 // transport drops the shared connection.
@@ -361,6 +410,45 @@ func (h *sharedHandle) Launchers(ctx context.Context) (launchers.Result, error) 
 		return launchers.Unsupported(launchers.ReasonUnsupportedAgent), nil
 	}
 	value, err := endpoint.Launchers(ctx)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+// Agents forwards the optional installed-agent probe the same way.
+func (h *sharedHandle) Agents(ctx context.Context) (launchers.AgentsResult, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.AgentsEndpoint)
+	if !ok {
+		return launchers.AgentsUnsupported(launchers.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.Agents(ctx)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+// Directories forwards the optional directory listing the same way.
+func (h *sharedHandle) Directories(ctx context.Context, request dirlist.Request) (dirlist.Result, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.DirectoryEndpoint)
+	if !ok {
+		return dirlist.Unsupported(dirlist.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.Directories(ctx, request)
+	if ctx.Err() == nil && isTransportError(err) {
+		h.invalidate()
+	}
+	return value, err
+}
+
+// File forwards the optional file preview the same way.
+func (h *sharedHandle) File(ctx context.Context, request fileview.Request) (fileview.Result, error) {
+	endpoint, ok := h.entry.endpoint.(herdr.FileEndpoint)
+	if !ok {
+		return fileview.Unsupported(fileview.ReasonUnsupportedAgent), nil
+	}
+	value, err := endpoint.File(ctx, request)
 	if ctx.Err() == nil && isTransportError(err) {
 		h.invalidate()
 	}
@@ -384,24 +472,29 @@ func (h *sharedHandle) Close() error {
 		if entry.closed || entry.refs != 0 {
 			return
 		}
-		idle := f.Config.HostIdleTimeout
-		if idle <= 0 {
-			idle = 2 * time.Minute
-		}
-		entry.idleSince = time.Now()
-		entry.idle = time.AfterFunc(idle, func() {
-			f.mu.Lock()
-			if entry.closed || entry.refs != 0 || f.endpoints[h.hostID] != entry {
-				f.mu.Unlock()
-				return
-			}
-			entry.closed = true
-			delete(f.endpoints, h.hostID)
-			f.mu.Unlock()
-			_ = entry.endpoint.Close()
-		})
+		f.startIdleLocked(h.hostID, entry)
 	})
 	return nil
+}
+
+// startIdleLocked closes an endpoint nobody holds after HostIdleTimeout.
+func (f *Factory) startIdleLocked(hostID string, entry *sharedEndpoint) {
+	idle := f.Config.HostIdleTimeout
+	if idle <= 0 {
+		idle = 2 * time.Minute
+	}
+	entry.idleSince = time.Now()
+	entry.idle = time.AfterFunc(idle, func() {
+		f.mu.Lock()
+		if entry.closed || entry.refs != 0 || f.endpoints[hostID] != entry {
+			f.mu.Unlock()
+			return
+		}
+		entry.closed = true
+		delete(f.endpoints, hostID)
+		f.mu.Unlock()
+		_ = entry.endpoint.Close()
+	})
 }
 
 // Invalidate discards only this observed transport after repeated failed health checks.

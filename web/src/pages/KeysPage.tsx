@@ -9,7 +9,7 @@ import { PrivateKeyInput } from '../components/PrivateKeyInput'
 import { Button, EmptyState } from '../components/ui'
 import { Toast } from '../components/Toast'
 import { api } from '../lib/api'
-import { navigate } from '../lib/navigation'
+import { navigateBack } from '../lib/navigation'
 import type { SSHKey } from '../types'
 
 const freshDraft = { name: '', mode: 'import', privateKey: '', passphrase: '', publicKey: '', certificate: '' }
@@ -70,7 +70,7 @@ export function KeysPage() {
   }
   const filtered = keys.filter((key) => `${key.name} ${key.fingerprint} ${key.algorithm}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigate('/') }}><BrandLogo/></a><div className="topbar-actions"><AppearanceToggle/><Button className="button-ghost" onClick={() => navigate('/')}><ArrowLeft size={16}/>返回主机</Button></div></header>
+    <header className="topbar"><a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateBack('/') }}><BrandLogo/></a><div className="topbar-actions"><AppearanceToggle/><Button className="button-ghost" onClick={() => navigateBack('/')}><ArrowLeft size={16}/>返回主机</Button></div></header>
     <main className="page page-keys">
       <div className="page-heading"><div><h1>密钥</h1><p>保存常用 SSH 密钥，让多台主机共用一份认证。</p></div><Button className="button-primary" onClick={() => edit()}><Plus size={17}/>添加密钥</Button></div>
       <Toast message={notice} onClear={() => setNotice('')} />

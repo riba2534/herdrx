@@ -50,10 +50,7 @@ func ProbeDERPRegionWithKey(ctx context.Context, region *tailcfg.DERPRegion, pro
 				return
 			}
 			result.Host = node.HostName
-			result.Port = node.DERPPort
-			if result.Port == 0 {
-				result.Port = 443
-			}
+			result.Port = DERPNodePort(node)
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():

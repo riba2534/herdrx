@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,6 +25,49 @@ const transcriptTokenMaxBytes = 4096
 
 // 一次读取的总预算。本轮 RPC 不含实时输入，超时即可安全放弃。
 const transcriptRequestTimeout = 15 * time.Second
+
+// 已绑定会话的续读（轮询、加载更早）复用这段时间内的 snapshot：一次 snapshot 要几百毫秒，
+// 续读只拿它确认 pane 还在、取 agent / cwd / 证据。不带 session 的请求要按最新证据认领会话，
+// 每次现取并刷新缓存。
+const transcriptSnapshotTTL = 10 * time.Second
+
+type transcriptSnapshotEntry struct {
+	snapshot herdr.Snapshot
+	taken    time.Time
+}
+
+// transcriptSnapshots 只在查表和登记时持锁；远端 snapshot 不持锁。
+type transcriptSnapshots struct {
+	mu      sync.Mutex
+	entries map[string]transcriptSnapshotEntry
+}
+
+// get 的第二个返回值表示用的是缓存。
+func (c *transcriptSnapshots) get(ctx context.Context, hostID string, reuse bool, endpoint herdr.Endpoint) (herdr.Snapshot, bool, error) {
+	now := time.Now()
+	c.mu.Lock()
+	for id, entry := range c.entries {
+		if now.Sub(entry.taken) > transcriptSnapshotTTL {
+			delete(c.entries, id)
+		}
+	}
+	entry, ok := c.entries[hostID]
+	c.mu.Unlock()
+	if reuse && ok {
+		return entry.snapshot, true, nil
+	}
+	snapshot, err := endpoint.Snapshot(ctx)
+	if err != nil {
+		return snapshot, false, err
+	}
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]transcriptSnapshotEntry)
+	}
+	c.entries[hostID] = transcriptSnapshotEntry{snapshot: snapshot, taken: now}
+	c.mu.Unlock()
+	return snapshot, false, nil
+}
 
 // transcriptResponse 是冻结契约（`web/src/lib/structuredChatTypes.ts` 的
 // `StructuredChatResponse`）的序列化形状。字段名与可空性就是契约本身，不要改动。
@@ -51,7 +95,7 @@ type transcriptResponse struct {
 //
 // 客户端只传 hostID / paneID / 三个不透明参数，可显式选择白名单 source=dsh，
 // 以及 manual=1（只列候选、不按 Herdr 上报的 agent_session 自动绑定）。
-// cwd 一律由服务端 `endpoint.Snapshot` 现取；默认 reader 来自 pane.agent，
+// cwd 一律由服务端 `endpoint.Snapshot` 取（续读复用 transcriptSnapshotTTL 内的结果）；默认 reader 来自 pane.agent，
 // 未识别的程序允许用户选择 DSH 日志源，但不宣称验证了终端程序或会话绑定。
 // 路径永远由「reader 白名单 + 服务端自己取到的 cwd」推导，不接受客户端路径。
 func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) {
@@ -100,12 +144,23 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 	}
 	defer endpoint.Close()
 
-	snapshot, err := endpoint.Snapshot(ctx)
+	snapshot, reused, err := a.transcriptSnapshots.get(ctx, host.ID, read.Session != "", endpoint)
 	if err != nil {
 		writeError(writer, http.StatusBadGateway, "transcript_unavailable", err.Error())
 		return
 	}
+	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
 	pane := findPane(snapshot.Panes, paneID)
+	// 缓存可能早于休眠记录被删（刚唤醒），那时 pane 还是 shell：现取一次再判断，不拿旧 snapshot 报 no_agent。
+	if pane != nil && reused && source == "" && agentlog.TranscriptFormat(pane.Agent) == "" {
+		snapshot, _, err = a.transcriptSnapshots.get(ctx, host.ID, false, endpoint)
+		if err != nil {
+			writeError(writer, http.StatusBadGateway, "transcript_unavailable", err.Error())
+			return
+		}
+		snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
+		pane = findPane(snapshot.Panes, paneID)
+	}
 	if pane == nil {
 		writeError(writer, http.StatusNotFound, "pane_not_found", "pane not found")
 		return
@@ -147,7 +202,7 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 		}
 	}
 
-	a.recordTranscriptAccess(request, host, page, paneID, read.Session != "", detail)
+	a.recordTranscriptAccess(request, host, page, paneID, read, detail)
 	writer.Header().Set("Cache-Control", "no-store")
 	writeJSON(writer, http.StatusOK, transcriptResponse{
 		Supported:      page.Supported,
@@ -172,14 +227,16 @@ func (a *API) readTranscript(writer http.ResponseWriter, request *http.Request) 
 //
 // 审计只记身份（pane / agent / session id）与失败原因，**绝不写任何正文**，
 // 所以审计表不会变成第二份会话内容副本。
-func (a *API) recordTranscriptAccess(request *http.Request, host store.Host, page herdr.TranscriptPage, paneID string, requested bool, detail string) {
+func (a *API) recordTranscriptAccess(request *http.Request, host store.Host, page herdr.TranscriptPage, paneID string, read herdr.TranscriptRequest, detail string) {
+	// 带游标的是已打开会话的续读（轮询、加载更早），不算又打开一次。
+	opening := read.Cursor == "" && read.Before == ""
 	switch {
 	case page.Reason == herdr.ChatReasonReadDenied:
 		a.audit(request, "transcript.denied", "host", host.ID, map[string]any{"pane_id": paneID, "agent": page.Agent})
 	case page.Reason == herdr.ChatReasonUnsupportedTransport:
 		// 诊断文本是「远端缺 python3」这类可执行信息，只进审计与日志，不进冻结的响应字段。
 		a.audit(request, "transcript.unavailable", "host", host.ID, map[string]any{"pane_id": paneID, "transport": host.Transport, "detail": detail})
-	case page.Binding == herdr.ChatBindingVerified || (page.Binding == herdr.ChatBindingSelected && requested):
+	case opening && (page.Binding == herdr.ChatBindingVerified || (page.Binding == herdr.ChatBindingSelected && read.Session != "")):
 		a.audit(request, "transcript.opened", "host", host.ID, map[string]any{
 			"pane_id":    paneID,
 			"agent":      page.Agent,

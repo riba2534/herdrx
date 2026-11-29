@@ -15,10 +15,13 @@
   font-size: 13px;
 }
 
+/* 竖排 flex：输入区被压缩时只有中间的滚动区变矮，标题、固定项和底部动作保持原高。 */
 .console-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--console-space-3);
   min-width: 0;
+  min-height: 0;
   padding: var(--console-space-4);
   border: 1px solid var(--console-line);
   border-radius: var(--console-radius-md);
@@ -56,8 +59,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 行按内容高度排：选项框是 overflow: hidden，不固定行高会被压进限高、自己裁掉，滚动区也就滚不动。 */
 .console-card-scroll {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   gap: var(--console-space-3);
   min-height: 0;
@@ -165,6 +170,13 @@
 
 .console-option-free .console-option-label { color: var(--console-text-2); font-weight: 400; }
 
+/* 多选页：整行是复选框，点哪里都切换；自由项那行是复选框加单行输入框。 */
+.console-check { cursor: pointer; }
+.console-check:has(input:disabled) { cursor: default; opacity: .55; }
+.console-check:has(input:disabled):hover { background: transparent; }
+.console-check .console-free-input { flex: 1; min-width: 0; }
+.console-multi-empty { align-self: center; color: var(--console-text-3); font-size: var(--console-font-meta); }
+
 .console-free-entry {
   display: grid;
   gap: var(--console-space-2);
@@ -228,6 +240,22 @@
 .console-choice-row .console-button { min-height: 36px; }
 .console-choice-row .console-key { min-width: 20px; height: 20px; margin-left: var(--console-space-1); background: transparent; color: inherit; opacity: .7; }
 
+/* 确认页有题没答：放在回答列表上面的提示条。 */
+.console-review-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--console-space-2);
+  padding: var(--console-space-2) var(--console-space-3);
+  border-radius: var(--console-radius-sm);
+  background: var(--console-warning-bg);
+  color: var(--console-warning);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.console-review-warning svg { flex: none; margin-top: 3px; }
+.console-review-warning p { margin: 0; overflow-wrap: anywhere; }
+.console-review-warning strong { display: block; font-weight: 600; }
+
 .console-review { display: grid; gap: var(--console-space-2); margin: 0; }
 .console-review > div { display: grid; gap: 2px; padding: var(--console-space-2) var(--console-space-3); border-radius: var(--console-radius-sm); background: var(--console-surface); }
 .console-review dt { color: var(--console-text-2); font-size: 13px; }
@@ -274,8 +302,14 @@
 
 @media (max-width: 767px), (pointer: coarse) {
   .console-card { padding: var(--console-space-3); }
-  .console-card-scroll { max-height: 32dvh; }
+  /* 不再限高：卡片最多占满对话区（见 ChatView.css 输入区），放不下的在这里滚动。 */
+  .console-card-scroll { max-height: none; }
   .console-option { padding: var(--console-space-3); }
   .console-free-input { font-size: var(--console-font-mobile-body); }
   .console-choice-row .console-button { flex: 1; min-height: var(--console-tap); }
+}
+/* 手机上审批按钮竖排，每个占满一行。 */
+@media (max-width: 767px) {
+  .console-choice-row { flex-direction: column; align-items: stretch; }
+  .console-choice-row .console-button { flex: none; }
 }

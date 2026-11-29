@@ -44,6 +44,9 @@ type promptTestEndpoint struct {
 	keysErr    error
 	beforeSend func()
 	beforeKeys func()
+	tui        func(keys []string, text string) string // 按收到的按键或文字改画面，在锁内调用
+	foreground int                                     // pane.process_info 的前台进程组；根 shell 是 41
+	processErr error
 }
 
 func (e *promptTestEndpoint) Snapshot(context.Context) (herdr.Snapshot, error) {
@@ -71,6 +74,11 @@ func (e *promptTestEndpoint) Call(ctx context.Context, method string, params any
 			return nil, e.readErr
 		}
 		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": e.screen}})
+	case "pane.process_info":
+		if e.processErr != nil {
+			return nil, e.processErr
+		}
+		return json.Marshal(map[string]any{"type": "pane_process_info", "process_info": map[string]any{"pane_id": "w1:p1", "shell_pid": 41, "foreground_process_group_id": e.foreground, "foreground_processes": []any{}}})
 	case "pane.send_input":
 		if len(e.sendErrors) > 0 {
 			err := e.sendErrors[0]
@@ -79,10 +87,16 @@ func (e *promptTestEndpoint) Call(ctx context.Context, method string, params any
 				return nil, err
 			}
 		}
+		if e.tui != nil {
+			e.screen = e.tui(nil, values["text"].(string))
+		}
 		return json.RawMessage(`{}`), nil
 	case "pane.send_keys":
 		if e.keysErr != nil {
 			return nil, e.keysErr
+		}
+		if e.tui != nil {
+			e.screen = e.tui(values["keys"].([]string), "")
 		}
 		return json.RawMessage(`{}`), nil
 	}
@@ -126,6 +140,9 @@ func (p *promptTestPool) Open(context.Context, store.Host) (herdr.Endpoint, erro
 	p.opened++
 	p.mu.Unlock()
 	return p.endpoint, nil
+}
+func (p *promptTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
 }
 func (*promptTestPool) CloseHost(string) {}
 func (*promptTestPool) Close()           {}
@@ -580,5 +597,98 @@ func TestPromptSendsIntoAShellBelowALeftoverDialog(t *testing.T) {
 	f.prompt(t, map[string]any{"text": "ls", "submit": true, "client_msg_id": "m1"}, 200)
 	if got := sentTexts(f.endpoint); strings.Join(got, ",") != `ls|[],|["Enter"]` {
 		t.Fatalf("sends=%q", got)
+	}
+}
+
+// Claude 忙时排着一条消息：输入框里是反显首字加灰字的占位，不是草稿。
+var queuedScreen = promptScreen("● Working on it.", "",
+	"\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ run the tests next\x1b[0m",
+	"\x1b[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now\x1b[0m", "",
+	"✻ Determining… (5s)", "",
+	promptRule, "\x1b[38;2;153;153;153m❯ \x1b[0m\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages\x1b[0m", promptRule,
+	"  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt")
+
+func sentKeys(endpoint *promptTestEndpoint) []string {
+	var out []string
+	for _, call := range endpoint.callsOf("pane.send_keys") {
+		keys, _ := json.Marshal(call.params["keys"])
+		out = append(out, string(keys))
+	}
+	return out
+}
+
+// now 用 Ctrl+Enter 代替回车提交，正文为空时只按 Ctrl+Enter；排队中的画面照常放行。
+func TestPromptNowSubmitsWithCtrlEnter(t *testing.T) {
+	for name, screen := range map[string]string{"idle": idleScreen, "queued": queuedScreen} {
+		t.Run(name, func(t *testing.T) {
+			f := newPromptFixture(t, screen)
+			f.prompt(t, map[string]any{"text": "and docs", "submit": true, "now": true, "client_msg_id": "m1"}, 200)
+			f.prompt(t, map[string]any{"text": "", "submit": true, "now": true, "client_msg_id": "m2"}, 200)
+			var methods []string
+			for _, call := range f.endpoint.calls {
+				methods = append(methods, call.method)
+			}
+			if got := strings.Join(methods, ","); got != "pane.read,pane.send_input,pane.send_keys,pane.read,pane.send_keys" {
+				t.Fatalf("calls=%s", got)
+			}
+			if got := sentTexts(f.endpoint); strings.Join(got, ",") != "and docs|[]" {
+				t.Fatalf("sends=%q", got)
+			}
+			if got := sentKeys(f.endpoint); strings.Join(got, ",") != `["ctrl+enter"],["ctrl+enter"]` {
+				t.Fatalf("keys=%q", got)
+			}
+			entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Page: store.Page{Limit: 10}, Action: "pane.prompt"})
+			if err != nil || len(entries) != 2 || !strings.Contains(string(entries[0].Details), `"now":true`) {
+				t.Fatalf("audit=%+v err=%v", entries, err)
+			}
+		})
+	}
+}
+
+// 立即发送不绕过护栏：对话框、电脑上的草稿、休眠照样拒绝，什么都不按。
+func TestPromptNowKeepsTheGuards(t *testing.T) {
+	now := map[string]any{"text": "", "submit": true, "now": true, "client_msg_id": "m1"}
+	for name, c := range map[string]struct{ screen, code string }{"dialog": {dialogScreen, "pane_dialog"}, "draft": {draftScreen, "pane_draft"}} {
+		t.Run(name, func(t *testing.T) {
+			f := newPromptFixture(t, c.screen)
+			if result := f.prompt(t, now, 409); result["code"] != c.code {
+				t.Fatalf("result=%v", result)
+			}
+			if len(f.endpoint.callsOf("pane.send_input"))+len(f.endpoint.callsOf("pane.send_keys")) != 0 {
+				t.Fatalf("typed %+v", f.endpoint.calls)
+			}
+		})
+	}
+	f := newPromptFixture(t, queuedScreen)
+	if err := f.db.PutAgentHibernation(context.Background(), store.AgentHibernation{HostID: "prompt-host", PaneID: "w1:p1", SessionID: hibernateTestSession, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.prompt(t, now, 409); result["code"] != "pane_hibernated" || len(f.endpoint.calls) != 0 {
+		t.Fatalf("result=%v calls=%+v", result, f.endpoint.calls)
+	}
+}
+
+// Ctrl+Enter 没确认送达：如实报不确定，同一个 id 不再按。
+func TestPromptNowUncertainCtrlEnterIsNotPressedAgain(t *testing.T) {
+	f := newPromptFixture(t, queuedScreen)
+	f.endpoint.keysErr = errors.New("timeout")
+	body := map[string]any{"text": "", "submit": true, "now": true, "client_msg_id": "u1"}
+	if result := f.prompt(t, body, 502); result["code"] != "delivery_unknown" {
+		t.Fatalf("result=%v", result)
+	}
+	if retry := f.prompt(t, body, 409); retry["code"] != "delivery_unknown" || len(f.endpoint.callsOf("pane.send_keys")) != 1 {
+		t.Fatalf("retry=%v keys=%q", retry, sentKeys(f.endpoint))
+	}
+}
+
+// 光标停在“Type something.”上时 now 不按 Ctrl+Enter：正文照常回车作答，不带正文时什么都不按。
+func TestPromptNowAnswersAFreeTextOptionWithEnter(t *testing.T) {
+	f := newPromptFixture(t, promptScreen(promptRule, " Which color?", "", "  1. Red", "  2. Blue", "❯ 3. Type something.", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"))
+	if result := f.prompt(t, map[string]any{"text": "", "submit": true, "now": true, "client_msg_id": "m1"}, 409); result["code"] != "pane_dialog" || len(f.endpoint.callsOf("pane.send_input")) != 0 {
+		t.Fatalf("result=%v sends=%q", result, sentTexts(f.endpoint))
+	}
+	f.prompt(t, map[string]any{"text": "teal", "submit": true, "now": true, "client_msg_id": "m2"}, 200)
+	if got := sentTexts(f.endpoint); strings.Join(got, ",") != `teal|[],|["Enter"]` || len(f.endpoint.callsOf("pane.send_keys")) != 0 {
+		t.Fatalf("sends=%q keys=%q", got, sentKeys(f.endpoint))
 	}
 }

@@ -9,3 +9,8 @@ import "context"
 func Run(context.Context) ([]byte, error) {
 	return nil, &Error{Reason: ReasonShellUnavailable}
 }
+
+// RunAgents has the same bound: see Run.
+func RunAgents(context.Context) ([]byte, error) {
+	return nil, &Error{Reason: ReasonShellUnavailable}
+}

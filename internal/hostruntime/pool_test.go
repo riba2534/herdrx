@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -216,5 +217,192 @@ func TestHostKeyFailureRequiresConfigurationChange(t *testing.T) {
 	_, _ = f.Open(context.Background(), host)
 	if calls.Load() != 2 {
 		t.Fatal("trust update did not unblock connection")
+	}
+}
+
+func TestPollerGetsLastFailureWhileRedialingInBackground(t *testing.T) {
+	var calls atomic.Int32
+	results := make(chan error)
+	endpoint := new(testEndpoint)
+	f := &Factory{dial: func(ctx context.Context, _ store.Host) (herdr.Endpoint, error) {
+		calls.Add(1)
+		select {
+		case err := <-results:
+			if err != nil {
+				return nil, err
+			}
+			return endpoint, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	defer f.Close()
+	host := store.Host{ID: "down", Transport: "ssh"}
+	go func() { results <- errors.New("dial tcp: connection refused") }()
+	if _, err := f.Open(context.Background(), host); err == nil || DescribeError(err).Code != "host_unreachable" {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	failure := f.failures[host.ID]
+	failure.until = time.Now() // Let the backoff pass.
+	f.failures[host.ID] = failure
+	f.mu.Unlock()
+	start := time.Now()
+	for range 3 {
+		if _, err := f.OpenUnlessFailing(context.Background(), host); err == nil || DescribeError(err).Code != "host_unreachable" {
+			t.Fatal("poller should get the last failure", err)
+		}
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("poller waited on a failing host")
+	}
+	awaitPool(t, func() bool { return calls.Load() == 2 && f.Stats().Pending == 1 })
+	results <- nil
+	awaitPool(t, func() bool { return f.Stats().Idle == 1 })
+	handle, err := f.OpenUnlessFailing(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+	if calls.Load() != 2 {
+		t.Fatalf("recovered host was dialed again: %d", calls.Load())
+	}
+}
+
+func TestPollerDeadlineLeavesDialRunning(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	f := &Factory{dial: func(ctx context.Context, _ store.Host) (herdr.Endpoint, error) {
+		calls.Add(1)
+		select {
+		case <-release:
+			return nil, errors.New("dial tcp: connection refused")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	defer f.Close()
+	host := store.Host{ID: "dying", Transport: "ssh"}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := f.OpenUnlessFailing(ctx, host); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if stats := f.Stats(); stats.Pending != 1 {
+		t.Fatalf("the poller's deadline canceled the dial: %+v", stats)
+	}
+	bounded, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	start := time.Now()
+	if _, err := f.OpenUnlessFailing(bounded, host); err == nil || errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+		t.Fatal("poller waited on an overdue dial", err)
+	}
+	explicit := make(chan error, 1)
+	go func() { _, err := f.Open(context.Background(), host); explicit <- err }()
+	awaitPool(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.flights[host.ID].waiters == 1 })
+	close(release)
+	if err := <-explicit; err == nil || DescribeError(err).Code != "host_unreachable" {
+		t.Fatal(err)
+	}
+	if _, err := f.OpenUnlessFailing(context.Background(), host); err == nil || DescribeError(err).Code != "host_unreachable" {
+		t.Fatal("the dial outcome was not recorded", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("duplicate dials: %d", calls.Load())
+	}
+}
+
+func TestUnobservedDialEndpointIdlesOut(t *testing.T) {
+	endpoint := new(testEndpoint)
+	release := make(chan struct{})
+	f := &Factory{Config: config.Config{HostIdleTimeout: 20 * time.Millisecond}, dial: func(context.Context, store.Host) (herdr.Endpoint, error) {
+		<-release
+		return endpoint, nil
+	}}
+	defer f.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := f.OpenUnlessFailing(ctx, store.Host{ID: "late", Transport: "ssh"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	close(release)
+	awaitPool(t, func() bool { return endpoint.closes.Load() == 1 && f.Stats().Connections == 0 })
+}
+
+func TestShortExplicitOpenDoesNotTurnPollersAway(t *testing.T) {
+	endpoint := new(testEndpoint)
+	release := make(chan struct{})
+	f := &Factory{dial: func(ctx context.Context, _ store.Host) (herdr.Endpoint, error) {
+		select {
+		case <-release:
+			return endpoint, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	defer f.Close()
+	host := store.Host{ID: "slow", Transport: "ssh"}
+	waiting := make(chan error, 1)
+	go func() {
+		handle, err := f.Open(context.Background(), host)
+		if err == nil {
+			handle.Close()
+		}
+		waiting <- err
+	}()
+	awaitPool(t, func() bool { return f.Stats().Pending == 1 })
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := f.Open(short, host); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	// The dial is still young: a poller waits on it like any observer.
+	polled := make(chan error, 1)
+	go func() {
+		bounded, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		handle, err := f.OpenUnlessFailing(bounded, host)
+		if err == nil {
+			handle.Close()
+		}
+		polled <- err
+	}()
+	awaitPool(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		flight := f.flights[host.ID]
+		return flight != nil && flight.waiters == 2
+	})
+	close(release)
+	if err := <-polled; err != nil {
+		t.Fatal("a short explicit Open turned the poller away:", err)
+	}
+	if err := <-waiting; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDialTimeoutExplainsWhatToCheck(t *testing.T) {
+	f := &Factory{Config: config.Config{HostDialTimeout: 20 * time.Millisecond}, dial: func(ctx context.Context, _ store.Host) (herdr.Endpoint, error) {
+		<-ctx.Done()
+		return nil, fmt.Errorf("connect tailcat agent: %w", ctx.Err())
+	}}
+	defer f.Close()
+	_, err := f.Open(context.Background(), store.Host{ID: "silent", Transport: "tailcat"})
+	if detail := DescribeError(err); err == nil || detail.Code != "host_unavailable" || !strings.Contains(detail.Error(), "连接远程主机超时") || !strings.Contains(detail.Error(), "context deadline exceeded") {
+		t.Fatalf("dial timeout: %v", err)
+	}
+	// A caller whose own deadline passes while the dial still runs is not
+	// told that the host timed out.
+	g := &Factory{dial: func(ctx context.Context, _ store.Host) (herdr.Endpoint, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	defer g.Close()
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err = g.Open(short, store.Host{ID: "busy", Transport: "tailcat"})
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(DescribeError(err).Error(), "连接远程主机超时") {
+		t.Fatalf("caller deadline read as a host timeout: %v", DescribeError(err))
 	}
 }

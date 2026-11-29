@@ -103,3 +103,43 @@ func AssertNoMarkers(t testing.TB, home string) {
 		}
 	}
 }
+
+// InstalledAgents is what the agent probe reports under IsolateAgents.
+var InstalledAgents = map[string]bool{"codex": true, "cursor": true, "gemini": true}
+
+// agentsRC is read by every shell IsolateAgents can make the login shell: an
+// alias for one agent, whose body must not leak, and startup-file noise.
+const agentsRC = "alias gemini='echo agent-alias-body'\necho \"rc noise agent-alias-body\"\n"
+
+// IsolateAgents makes shell the login shell of a new HOME. PATH holds only
+// codex and agent (Cursor's command), and the startup file aliases gemini. It
+// returns the shell's path and that PATH; the test is skipped without shell.
+func IsolateAgents(t testing.TB, shell string) (string, string) {
+	t.Helper()
+	path, err := exec.LookPath(shell)
+	if err != nil {
+		t.Skipf("%s is not installed", shell)
+	}
+	home, bin := t.TempDir(), t.TempDir()
+	for _, name := range []string{"codex", "agent"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, rc := range []string{".bashrc", ".zshrc", ".shrc", ".config/fish/config.fish"} {
+		file := filepath.Join(home, rc)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(agentsRC), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", home)
+	t.Setenv("ENV", filepath.Join(home, ".shrc"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("SHELL", path)
+	t.Setenv("PATH", bin)
+	return path, bin
+}

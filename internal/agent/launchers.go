@@ -26,3 +26,20 @@ func ServeLaunchers(ctx context.Context, w io.Writer) uint32 {
 	}
 	return 0
 }
+
+// AgentsCommand is the exec name for the installed-agent probe, accepted the
+// same way: no arguments, the daemon runs the fixed line itself.
+const AgentsCommand = launchers.AgentsDaemonCommand
+
+// ServeAgents writes the kinds of the agents this host can start, re-emitting
+// only what it parsed. The exit statuses are ServeLaunchers'.
+func ServeAgents(ctx context.Context, w io.Writer) uint32 {
+	output, err := launchers.RunAgents(ctx)
+	if err != nil {
+		return launchers.ExitStatus(err)
+	}
+	if _, err := w.Write(launchers.FormatAgents(launchers.ParseAgents(output))); err != nil {
+		return launchers.ExitReadFailed
+	}
+	return 0
+}

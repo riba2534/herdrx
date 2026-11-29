@@ -290,7 +290,7 @@ func runConnect(args []string, stdout, stderr io.Writer, env Environment, defaul
 	plain := fs.Bool("plain", false, "output connection string only on stdout")
 	refresh := fs.Bool("refresh-endpoint", false, "export a signed endpoint update for the current binding")
 	derpConfig := fs.String("derp-config", "", "JSON DERP region for an explicit endpoint migration")
-	workbench := fs.String("workbench", "", "prefer this public HTTPS workbench's built-in relay")
+	workbench := fs.String("workbench", "", "pair through this public HTTPS workbench's built-in relay; a new connection string falls back to a public relay if it fails, --refresh-endpoint keeps the current endpoint instead")
 	relayToken := fs.String("relay-token", "", "short-lived relay permission from the workbench")
 	relayAddress := fs.String("relay-address", "", "verified public workbench IP from the connection command")
 	renew := fs.Bool("renew", false, "revoke previous pending authorization and generate new string")

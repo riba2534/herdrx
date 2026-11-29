@@ -81,6 +81,12 @@ func (a *API) pasteImage(writer http.ResponseWriter, request *http.Request) {
 
 	combinedReader := io.MultiReader(bytes.NewReader(headerBytes), file)
 
+	// 休眠或恢复中的 pane 不收粘贴：路径会落进 shell 或和恢复命令拼在一起。
+	if a.transitions.active(host.ID, paneID) {
+		writeError(writer, http.StatusConflict, "pane_hibernated", hibernationTransitionMessage)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(request.Context(), 30*time.Second)
 	defer cancel()
 
@@ -98,6 +104,10 @@ func (a *API) pasteImage(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	inject := request.URL.Query().Get("inject") != "false"
+	if inject && a.transitions.active(host.ID, paneID) {
+		writeError(writer, http.StatusConflict, "pane_hibernated", "图片已上传到 "+remotePath+"，但这个会话正在休眠或恢复，没有输入。请几秒后再粘贴一次")
+		return
+	}
 	if inject {
 		// Herdr must encode this as one paste, using the target's negotiated
 		// bracketed-paste mode. Raw keystrokes do not reliably attach images in

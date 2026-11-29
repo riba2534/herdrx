@@ -232,10 +232,32 @@ describe('page merging', () => {
   })
 
   it('goes unavailable without inventing records', () => {
-    const next = applyStructuredChatPage(state({ session: 'c1', messages: [textRecord('a', 'user', '旧')] }), page({ supported: false, reason: 'cwd_unavailable' }))
+    const next = applyStructuredChatPage(state(), page({ supported: false, reason: 'cwd_unavailable' }))
     expect(next.status).toBe('unavailable')
     expect(next.messages).toEqual([])
     expect(next.session).toBeUndefined()
+  })
+
+  it('keeps a bound conversation when a forward page cannot be read', () => {
+    const bound = state({ status: 'ready', session: 'c1', binding: 'verified', sessionID: 's1', messages: [textRecord('a', 'user', '旧')], nextCursor: 'n1', previousCursor: 'p1' })
+    const limited = applyStructuredChatPage(bound, page({ supported: false, reason: 'read_limit_exceeded' }))
+    expect(limited).toMatchObject({ status: 'ready', reason: 'read_limit_exceeded', session: 'c1', binding: 'verified', sessionID: 's1', nextCursor: 'n1', previousCursor: 'p1' })
+    expect(limited.messages.map((item) => item.id)).toEqual(['a'])
+    const recovered = applyStructuredChatPage(limited, page({ messages: [textRecord('b', 'assistant', '新')], binding: 'selected', next_cursor: 'n2' }))
+    expect(recovered.reason).toBeUndefined()
+    expect(recovered.messages.map((item) => item.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps a bound conversation and marks the earlier side when an earlier page cannot be read', () => {
+    const bound = state({ status: 'ready', session: 'c1', binding: 'selected', sessionID: 's1', messages: [textRecord('a', 'user', '旧')], nextCursor: 'n1', previousCursor: 'p1' })
+    const blocked = prependStructuredChatPage(bound, page({ supported: false, reason: 'read_limit_exceeded' }))
+    expect(blocked).toMatchObject({ status: 'ready', session: 'c1', binding: 'selected', sessionID: 's1', nextCursor: 'n1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(blocked.reason).toBeUndefined()
+    expect(blocked.messages.map((item) => item.id)).toEqual(['a'])
+    const polled = applyStructuredChatPage(blocked, page({ messages: [textRecord('b', 'assistant', '新')], binding: 'selected', next_cursor: 'n2' }))
+    expect(polled.earlierBlocked).toBe('read_limit_exceeded')
+    const rebuilt = applyStructuredChatPage(polled, page({ reset: true, messages: [textRecord('c', 'user', '重建')], binding: 'selected', next_cursor: 'n3', previous_cursor: 'p9' }))
+    expect(rebuilt.earlierBlocked).toBeUndefined()
   })
 
   it('prepends earlier pages and updates ids in place', () => {
@@ -375,19 +397,23 @@ describe('StructuredChatSession', () => {
     session.stop()
   })
 
-  it('catches up immediately when the server reports more records', async () => {
+  it('catches up immediately when a cursor poll reports more records', async () => {
     const { calls, fetchPage } = recorder((call) => {
       if (!call.session) return page({ candidates: [candidate('c1')] })
-      if (!call.cursor) return page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1', has_more: true })
-      return page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+      if (!call.cursor) return page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1', has_more: true })
+      if (call.cursor === 'c1') return page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2', has_more: true })
+      return page({ messages: [textRecord('3', 'assistant', '续')], binding: 'selected', session_id: 's1', next_cursor: 'c3' })
     })
     const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 5000 })
     session.start()
     await vi.advanceTimersByTimeAsync(0)
     session.select('c1')
     await vi.advanceTimersByTimeAsync(0)
-    expect(calls.map((call) => call.cursor)).toEqual([undefined, undefined, 'c1'])
-    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
+    // 首页的 has_more 是「还有更早」，不续取。
+    expect(calls.map((call) => call.cursor)).toEqual([undefined, undefined])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(calls.map((call) => call.cursor)).toEqual([undefined, undefined, 'c1', 'c2'])
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2', '3'])
     session.stop()
   })
 
@@ -466,6 +492,133 @@ describe('StructuredChatSession', () => {
     session.stop()
   })
 
+  it('keeps polling from the latest cursor after loading earlier pages', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ messages: [textRecord('0', 'user', '更早')], binding: 'selected', session_id: 's1', next_cursor: 'older-end', previous_cursor: 'older', has_more: true })
+      return page({ messages: [textRecord('1', 'user', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    session.loadEarlier()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state.nextCursor).toBe('c1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', cursor: 'c1' })
+    session.stop()
+  })
+
+  it('reports a pending earlier load until its page arrives, including while queued', async () => {
+    const poll = deferred<StructuredChatResponse>()
+    const earlier = deferred<StructuredChatResponse>()
+    const { fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return earlier.promise
+      if (call.cursor) return poll.promise
+      return page({ messages: [textRecord('1', 'user', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    session.loadEarlier()
+    expect(session.getSnapshot().loadingEarlier).toBe(true)
+    poll.resolve(page({ binding: 'selected', session_id: 's1', messages: [], next_cursor: 'c1' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().loadingEarlier).toBe(true)
+    earlier.resolve(page({ messages: [textRecord('0', 'user', '更早')], binding: 'selected', session_id: 's1' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['0', '1'])
+    session.stop()
+  })
+
+  it('keeps loading earlier pages until one carries a prompt', async () => {
+    const middle = deferred<StructuredChatResponse>()
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before === 'p1') return page({ messages: [textRecord('a2', 'assistant', '过程')], binding: 'selected', session_id: 's1', previous_cursor: 'p2' })
+      if (call.before === 'p2') return middle.promise
+      if (call.before === 'p3') return page({ messages: [textRecord('q', 'user', '提问'), textRecord('a0', 'assistant', '开始')], binding: 'selected', session_id: 's1', previous_cursor: 'p4' })
+      return page({ messages: [textRecord('u', 'user', '最新问'), textRecord('1', 'assistant', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 100000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    session.loadEarlier()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['a2', 'u', '1'])
+    expect(session.getSnapshot().loadingEarlier).toBe(true)
+    middle.resolve(page({ messages: [textRecord('a1', 'assistant', '过程')], binding: 'selected', session_id: 's1', previous_cursor: 'p3' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((call) => call.before).map((call) => call.before)).toEqual(['p1', 'p2', 'p3'])
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['q', 'a0', 'a1', 'a2', 'u', '1'])
+    expect(session.getSnapshot().state.previousCursor).toBe('p4')
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    session.stop()
+  })
+
+  it('stops a prompt-less earlier run at the page cap and leaves the rest for the next click', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ messages: [textRecord(`a-${call.before}`, 'assistant', '过程')], binding: 'selected', session_id: 's1', previous_cursor: `${call.before}x` })
+      return page({ messages: [textRecord('u', 'user', '最新问'), textRecord('1', 'assistant', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 100000, maxCatchUpPages: 2 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    session.loadEarlier()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((call) => call.before).map((call) => call.before)).toEqual(['p', 'px'])
+    expect(session.getSnapshot().state.previousCursor).toBe('pxx')
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    session.stop()
+  })
+
+  // 压缩刚结束时首屏常常一条提问都没有：不等点击，接着往前取到这一轮的提问。
+  it('reads back from a prompt-less first screen until a prompt', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before === 'p1') return page({ messages: [textRecord('a1', 'assistant', '过程')], binding: 'selected', session_id: 's1', previous_cursor: 'p2' })
+      if (call.before === 'p2') return page({ messages: [textRecord('q', 'user', '提问'), textRecord('a0', 'assistant', '开始')], binding: 'selected', session_id: 's1', previous_cursor: 'p3' })
+      return page({ messages: [textRecord('a2', 'assistant', '压缩后')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((call) => call.before).map((call) => [call.session, call.before])).toEqual([['c1', 'p1'], ['c1', 'p2']])
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['q', 'a0', 'a1', 'a2'])
+    expect(session.getSnapshot().state).toMatchObject({ previousCursor: 'p3', nextCursor: 'c1' })
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', cursor: 'c1' })
+    session.stop()
+  })
+
+  it('reads back from a verified prompt-less first screen with its session and stops at the page cap', async () => {
+    const { calls, fetchPage } = recorder((call) => call.before
+      ? page({ messages: [textRecord(`a-${call.before}`, 'assistant', '过程')], binding: 'selected', session_id: 's1', previous_cursor: `${call.before}x` })
+      : page({ messages: [textRecord('a', 'assistant', '压缩后')], binding: 'verified', session: 'v1', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p' }))
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 100000, maxCatchUpPages: 3 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.map((call) => [call.session, call.before])).toEqual([[undefined, undefined], ['v1', 'p'], ['v1', 'px']])
+    expect(session.getSnapshot().state.previousCursor).toBe('pxx')
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    session.stop()
+  })
+
   it('clears the selection when the session expires and keeps the fresh candidates', async () => {
     const { fetchPage } = recorder((call) => call.session
       ? page({ reason: 'session_unavailable', reset: true, candidates: [candidate('c2')] })
@@ -497,6 +650,118 @@ describe('StructuredChatSession', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(session.getSnapshot().error).toBe('无法读取会话记录，请检查网络后重试')
     expect(session.getSnapshot().state.messages).toHaveLength(1)
+    session.stop()
+  })
+
+  it('keeps the records and the binding and keeps polling when a bound poll cannot be read', async () => {
+    for (const reason of ['read_limit_exceeded', 'no_agent'] as const) {
+      let polls = 0
+      const { calls, fetchPage } = recorder((call) => {
+        if (!call.session) return page({ candidates: [candidate('c1')] })
+        if (!call.cursor) return page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1' })
+        return polls++ === 0
+          ? page({ supported: false, reason })
+          : page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+      })
+      const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+      session.start()
+      await vi.advanceTimersByTimeAsync(0)
+      session.select('c1')
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(session.getSnapshot().state, reason).toMatchObject({ status: 'ready', reason, session: 'c1', nextCursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1'])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.at(-1), reason).toMatchObject({ session: 'c1', cursor: 'c1' })
+      expect(session.getSnapshot().state.reason, reason).toBeUndefined()
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
+      session.stop()
+    }
+  })
+
+  // 这两种失败服务端每读一次就记一条审计，而且不会自己好：停下来等用户点「重试」。
+  it('stops polling a bound session on a refused or unsupported read until the user retries', async () => {
+    for (const reason of ['read_denied', 'unsupported_transport'] as const) {
+      let failing = false
+      const { calls, fetchPage } = recorder((call) => {
+        if (!call.session) return page({ candidates: [candidate('c1')] })
+        if (failing) return page({ supported: false, reason })
+        return call.cursor
+          ? page({ messages: [textRecord('2', 'assistant', '答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+          : page({ messages: [textRecord('1', 'user', '问')], binding: 'selected', session_id: 's1', next_cursor: 'c1' })
+      })
+      const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+      session.start()
+      await vi.advanceTimersByTimeAsync(0)
+      session.select('c1')
+      await vi.advanceTimersByTimeAsync(0)
+      failing = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(session.getSnapshot().state, reason).toMatchObject({ status: 'ready', reason, session: 'c1', nextCursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1'])
+      const stopped = calls.length
+      await vi.advanceTimersByTimeAsync(5000)
+      session.setActive(false)
+      session.setActive(true)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.length, reason).toBe(stopped)
+      failing = false
+      session.refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls.length, reason).toBe(stopped + 1)
+      expect(session.getSnapshot().state.reason, reason).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls.at(-1), reason).toMatchObject({ session: 'c1', cursor: 'c1' })
+      expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
+      session.stop()
+    }
+  })
+
+  it('keeps the conversation when an earlier page hits the read limit, through polls until a refresh', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ supported: false, reason: 'read_limit_exceeded' })
+      if (call.cursor) return page({ messages: [textRecord('2', 'assistant', '新答')], binding: 'selected', session_id: 's1', next_cursor: 'c2' })
+      return page({ messages: [textRecord('u', 'user', '最新问'), textRecord('1', 'assistant', '最新')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    session.loadEarlier()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', before: 'p1' })
+    expect(session.getSnapshot().state).toMatchObject({ status: 'ready', session: 'c1', sessionID: 's1', nextCursor: 'c1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(session.getSnapshot().state.reason).toBeUndefined()
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['u', '1'])
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.at(-1)).toMatchObject({ session: 'c1', cursor: 'c1' })
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['u', '1', '2'])
+    expect(session.getSnapshot().state.earlierBlocked).toBe('read_limit_exceeded')
+    session.refresh()
+    expect(session.getSnapshot().state.earlierBlocked).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state.previousCursor).toBe('p1')
+    session.stop()
+  })
+
+  it('keeps a prompt-less first screen when reading back from it hits the read limit', async () => {
+    const { calls, fetchPage } = recorder((call) => {
+      if (!call.session) return page({ candidates: [candidate('c1')] })
+      if (call.before) return page({ supported: false, reason: 'read_limit_exceeded' })
+      return page({ messages: [textRecord('a2', 'assistant', '压缩后')], binding: 'selected', session_id: 's1', next_cursor: 'c1', previous_cursor: 'p1' })
+    })
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 100000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.select('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter((call) => call.before).map((call) => [call.session, call.before])).toEqual([['c1', 'p1']])
+    expect(session.getSnapshot().state).toMatchObject({ status: 'ready', session: 'c1', nextCursor: 'c1', previousCursor: undefined, earlierBlocked: 'read_limit_exceeded' })
+    expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['a2'])
+    expect(session.getSnapshot().loadingEarlier).toBe(false)
     session.stop()
   })
 
@@ -660,7 +925,7 @@ describe('verified binding', () => {
     expect(structuredChatPath('host', 'pane', { manual: true, session: 's' })).toBe('/api/hosts/host/panes/pane/transcript?session=s')
   })
 
-  it('keeps queued and the verified session id from the response, nothing else', () => {
+  it('keeps queued, starts_turn and the verified session id from the response, nothing else', () => {
     const normalized = normalizeStructuredChatResponse({
       supported: true,
       binding: 'verified',
@@ -668,11 +933,15 @@ describe('verified binding', () => {
       messages: [
         { id: 'q', role: 'user', queued: true, blocks: [{ type: 'text', text: '插入' }] },
         { id: 'a', role: 'assistant', queued: true, blocks: [{ type: 'text', text: '答' }] },
+        { id: 's', role: 'system', starts_turn: true, blocks: [{ type: 'text', text: '后台任务：跑完了' }] },
+        { id: 'u', role: 'user', starts_turn: true, blocks: [{ type: 'text', text: '问' }] },
       ],
     })
     expect(normalized.session).toBe('cand-1')
     expect(normalized.messages[0].queued).toBe(true)
     expect(normalized.messages[1].queued).toBeUndefined()
+    expect(normalized.messages[2].starts_turn).toBe(true)
+    expect(normalized.messages[3].starts_turn).toBeUndefined()
     expect(normalizeStructuredChatResponse({ supported: true, binding: 'selected', session: 'x', messages: [] }).session).toBeUndefined()
   })
 
@@ -686,15 +955,16 @@ describe('verified binding', () => {
     expect(applyStructuredChatPage(state(), page({ binding: 'verified', messages: [textRecord('1', 'user', '问')] })).messages).toEqual([])
   })
 
-  it('catches up a verified first page with the session it was bound to', async () => {
+  it('continues a verified first page with the session it was bound to on the next poll', async () => {
     vi.useFakeTimers()
     const { calls, fetchPage } = recorder((call) => call.session
       ? page({ binding: 'selected', session_id: 's1', messages: [textRecord('2', 'assistant', '续页')], next_cursor: 'c2' })
-      : page({ binding: 'verified', session: 'cand-1', session_id: 's1', messages: [textRecord('1', 'user', '问')], next_cursor: 'c1', has_more: true }))
+      : page({ binding: 'verified', session: 'cand-1', session_id: 's1', messages: [textRecord('1', 'user', '问')], next_cursor: 'c1', previous_cursor: 'p1', has_more: true }))
     const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 1000 })
     session.start()
     await vi.advanceTimersByTimeAsync(0)
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1000)
     expect(calls[1]).toMatchObject({ session: 'cand-1', cursor: 'c1' })
     expect(session.getSnapshot().state.messages.map((item) => item.id)).toEqual(['1', '2'])
     session.stop()
@@ -802,7 +1072,7 @@ describe('waiting for a new session to be claimed', () => {
   }
 
   it('keeps polling only for reasons that can clear up on their own', async () => {
-    for (const reason of ['no_session_candidates', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'] as const) {
+    for (const reason of ['no_session_candidates', 'session_pending', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'] as const) {
       expect(await pollsWithin(() => page({ reason, candidates: [] })), reason).toBe(16)
     }
     // 列出了候选但还没认领（原因为空）：新会话写下记录后服务端会按证据认领。
@@ -873,6 +1143,36 @@ describe('waiting for a new session to be claimed', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(calls).toHaveLength(listed)
     expect(session.getSnapshot().state.session).toBeUndefined()
+    session.stop()
+  })
+
+  it('lets the user stop waiting for a pending session and pick from the list', async () => {
+    const { calls, fetchPage } = recorder((call) => call.manual
+      ? page({ candidates: [candidate('old')] })
+      : page({ reason: 'session_pending', candidates: [candidate('old')] }))
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 2000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.getSnapshot().state).toMatchObject({ status: 'idle', reason: 'session_pending', session: undefined })
+    session.reselect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.at(-1)).toMatchObject({ manual: true })
+    expect(session.getSnapshot().state.reason).toBeUndefined()
+    const listed = calls.length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(calls).toHaveLength(listed)
+    session.stop()
+  })
+
+  it('ignores reselect while unbound for any other reason', async () => {
+    const { calls, fetchPage } = recorder(() => page({ reason: 'no_session_candidates', candidates: [] }))
+    const session = new StructuredChatSession({ hostID: 'host', paneID: 'pane', fetchPage, pollMs: 2000 })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    session.reselect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].manual).toBeUndefined()
     session.stop()
   })
 })

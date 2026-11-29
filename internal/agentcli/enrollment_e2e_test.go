@@ -16,7 +16,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -49,24 +51,69 @@ func isolatedEnv(configDir, runtimeDir, stateDir string) []string {
 	return env
 }
 
-// buildCLI 动态从当前源码构建 race 插桩的可执行二进制到测试临时目录，绝不依赖本机固定安装或 Skip。
+var (
+	cliOnce sync.Once
+	cliDir  string // TestMain 退出前删除
+	cliBin  string
+	cliErr  error
+)
+
+// buildCLI 从当前源码构建可执行二进制，整个包只编一次再复制到用例的临时目录，绝不依赖本机固定安装或 Skip。
 func buildCLI(t *testing.T, targetBin string) {
 	t.Helper()
+	cliOnce.Do(func() { cliBin, cliErr = compileCLI() })
+	if cliErr != nil {
+		t.Fatal(cliErr)
+	}
+	if err := copyExecutable(cliBin, targetBin); err != nil {
+		t.Fatalf("copy cached herdrx binary: %v", err)
+	}
+}
+
+func compileCLI() (string, error) {
 	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
 	if _, err := os.Stat(goBin); err != nil {
 		var lookErr error
 		goBin, lookErr = exec.LookPath("go")
 		if lookErr != nil {
-			t.Fatalf("cannot locate go binary: %v", lookErr)
+			return "", fmt.Errorf("cannot locate go binary: %v", lookErr)
 		}
 	}
-	buildCmd := exec.Command(goBin, "build", "-race", "-o", targetBin, "../../cmd/herdrx")
+	dir, err := os.MkdirTemp("", "herdrx-cli-")
+	if err != nil {
+		return "", err
+	}
+	cliDir = dir
+	bin := filepath.Join(dir, "herdrx")
+	args := []string{"build"}
+	if raceEnabled { // race 版 serve 在非 race 跑时会把正式端点的握手拖过期限，只随测试一起开
+		args = append(args, "-race")
+	}
+	buildCmd := exec.Command(goBin, append(args, "-o", bin, "../../cmd/herdrx")...)
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	var buildErr bytes.Buffer
 	buildCmd.Stderr = &buildErr
 	if err := buildCmd.Run(); err != nil {
-		t.Fatalf("build herdrx binary from source failed: %v, stderr: %s", err, buildErr.String())
+		return "", fmt.Errorf("build herdrx binary from source failed: %v, stderr: %s", err, buildErr.String())
 	}
+	return bin, nil
+}
+
+func copyExecutable(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // createMockHerdrFixture 创建隔离运行的 Mock Herdr 真实 Unix Domain Socket 与可信 fake CLI 脚本
@@ -166,6 +213,76 @@ func waitDaemonReady(t *testing.T, runtimeDir, configPath string, expectedPID in
 		time.Sleep(40 * time.Millisecond)
 	}
 	t.Fatalf("daemon PID %d (config: %s) failed to become ready on %s within %v", expectedPID, configPath, sockPath, timeout)
+}
+
+// armServeReaper 给 serve 挂一个看门 sh：测试进程以任何方式退出（超时 panic、被 KILL、Ctrl-C），
+// 管道读到 EOF 后它就杀掉 serve，defer 和 t.Cleanup 来不及跑时也不留孤儿。
+// disarm 可重复调用，应在 Wait 回收 serve 之前调用，回收后 PID 可能被复用。
+func armServeReaper(pid int) (disarm func(), err error) {
+	reaper := exec.Command("/bin/sh", "-c", `trap '' HUP INT TERM; read line || kill -9 "$1"`, "reaper", strconv.Itoa(pid))
+	arm, err := reaper.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := reaper.Start(); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_, _ = io.WriteString(arm, "\n")
+			_ = arm.Close()
+			_ = reaper.Wait()
+		})
+	}, nil
+}
+
+// startServe 启动 serve 并挂上 armServeReaper；stop 可重复调用，也会在测试结束时执行。
+func startServe(t *testing.T, cmd *exec.Cmd) (stop func()) {
+	t.Helper()
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start serve: %v", err)
+	}
+	disarm, err := armServeReaper(cmd.Process.Pid)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("arm serve reaper: %v", err)
+	}
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
+			_ = cmd.Process.Kill()
+			disarm()
+			_ = cmd.Wait()
+		})
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// dialTailcatSSHPort 每次拨号单独计时，前面步骤耗掉的时间不挤占这次拨号。
+// tailcat 内部 ping 不看 ctx、最多等 10 秒，再留出启动网络栈和 WireGuard 握手的时间。
+func dialTailcatSSHPort(t *testing.T, client *tailcat.Client) (net.Conn, error) {
+	t.Helper()
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := client.DialTCPPort(ctx, 22)
+	t.Logf("tailcat dial took %v", time.Since(start).Round(time.Millisecond))
+	return conn, err
+}
+
+// handshakeSSH 给握手单独设截止时间：ClientConfig.Timeout 只限制 ssh.Dial 建 TCP，管不到 NewClientConn。
+// 10 秒与服务端的握手期限一致。
+func handshakeSSH(conn net.Conn, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	c, chans, reqs, err := ssh.NewClientConn(conn, "", cfg)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 // TestSetup_AgentIDUniquenessAcrossInstances 真实 CLI 子进程身份唯一性红例：
@@ -313,17 +430,9 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 	serveCmd.Env = subEnv
 	var serveErr bytes.Buffer
 	serveCmd.Stderr = &serveErr
-	if err := serveCmd.Start(); err != nil {
-		t.Fatalf("start serve failed: %v", err)
-	}
+	startServe(t, serveCmd)
 	pid1 := serveCmd.Process.Pid
 	t.Logf("Started herdrx serve instance (PID: %d)", pid1)
-	defer func() {
-		if serveCmd.Process != nil {
-			_ = serveCmd.Process.Kill()
-			_ = serveCmd.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid1, 3*time.Second)
 
@@ -370,9 +479,7 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 	tempClient.Logf = func(string, ...any) {} // 显式静默
 	defer tempClient.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	netConn, err := tempClient.DialTCPPort(ctx, 22)
+	netConn, err := dialTailcatSSHPort(t, tempClient)
 	if err != nil {
 		t.Fatalf("dial temporary endpoint failed: %v", err)
 	}
@@ -384,11 +491,10 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 		Timeout:         3 * time.Second,
 	}
-	tempConn, chans, reqs, err := ssh.NewClientConn(netConn, "", tempSSHCfg)
+	tempSSHClient, err := handshakeSSH(netConn, tempSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake on temp endpoint: %v", err)
 	}
-	tempSSHClient := ssh.NewClient(tempConn, chans, reqs)
 	defer tempSSHClient.Close()
 
 	sess, err := tempSSHClient.NewSession()
@@ -427,9 +533,7 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 	formalClient.Logf = func(string, ...any) {} // 显式静默
 	defer formalClient.Close()
 
-	ctxFormal, cancelFormal := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelFormal()
-	fConn, err := formalClient.DialTCPPort(ctxFormal, 22)
+	fConn, err := dialTailcatSSHPort(t, formalClient)
 	if err != nil {
 		t.Fatalf("dial formal endpoint failed: %v", err)
 	}
@@ -440,11 +544,10 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 		Timeout:         3 * time.Second,
 	}
-	fSSHConn, fChans, fReqs, err := ssh.NewClientConn(fConn, "", formalSSHCfg)
+	formalSSHClient, err := handshakeSSH(fConn, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake on formal endpoint: %v", err)
 	}
-	formalSSHClient := ssh.NewClient(fSSHConn, fChans, fReqs)
 	defer formalSSHClient.Close()
 
 	// prepared 状态下终端命令严格被拒 (exit 126)
@@ -498,17 +601,16 @@ func TestCLI_ConnectPrepareCommitAndHerdrIO_FullPipeline(t *testing.T) {
 	t.Logf("Commit verified and active status achieved on production daemon!")
 
 	// 步骤 7: 新建正式 SSH 连接，验证真实 Herdr 终端 stdin/stdout 交互与合法 direct-streamlocal
-	fConn2, err := formalClient.DialTCPPort(ctxFormal, 22)
+	fConn2, err := dialTailcatSSHPort(t, formalClient)
 	if err != nil {
 		t.Fatalf("dial formal endpoint for active session: %v", err)
 	}
 	defer fConn2.Close()
 
-	fSSHConn2, fChans2, fReqs2, err := ssh.NewClientConn(fConn2, "", formalSSHCfg)
+	formalSSHClientActive, err := handshakeSSH(fConn2, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake after commit: %v", err)
 	}
-	formalSSHClientActive := ssh.NewClient(fSSHConn2, fChans2, fReqs2)
 	defer formalSSHClientActive.Close()
 
 	// 7.1 验证真实 HerdrBin 执行与 stdin/stdout 交互
@@ -645,17 +747,9 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	serve1.Env = subEnv
 	var sErr1 bytes.Buffer
 	serve1.Stderr = &sErr1
-	if err := serve1.Start(); err != nil {
-		t.Fatalf("start serve instance 1 failed: %v (stderr: %s)", err, sErr1.String())
-	}
+	stopServe1 := startServe(t, serve1)
 	pid1 := serve1.Process.Pid
 	t.Logf("Started serve instance 1 (PID: %d)", pid1)
-	defer func() {
-		if serve1.Process != nil {
-			_ = serve1.Process.Kill()
-			_ = serve1.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid1, 3*time.Second)
 
@@ -694,14 +788,12 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	tempClient.Logf = func(string, ...any) {}
 	defer tempClient.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	netConn, err := tempClient.DialTCPPort(ctx, 22)
+	netConn, err := dialTailcatSSHPort(t, tempClient)
 	if err != nil {
 		t.Fatalf("dial temp endpoint: %v", err)
 	}
 
-	tempConn, chans, reqs, err := ssh.NewClientConn(netConn, "", &ssh.ClientConfig{
+	tempSSHClient, err := handshakeSSH(netConn, &ssh.ClientConfig{
 		User:            "pairing",
 		Auth:            []ssh.AuthMethod{ssh.Password(parsed.Payload.PairSecret)},
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
@@ -710,7 +802,6 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("temp ssh handshake: %v", err)
 	}
-	tempSSHClient := ssh.NewClient(tempConn, chans, reqs)
 	sess, err := tempSSHClient.NewSession()
 	if err != nil {
 		t.Fatalf("new session: %v", err)
@@ -746,7 +837,7 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	if err := serve1.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatalf("kill serve1: %v", err)
 	}
-	_ = serve1.Wait()
+	stopServe1()
 	t.Logf("Killed serve instance 1 (PID: %d) at prepared breakpoint", pid1)
 
 	// 启动全新 PID 的 serve 实例 2
@@ -754,17 +845,9 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	serve2.Env = subEnv
 	var sErr2 bytes.Buffer
 	serve2.Stderr = &sErr2
-	if err := serve2.Start(); err != nil {
-		t.Fatalf("start serve instance 2 failed: %v (stderr: %s)", err, sErr2.String())
-	}
+	startServe(t, serve2)
 	pid2 := serve2.Process.Pid
 	t.Logf("Started serve instance 2 (PID: %d)", pid2)
-	defer func() {
-		if serve2.Process != nil {
-			_ = serve2.Process.Kill()
-			_ = serve2.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid2, 3*time.Second)
 
@@ -774,9 +857,7 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	formalClient.Logf = func(string, ...any) {}
 	defer formalClient.Close()
 
-	ctxFormal, cancelFormal := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancelFormal()
-	fConn, dialFormalErr := formalClient.DialTCPPort(ctxFormal, 22)
+	fConn, dialFormalErr := dialTailcatSSHPort(t, formalClient)
 	if dialFormalErr != nil {
 		t.Fatalf("RECOVERY FAILED: formal server was NOT restored across daemon restart in prepared state: %v", dialFormalErr)
 	}
@@ -789,11 +870,10 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 		Timeout:         3 * time.Second,
 	}
-	fSSHConn, fChans, fReqs, err := ssh.NewClientConn(fConn, "", formalSSHCfg)
+	formalSSHClient, err := handshakeSSH(fConn, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake on restored prepared formal server failed: %v", err)
 	}
-	formalSSHClient := ssh.NewClient(fSSHConn, fChans, fReqs)
 	defer formalSSHClient.Close()
 
 	// 5.2 prepared 状态下验证 pairing-status 与终端命令严格被拒 (exit 126)
@@ -873,19 +953,16 @@ func TestCLI_CrashRecovery_PreparedRestart(t *testing.T) {
 	}
 
 	// 5.5 新建正式 SSH 连接，此时认证角色为 active，放行 Herdr 终端
-	ctxActive, cancelActive := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancelActive()
-	fConnAct, err := formalClient.DialTCPPort(ctxActive, 22)
+	fConnAct, err := dialTailcatSSHPort(t, formalClient)
 	if err != nil {
 		t.Fatalf("dial formal server after commit: %v", err)
 	}
 	defer fConnAct.Close()
 
-	fSSHConnAct, fChansAct, fReqsAct, err := ssh.NewClientConn(fConnAct, "", formalSSHCfg)
+	formalSSHClientAct, err := handshakeSSH(fConnAct, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake for new active session: %v", err)
 	}
-	formalSSHClientAct := ssh.NewClient(fSSHConnAct, fChansAct, fReqsAct)
 	defer formalSSHClientAct.Close()
 
 	// 验证终端 stdin/stdout 交互
@@ -984,17 +1061,9 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	serve1.Env = subEnv
 	var sErr1 bytes.Buffer
 	serve1.Stderr = &sErr1
-	if err := serve1.Start(); err != nil {
-		t.Fatalf("start serve instance 1 failed: %v (stderr: %s)", err, sErr1.String())
-	}
+	stopServe1 := startServe(t, serve1)
 	pid1 := serve1.Process.Pid
 	t.Logf("Started serve instance 1 (PID: %d)", pid1)
-	defer func() {
-		if serve1.Process != nil {
-			_ = serve1.Process.Kill()
-			_ = serve1.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid1, 3*time.Second)
 
@@ -1033,14 +1102,12 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	tempClient.Logf = func(string, ...any) {}
 	defer tempClient.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	netConn, err := tempClient.DialTCPPort(ctx, 22)
+	netConn, err := dialTailcatSSHPort(t, tempClient)
 	if err != nil {
 		t.Fatalf("dial temp endpoint: %v", err)
 	}
 
-	tempConn, chans, reqs, err := ssh.NewClientConn(netConn, "", &ssh.ClientConfig{
+	tempSSHClient, err := handshakeSSH(netConn, &ssh.ClientConfig{
 		User:            "pairing",
 		Auth:            []ssh.AuthMethod{ssh.Password(parsed.Payload.PairSecret)},
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
@@ -1049,7 +1116,6 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("temp ssh handshake: %v", err)
 	}
-	tempSSHClient := ssh.NewClient(tempConn, chans, reqs)
 	sess, err := tempSSHClient.NewSession()
 	if err != nil {
 		t.Fatalf("new session: %v", err)
@@ -1087,9 +1153,7 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	formalClient.Logf = func(string, ...any) {}
 	defer formalClient.Close()
 
-	ctxFormal, cancelFormal := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelFormal()
-	fConn, err := formalClient.DialTCPPort(ctxFormal, 22)
+	fConn, err := dialTailcatSSHPort(t, formalClient)
 	if err != nil {
 		t.Fatalf("dial formal endpoint failed: %v", err)
 	}
@@ -1100,11 +1164,10 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 		Timeout:         3 * time.Second,
 	}
-	fSSHConn, fChans, fReqs, err := ssh.NewClientConn(fConn, "", formalSSHCfg)
+	formalSSHClient, err := handshakeSSH(fConn, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake on formal endpoint: %v", err)
 	}
-	formalSSHClient := ssh.NewClient(fSSHConn, fChans, fReqs)
 
 	sshFP := ssh.FingerprintSHA256(ctrlSSHPub)
 	msg := tunnel.CommitContextMessage(challenge, bindingID, "ctrl-rec-act", parsed.Payload.AgentID, parsed.Payload.EnrollmentID, ctrlClientNode.Public().String(), sshFP, formalAddr)
@@ -1134,6 +1197,7 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	commitSess.Close()
 	formalSSHClient.Close()
 	fConn.Close()
+	formalClient.Close() // 同一节点密钥的两个客户端同时在线会在 DERP 上互抢流量，重启后用新客户端前先关掉旧的
 
 	if !strings.Contains(commitOut.String(), "status=active") {
 		t.Fatalf("expected commit to return status=active")
@@ -1144,7 +1208,7 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	if err := serve1.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatalf("kill serve1: %v", err)
 	}
-	_ = serve1.Wait()
+	stopServe1()
 	t.Logf("Killed serve instance 1 (PID: %d) at active breakpoint", pid1)
 
 	// 启动全新 PID 的 serve 实例 2
@@ -1152,17 +1216,9 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	serve2.Env = subEnv
 	var sErr2 bytes.Buffer
 	serve2.Stderr = &sErr2
-	if err := serve2.Start(); err != nil {
-		t.Fatalf("start serve instance 2 failed: %v (stderr: %s)", err, sErr2.String())
-	}
+	stopServe2 := startServe(t, serve2)
 	pid2 := serve2.Process.Pid
 	t.Logf("Started serve instance 2 (PID: %d)", pid2)
-	defer func() {
-		if serve2.Process != nil {
-			_ = serve2.Process.Kill()
-			_ = serve2.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid2, 3*time.Second)
 
@@ -1173,20 +1229,17 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	formalClient2.Logf = func(string, ...any) {}
 	defer formalClient2.Close()
 
-	ctxActive, cancelActive := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancelActive()
-	fConn2, dialActiveErr := formalClient2.DialTCPPort(ctxActive, 22)
+	fConn2, dialActiveErr := dialTailcatSSHPort(t, formalClient2)
 	if dialActiveErr != nil {
 		t.Fatalf("ACTIVE RECOVERY FAILED: formal server was NOT restored across daemon restart in active state: %v", dialActiveErr)
 	}
 	defer fConn2.Close()
 
 	// 若连接成功，进一步验证恢复后的 SSH 认证与真实 Herdr 交互
-	fSSHConn2, fChans2, fReqs2, err := ssh.NewClientConn(fConn2, "", formalSSHCfg)
+	formalSSHClient2, err := handshakeSSH(fConn2, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ACTIVE RECOVERY FAILED: ssh handshake on restored active formal server failed: %v", err)
 	}
-	formalSSHClient2 := ssh.NewClient(fSSHConn2, fChans2, fReqs2)
 	defer formalSSHClient2.Close()
 
 	// 验证终端交互
@@ -1248,29 +1301,22 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	}
 	formalSSHClient2.Close()
 	fConn2.Close()
+	formalClient2.Close()
 
 	// 核心断点 3: 再次杀死 serve2 子进程，启动 serve3 验证二次重启连续恢复！
 	if err := serve2.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatalf("kill serve2: %v", err)
 	}
-	_ = serve2.Wait()
+	stopServe2()
 	t.Logf("Killed serve instance 2 (PID: %d) for double-restart verification", pid2)
 
 	serve3 := exec.Command(binPath, "serve", "--config", configPath, "--runtime-dir", runtimeDir)
 	serve3.Env = subEnv
 	var sErr3 bytes.Buffer
 	serve3.Stderr = &sErr3
-	if err := serve3.Start(); err != nil {
-		t.Fatalf("start serve instance 3 failed: %v (stderr: %s)", err, sErr3.String())
-	}
+	startServe(t, serve3)
 	pid3 := serve3.Process.Pid
 	t.Logf("Started serve instance 3 (PID: %d)", pid3)
-	defer func() {
-		if serve3.Process != nil {
-			_ = serve3.Process.Kill()
-			_ = serve3.Wait()
-		}
-	}()
 
 	waitDaemonReady(t, runtimeDir, configPath, pid3, 3*time.Second)
 
@@ -1280,19 +1326,16 @@ func TestCLI_CrashRecovery_ActiveRestart(t *testing.T) {
 	formalClient3.Logf = func(string, ...any) {}
 	defer formalClient3.Close()
 
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel3()
-	fConn3, err := formalClient3.DialTCPPort(ctx3, 22)
+	fConn3, err := dialTailcatSSHPort(t, formalClient3)
 	if err != nil {
 		t.Fatalf("dial formal server on instance 3 failed: %v", err)
 	}
 	defer fConn3.Close()
 
-	fSSHConn3, fChans3, fReqs3, err := ssh.NewClientConn(fConn3, "", formalSSHCfg)
+	formalSSHClient3, err := handshakeSSH(fConn3, formalSSHCfg)
 	if err != nil {
 		t.Fatalf("ssh handshake on instance 3 failed: %v", err)
 	}
-	formalSSHClient3 := ssh.NewClient(fSSHConn3, fChans3, fReqs3)
 	defer formalSSHClient3.Close()
 
 	{
@@ -1378,15 +1421,7 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	// 2. serve
 	serveCmd := exec.Command(binPath, "serve", "--config", configPath, "--runtime-dir", runtimeDir)
 	serveCmd.Env = subEnv
-	if err := serveCmd.Start(); err != nil {
-		t.Fatalf("start serve: %v", err)
-	}
-	defer func() {
-		if serveCmd.Process != nil {
-			_ = serveCmd.Process.Kill()
-			_ = serveCmd.Wait()
-		}
-	}()
+	startServe(t, serveCmd)
 	waitDaemonReady(t, runtimeDir, configPath, serveCmd.Process.Pid, 3*time.Second)
 
 	// 3. connect
@@ -1421,15 +1456,13 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	tempClient.Logf = func(string, ...any) {}
 	defer tempClient.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	netConn, err := tempClient.DialTCPPort(ctx, 22)
+	netConn, err := dialTailcatSSHPort(t, tempClient)
 	if err != nil {
 		t.Fatalf("dial temp: %v", err)
 	}
 	defer netConn.Close()
 
-	tempConn, chans, reqs, err := ssh.NewClientConn(netConn, "", &ssh.ClientConfig{
+	tempSSHClient, err := handshakeSSH(netConn, &ssh.ClientConfig{
 		User:            "pairing",
 		Auth:            []ssh.AuthMethod{ssh.Password(parsed.Payload.PairSecret)},
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
@@ -1438,7 +1471,6 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	tempSSHClient := ssh.NewClient(tempConn, chans, reqs)
 	defer tempSSHClient.Close()
 
 	hexSSHPub := hex.EncodeToString(ctrlAuthSSH)
@@ -1516,12 +1548,6 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	formalClient.Logf = func(string, ...any) {}
 	defer formalClient.Close()
 
-	dialFormal := func() (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return formalClient.DialTCPPort(ctx, 22)
-	}
-
 	{
 		badPrivPEM, _, err := secure.GenerateSSHKey("ctrl-attacker")
 		if err != nil {
@@ -1531,13 +1557,13 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ssh.ParsePrivateKey: %v", err)
 		}
-		fConnBad, err := dialFormal()
+		fConnBad, err := dialTailcatSSHPort(t, formalClient)
 		if err != nil {
 			t.Fatalf("dial for bad key test: %v", err)
 		}
 		defer fConnBad.Close()
 
-		_, _, _, authErr := ssh.NewClientConn(fConnBad, "", &ssh.ClientConfig{
+		_, authErr := handshakeSSH(fConnBad, &ssh.ClientConfig{
 			Auth:            []ssh.AuthMethod{ssh.PublicKeys(badSigner)},
 			HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 			Timeout:         2 * time.Second,
@@ -1549,12 +1575,12 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	}
 
 	// 8. 使用合法密钥连接并 commit 激活
-	fConn, err := dialFormal()
+	fConn, err := dialTailcatSSHPort(t, formalClient)
 	if err != nil {
 		t.Fatalf("formalClient.DialTCPPort: %v", err)
 	}
 	defer fConn.Close()
-	fSSHConn, fChans, fReqs, err := ssh.NewClientConn(fConn, "", &ssh.ClientConfig{
+	formalSSHClient, err := handshakeSSH(fConn, &ssh.ClientConfig{
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(ctrlSigner)},
 		HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 		Timeout:         3 * time.Second,
@@ -1562,7 +1588,6 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("legit ssh handshake: %v", err)
 	}
-	formalSSHClient := ssh.NewClient(fSSHConn, fChans, fReqs)
 	defer formalSSHClient.Close()
 
 	sshFP := ssh.FingerprintSHA256(ctrlSSHPub)
@@ -1598,12 +1623,12 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 
 	// 9. Commit 丢应答后在新的 active 连接上重试 commit：验证幂等通过且严格验签
 	{
-		fConnAct, err := dialFormal()
+		fConnAct, err := dialTailcatSSHPort(t, formalClient)
 		if err != nil {
 			t.Fatalf("formalClient.DialTCPPort: %v", err)
 		}
 		defer fConnAct.Close()
-		fSSHConnAct, fChansAct, fReqsAct, err := ssh.NewClientConn(fConnAct, "", &ssh.ClientConfig{
+		actClient, err := handshakeSSH(fConnAct, &ssh.ClientConfig{
 			Auth:            []ssh.AuthMethod{ssh.PublicKeys(ctrlSigner)},
 			HostKeyCallback: ssh.FixedHostKey(parsed.SSHHostKey),
 			Timeout:         3 * time.Second,
@@ -1611,7 +1636,6 @@ func TestCLI_Security_IdempotencyAndConflictAndReject(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ssh.NewClientConn: %v", err)
 		}
-		actClient := ssh.NewClient(fSSHConnAct, fChansAct, fReqsAct)
 		defer actClient.Close()
 
 		// 9.1 重试正确的 commit -> 幂等返回 status=active
@@ -1702,15 +1726,7 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	// 2. serve
 	serveCmd := exec.Command(binPath, "serve", "--config", configPath, "--runtime-dir", runtimeDir)
 	serveCmd.Env = subEnv
-	if err := serveCmd.Start(); err != nil {
-		t.Fatalf("serveCmd.Start: %v", err)
-	}
-	defer func() {
-		if serveCmd.Process != nil {
-			_ = serveCmd.Process.Kill()
-			_ = serveCmd.Wait()
-		}
-	}()
+	startServe(t, serveCmd)
 	waitDaemonReady(t, runtimeDir, configPath, serveCmd.Process.Pid, 3*time.Second)
 
 	// 3. connect & pair controller 1
@@ -1744,18 +1760,11 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	tcClient1.Logf = func(string, ...any) {}
 	defer tcClient1.Close()
 
-	// Each dial gets its own deadline; CLI subprocess shutdown and revocation
-	// checks must not consume the next controller's connection budget.
-	dialTCP := func(client *tailcat.Client) (net.Conn, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return client.DialTCPPort(ctx, 22)
-	}
-	netConn1, err := dialTCP(tcClient1)
+	netConn1, err := dialTailcatSSHPort(t, tcClient1)
 	if err != nil {
 		t.Fatalf("dialTCP: %v", err)
 	}
-	tempConn1, chans1, reqs1, err := ssh.NewClientConn(netConn1, "", &ssh.ClientConfig{
+	tempClientSSH1, err := handshakeSSH(netConn1, &ssh.ClientConfig{
 		User:            "pairing",
 		Auth:            []ssh.AuthMethod{ssh.Password(parsed1.Payload.PairSecret)},
 		HostKeyCallback: ssh.FixedHostKey(parsed1.SSHHostKey),
@@ -1764,7 +1773,6 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	tempClientSSH1 := ssh.NewClient(tempConn1, chans1, reqs1)
 
 	sess1, err := tempClientSSH1.NewSession()
 	if err != nil {
@@ -1795,11 +1803,11 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	formalClient1.Logf = func(string, ...any) {}
 	defer formalClient1.Close()
 
-	fConn1, err := dialTCP(formalClient1)
+	fConn1, err := dialTailcatSSHPort(t, formalClient1)
 	if err != nil {
 		t.Fatalf("dialTCP: %v", err)
 	}
-	fSSHConn1, fChans1, fReqs1, err := ssh.NewClientConn(fConn1, "", &ssh.ClientConfig{
+	formalSSH1, err := handshakeSSH(fConn1, &ssh.ClientConfig{
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(ctrlSigner1)},
 		HostKeyCallback: ssh.FixedHostKey(parsed1.SSHHostKey),
 		Timeout:         3 * time.Second,
@@ -1807,7 +1815,6 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	formalSSH1 := ssh.NewClient(fSSHConn1, fChans1, fReqs1)
 	defer formalSSH1.Close()
 
 	if bindingID1 == "" || challenge1 == "" || formalAddr1 == "" {
@@ -1836,12 +1843,12 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	commitSess1.Close()
 
 	// 保持一条活跃长连接
-	activeConn1, err := dialTCP(formalClient1)
+	activeConn1, err := dialTailcatSSHPort(t, formalClient1)
 	if err != nil {
 		t.Fatalf("dialTCP: %v", err)
 	}
 	defer activeConn1.Close()
-	actSSHConn1, actChans1, actReqs1, err := ssh.NewClientConn(activeConn1, "", &ssh.ClientConfig{
+	actSSH1, err := handshakeSSH(activeConn1, &ssh.ClientConfig{
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(ctrlSigner1)},
 		HostKeyCallback: ssh.FixedHostKey(parsed1.SSHHostKey),
 		Timeout:         3 * time.Second,
@@ -1849,7 +1856,6 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	actSSH1 := ssh.NewClient(actSSHConn1, actChans1, actReqs1)
 	defer actSSH1.Close()
 
 	// Prove this is an authorized active connection before testing revocation.
@@ -1935,13 +1941,13 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	tcClient2.Logf = func(string, ...any) {}
 	defer tcClient2.Close()
 
-	netConn2, err := dialTCP(tcClient2)
+	netConn2, err := dialTailcatSSHPort(t, tcClient2)
 	if err != nil {
 		t.Fatalf("dial new temp endpoint: %v", err)
 	}
 	defer netConn2.Close()
 
-	tempConn2, chans2, reqs2, err := ssh.NewClientConn(netConn2, "", &ssh.ClientConfig{
+	tempClientSSH2, err := handshakeSSH(netConn2, &ssh.ClientConfig{
 		User:            "pairing",
 		Auth:            []ssh.AuthMethod{ssh.Password(parsed2.Payload.PairSecret)},
 		HostKeyCallback: ssh.FixedHostKey(parsed2.SSHHostKey),
@@ -1950,7 +1956,6 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	tempClientSSH2 := ssh.NewClient(tempConn2, chans2, reqs2)
 	defer tempClientSSH2.Close()
 
 	sess2, err := tempClientSSH2.NewSession()
@@ -1980,13 +1985,13 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	formalClient2.Logf = func(string, ...any) {}
 	defer formalClient2.Close()
 
-	fConn2, err := dialTCP(formalClient2)
+	fConn2, err := dialTailcatSSHPort(t, formalClient2)
 	if err != nil {
 		t.Fatalf("dial formal server for controller 2: %v", err)
 	}
 	defer fConn2.Close()
 
-	fSSHConn2, fChans2, fReqs2, err := ssh.NewClientConn(fConn2, "", &ssh.ClientConfig{
+	formalSSH2, err := handshakeSSH(fConn2, &ssh.ClientConfig{
 		Auth:            []ssh.AuthMethod{ssh.PublicKeys(ctrlSigner2)},
 		HostKeyCallback: ssh.FixedHostKey(parsed2.SSHHostKey),
 		Timeout:         3 * time.Second,
@@ -1994,7 +1999,6 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ssh.NewClientConn: %v", err)
 	}
-	formalSSH2 := ssh.NewClient(fSSHConn2, fChans2, fReqs2)
 	defer formalSSH2.Close()
 
 	msg2 := tunnel.CommitContextMessage(challenge2, bindingID2, "ctrl-2", parsed2.Payload.AgentID, parsed2.Payload.EnrollmentID, ctrlNode2.Public().String(), ssh.FingerprintSHA256(ctrlSSHPub2), formalAddr2)
@@ -2025,10 +2029,4 @@ func TestCLI_RevokeAndReEnroll(t *testing.T) {
 		t.Fatalf("expected controller 2 commit status=active, got: %s", cOut2.String())
 	}
 	t.Logf("Controller 2 successfully paired and bound after previous unpair cycle!")
-}
-
-// TestCLI_CrashRecoveryAtPreparedAndActive 组合别名用例：兼容旧调用
-func TestCLI_CrashRecoveryAtPreparedAndActive(t *testing.T) {
-	t.Run("PreparedRestart", TestCLI_CrashRecovery_PreparedRestart)
-	t.Run("ActiveRestart", TestCLI_CrashRecovery_ActiveRestart)
 }

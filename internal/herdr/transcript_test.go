@@ -551,6 +551,30 @@ func TestTranscriptReportsSkippedWithoutAlarmingOnMetadata(t *testing.T) {
 	}
 }
 
+// 文件开头的元数据行让首条消息的偏移大于 0，但窗口已经从文件开头读起，不能再给「加载更早」。
+func TestTranscriptLeadingMetadataDoesNotOfferPrevious(t *testing.T) {
+	home := t.TempDir()
+	codec := newTranscriptCodecForTest(t)
+	files := &localTranscriptFS{home: home}
+	cwd := "/srv/proj"
+	path := claudeSessionPath(home, cwd, "sess-1")
+	writeLines(t, path, []string{
+		`{"type":"summary","summary":"会话摘要","leafUuid":"u-1"}`,
+		claudeUser("u-1", cwd, "第一问"),
+		claudeAssistant("a-1", cwd, "第一答"),
+	})
+
+	scope := claudeScope(cwd)
+	candidates := mustCandidates(t, readTranscript(context.Background(), files, codec, scope, TranscriptRequest{}), 1)
+	page := readTranscript(context.Background(), files, codec, scope, TranscriptRequest{Session: candidates.Candidates[0].ID})
+	if len(page.Messages) != 2 || page.Messages[0].ID != "u-1" {
+		t.Fatalf("messages = %+v", page.Messages)
+	}
+	if page.HasMore || page.PrevCursor != "" {
+		t.Fatalf("whole conversation on the first page: has_more=%v prev=%q", page.HasMore, page.PrevCursor)
+	}
+}
+
 // 首屏不拉全量：无游标时只取尾部窗口，并且可以一路向前翻到最早一条。
 func TestTranscriptInitialWindowIsTailAndPagesBackToTheStart(t *testing.T) {
 	home := t.TempDir()

@@ -52,13 +52,22 @@ func (a *API) hostRoutes(router chi.Router) {
 		router.With(a.requireCSRF).Post("/trust-host-key", a.trustHostKey)
 		router.With(a.requireCSRF).Post("/herdr/start", a.startHerdr)
 		router.With(a.requireCSRF).Get("/launchers", a.hostLaunchers)
+		router.With(a.requireCSRF).Get("/agents", a.hostAgents)
+		router.With(a.requireCSRF).Post("/directories", a.hostDirectories)
+		router.With(a.requireCSRF).Post("/file", a.hostFile)
 		router.With(a.requireCSRF).Post("/sessions", a.startSession)
+		router.Get("/sessions/{sessionID}/hibernations", a.sessionHibernations)
+		router.With(a.requireCSRF).Post("/panes/{paneID}/hibernate", a.hibernateSession)
+		router.With(a.requireCSRF).Post("/panes/{paneID}/wake", a.wakePane)
+		router.With(a.requireCSRF).Delete("/panes/{paneID}/hibernation", a.dismissClosedHibernation)
 		router.With(a.requireCSRF).Delete("/", a.deleteHost)
 		router.With(a.requireCSRF).Post("/panes/{paneID}/paste-image", a.pasteImage)
 		router.Get("/panes/{paneID}/transcript", a.readTranscript)
+		router.With(a.requireCSRF).Get("/panes/{paneID}/skills", a.paneSkills)
 		router.With(a.requireCSRF).Post("/panes/{paneID}/prompt", a.panePrompt)
 		router.Get("/panes/{paneID}/dialog", a.paneDialog)
 		router.With(a.requireCSRF).Post("/panes/{paneID}/dialog/answer", a.answerPaneDialog)
+		router.With(a.requireCSRF).Post("/panes/{paneID}/dialog/multi", a.answerPaneMultiDialog)
 	})
 }
 
@@ -339,6 +348,8 @@ func (a *API) hostSnapshot(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusBadGateway, "herdr_unavailable", err.Error())
 		return
 	}
+	snapshot, _ = a.overlayHibernations(ctx, host.ID, snapshot)
+	snapshot, _, _ = a.observeAgents(host.ID, snapshot, time.Now())
 	writeJSON(writer, http.StatusOK, map[string]any{"snapshot": snapshot})
 }
 

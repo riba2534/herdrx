@@ -9,7 +9,7 @@ import { useAuth } from '../auth'
 import { Button, EmptyState, Field } from '../components/ui'
 import { AppearanceToggle } from '../components/AppearanceToggle'
 import { api, authenticationGeneration, invalidateAuthentication } from '../lib/api'
-import { navigate } from '../lib/navigation'
+import { navigateBack } from '../lib/navigation'
 import type { AdminUser, AuditEntry, Invite, LoginSession, Pagination, InstanceSettings } from '../types'
 
 type Tab = 'users' | 'invites' | 'audit'
@@ -156,7 +156,7 @@ export function AdminPage() {
   }
 
   return <div className="app-shell">
-    <header className="topbar"><a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigate('/') }}><BrandLogo/></a><div className="topbar-actions"><AppearanceToggle/><span className="user-chip"><span data-tooltip={auth.user?.display_name}>{auth.user?.display_name}</span><small>管理员</small></span><Button className="button-ghost" onClick={() => navigate('/')}><ArrowLeft size={16}/>返回主机</Button></div></header>
+    <header className="topbar"><a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateBack('/') }}><BrandLogo/></a><div className="topbar-actions"><AppearanceToggle/><span className="user-chip"><span data-tooltip={auth.user?.display_name}>{auth.user?.display_name}</span><small>管理员</small></span><Button className="button-ghost" onClick={() => navigateBack('/')}><ArrowLeft size={16}/>返回主机</Button></div></header>
     <main className="page page-admin">
       <div className="page-heading"><div><h1>访问管理</h1><p>管理注册、用户与登录访问。</p></div><Button className="button-secondary" pending={loading || settingsLoading} disabled={Boolean(pending)} onClick={() => setRevision((value) => value + 1)}><RefreshCw size={16}/>刷新</Button></div>
       <section className="admin-registration" aria-label="注册设置">

@@ -1,0 +1,91 @@
+/* 弹在输入框上方，不盖住输入框；高度按工作台可视高度算，手机弹出键盘后也放得下。 */
+.composer:has(> .skill-completion) {
+  position: relative;
+}
+
+.skill-completion {
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + 4px);
+  left: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  max-height: min(240px, calc(var(--workbench-height, 100dvh) * 0.4));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-raised, var(--panel));
+}
+
+.skill-completion-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.skill-completion-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.composer-compact > .skill-completion .skill-completion-option {
+  min-height: 44px;
+}
+
+.skill-completion-option:hover,
+.skill-completion-option[aria-selected=true] {
+  background: var(--accent-soft);
+}
+
+.skill-completion-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-completion-description {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.skill-completion-manual {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.skill-completion-note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.skill-completion-list + .skill-completion-note {
+  border-top: 1px solid var(--border);
+}

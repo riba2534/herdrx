@@ -18,6 +18,7 @@ import { AgentOverviewLink } from '../components/AgentOverviewLink'
 import { Toast } from '../components/Toast'
 import { APIError, api } from '../lib/api'
 import { navigate } from '../lib/navigation'
+import { compactWorkbench } from '../lib/workbenchSession'
 import type { Host, HostFolder, SSHKey, WorkbenchSession } from '../types'
 
 type HostDraft = {
@@ -220,7 +221,7 @@ export function HostsPage() {
             sessionStorage.removeItem(TASK_KEY)
             setConnectionString('')
             closeAdd()
-            navigate(`/h/${task.host_id}`)
+            navigate(`/h/${encodeURIComponent(task.host_id)}`)
             return
           }
           if (task.status === 'failed') {
@@ -295,7 +296,7 @@ export function HostsPage() {
             sessionStorage.removeItem(TASK_KEY)
             setConnectionString('')
             closeAdd()
-            navigate(`/h/${res.host_id}`)
+            navigate(`/h/${encodeURIComponent(res.host_id)}`)
             return
           }
           const taskId = res.task_id || res.id
@@ -354,6 +355,8 @@ export function HostsPage() {
   })
   const continueHost = lastSession ? hosts.find((host) => host.id === lastSession.host_id) : undefined
   const waiting = Boolean(enrollmentTaskID)
+  // 手机上工作台一次只显示一个会话，点主机先进这台主机的会话列表。
+  const openHost = (host: Host) => navigate(compactWorkbench() ? `/agents?host=${encodeURIComponent(host.id)}` : `/h/${encodeURIComponent(host.id)}`)
   const openAdd = (trigger: HTMLButtonElement) => {
     addTrigger.current = trigger
     if (waiting) { setShowAdd(true); return }
@@ -380,7 +383,7 @@ export function HostsPage() {
       <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigate('/') }}><BrandLogo/></a>
       <div className="topbar-actions">
         <AppearanceToggle/>
-        <AgentOverviewLink/>
+        <AgentOverviewLink replace/>
         <Button className="button-ghost topbar-nav-action" aria-label="密钥" data-tooltip="密钥管理" onClick={() => navigate('/keys')}><KeyRound size={16}/><span className="nav-action-label">密钥</span></Button>
         <span className="user-chip"><span data-tooltip={auth.user?.display_name}>{auth.user?.display_name}</span><small>{auth.user?.role === 'admin' ? '管理员' : '普通用户'}</small></span>
         <Button className="button-ghost topbar-nav-action" aria-label="账号" data-tooltip="修改密码" onClick={() => navigate('/account')}><UserRound size={16}/><span className="nav-action-label">账号</span></Button>
@@ -403,7 +406,7 @@ export function HostsPage() {
       <div className="page-heading">
         <div><h1>主机</h1><p>选择一台主机，继续你的工作。</p></div>
         <div className="page-heading-actions">
-          {continueHost && <Button className="button-secondary" onClick={() => navigate(`/h/${continueHost.id}`)}><Play size={16}/>继续上次工作台 · {continueHost.name}</Button>}
+          {continueHost && <Button className="button-secondary" onClick={() => navigate(`/h/${encodeURIComponent(continueHost.id)}`)}><Play size={16}/>继续上次工作台 · {continueHost.name}</Button>}
           <Button className="button-primary" onClick={(event) => openAdd(event.currentTarget)}><Plus size={17} />添加主机</Button>
         </div>
       </div>
@@ -432,7 +435,7 @@ export function HostsPage() {
           <div className="host-card-actions">
             <Button className="button-secondary" aria-label={`查看 Herdr 能力 ${host.name}`} onClick={() => setCapabilityHost(host)}>Herdr 能力</Button>
             {host.pending_host_key && <Button className="button-secondary" onClick={async () => { await api.trustHostKey(host.id); await load() }}>确认指纹</Button>}
-            <Button className="button-secondary host-open" onClick={() => navigate(`/h/${host.id}`)}>打开<ArrowRight size={16}/></Button>
+            <Button className="button-secondary host-open" onClick={() => openHost(host)}>打开<ArrowRight size={16}/></Button>
             <Button className="button-ghost" aria-label={`重命名 ${host.name}`} data-tooltip="重命名主机" disabled={renamePending} onClick={(event) => { renameTrigger.current = event.currentTarget; setRenamingID(host.id); setRenameDraft(host.name); setRenameError('') }}><Pencil size={15}/>重命名</Button>
             {host.transport === 'tailcat' && <Button className="icon-button" aria-label={`更新连接端点 ${host.name}`} data-tooltip="更新连接端点" onClick={() => { setEndpointHost(host); setEndpointUpdate(''); setEndpointError('') }}><Settings2 size={16}/></Button>}
             {host.transport === 'ssh' && <Button className="icon-button" aria-label={`连接设置 ${host.name}`} data-tooltip="SSH 连接设置" onClick={(event) => editSSH(host, event.currentTarget)}><Settings2 size={16}/></Button>}

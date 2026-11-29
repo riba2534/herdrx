@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/store"
 )
 
 func TestDescribeErrorExplainsOfflineCauses(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	_, ioTimeout := new(net.Dialer).DialContext(expired, "tcp", "192.0.2.1:22")
 	for _, tc := range []struct {
 		name, code, hint string
 		err              error
@@ -22,6 +27,10 @@ func TestDescribeErrorExplainsOfflineCauses(t *testing.T) {
 		{"known-hosts", "host_key_unverified", "known_hosts", herdr.WithStderrTail(errors.New("system OpenSSH 连接失败"), "SSH 输出", "Host key verification failed.\n")},
 		{"dns", "host_unreachable", "DNS", errors.New("dial SSH missing.example.test:22: dial tcp: lookup missing.example.test: no such host")},
 		{"refused", "host_unreachable", "SSH 服务", errors.New("dial SSH 192.0.2.1:22: dial tcp 192.0.2.1:22: connect: connection refused")},
+		// A dial i/o timeout also matches context.DeadlineExceeded; it keeps the SSH port hint.
+		{"io-timeout", "host_unreachable", "SSH 端口", ioTimeout},
+		// A bare deadline is the caller's own; only the dial says the host timed out (see TestDialTimeoutExplainsWhatToCheck).
+		{"caller-deadline", "host_unavailable", "", context.DeadlineExceeded},
 		{"other", "host_unavailable", "", errors.New("something else")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

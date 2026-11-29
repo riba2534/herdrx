@@ -1,5 +1,6 @@
 import { APIError, api, currentSessionID, onAuthEvent } from './api'
-import type { PaneDialog } from '../types'
+import { wakeInFlight, wakePane, type WakeOutcome } from './wake'
+import type { PaneDialog, PanePromptInput } from '../types'
 
 const STORAGE_PREFIX = 'herdrx.composer.v1.'
 
@@ -100,11 +101,6 @@ export function readComposerDraft(hostID: string, paneID: string) {
     drafts.set(key, { text: '', revision: 0 })
     return ''
   }
-}
-
-export function composerDraftRevision(hostID: string, paneID: string) {
-  readComposerDraft(hostID, paneID)
-  return drafts.get(liveKey(hostID, paneID))?.revision || 0
 }
 
 export function writeComposerDraft(hostID: string, paneID: string, text: string) {
@@ -249,9 +245,9 @@ function forgetMessageID(key: string, sessionID: string, hostID: string, paneID:
  * 服务端明确拒绝、什么都没有送进终端的错误码。其余错误（包括反代返回的非 JSON 5xx）
  * 都可能发生在打字之后，按结果未知处理并保留同一个 id。
  */
-const NOT_SENT_CODES = new Set(['pane_send_failed', 'pane_read_failed', 'empty_prompt', 'host_not_found', 'pane_not_found', 'prompt_busy', 'unauthenticated', 'auth_unavailable', 'auth_busy', 'csrf_failed', 'origin_forbidden', 'json_required', 'rate_limited', 'request_too_large'])
+const NOT_SENT_CODES = new Set(['pane_send_failed', 'pane_read_failed', 'empty_prompt', 'host_not_found', 'pane_not_found', 'prompt_busy', 'unauthenticated', 'auth_unavailable', 'auth_busy', 'csrf_failed', 'origin_forbidden', 'json_required', 'rate_limited', 'request_too_large', 'pane_hibernated', 'pane_busy'])
 
-function notSent(error: APIError) {
+export function notSent(error: APIError) {
   if (NOT_SENT_CODES.has(error.code) || error.code.startsWith('invalid_')) return true
   // 主机连接失败（writeHostConnectionError）发生在读屏之前，带 retryable 字段。
   const details = error.details as { retryable?: unknown } | undefined
@@ -266,6 +262,31 @@ export function refuseComposerSend(hostID: string, paneID: string, reason: strin
   notify()
 }
 
+// 在新标签页恢复的会话已不在原来的 pane：那里只剩 shell，发过去会被当成命令。
+function wakeFailure(woke: WakeOutcome, paneID: string) {
+  if (!woke.ok) return woke.error
+  return woke.location.pane_id === paneID ? '' : '会话已在新标签页恢复，这段文字没有发到原来的终端，请到新标签页里发送'
+}
+
+/**
+ * 会话休眠时先唤醒再发：服务端以 pane_hibernated 拒绝（什么都没打）就唤醒一次、再发一次，不自动重试；
+ * 用户点「恢复」已开始的唤醒先等它结束。唤醒失败时不发，返回原因。
+ */
+async function promptAwake(hostID: string, paneID: string, input: PanePromptInput) {
+  const waking = wakeInFlight(hostID, paneID)
+  const before = waking && wakeFailure(await waking, paneID)
+  if (before) return before
+  try {
+    await api.panePrompt(hostID, paneID, input)
+  } catch (error) {
+    if (!(error instanceof APIError) || error.code !== 'pane_hibernated') throw error
+    const failure = wakeFailure(await wakePane(hostID, paneID), paneID)
+    if (failure) return failure
+    await api.panePrompt(hostID, paneID, input)
+  }
+  return ''
+}
+
 export type ComposerPromptResult =
   | { kind: 'sent' }
   | { kind: 'dialog'; dialog: PaneDialog | null }
@@ -275,10 +296,10 @@ export type ComposerPromptResult =
 
 /**
  * 经服务端 `POST …/prompt` 发送整段草稿：服务端先读屏，弹着对话框或电脑上有未发送的输入时
- * 拒绝（什么都不打），再按“正文 + 单独回车”两腿送入。`force` 只跳过草稿检查。
- * 任何结果都不自动重发。
+ * 拒绝（什么都不打），再按“正文 + 单独回车”两腿送入。`force` 只跳过草稿检查；`now` 用 Ctrl+Enter
+ * 提交，Claude 忙时不排队，连同已排队的消息立即发出。任何结果都不自动重发。
  */
-export async function runComposerPrompt(hostID: string, paneID: string, options: { force?: boolean } = {}): Promise<ComposerPromptResult> {
+export async function runComposerPrompt(hostID: string, paneID: string, options: { force?: boolean; now?: boolean } = {}): Promise<ComposerPromptResult> {
   ensureAuthListener()
   const sessionID = currentSessionID()
   const key = liveKey(hostID, paneID)
@@ -297,7 +318,11 @@ export async function runComposerPrompt(hostID: string, paneID: string, options:
   try {
     const clientMsgID = messageIDFor(key, sessionID, hostID, paneID, text)
     try {
-      await api.panePrompt(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined })
+      const wakeError = await promptAwake(hostID, paneID, { text, submit: true, client_msg_id: clientMsgID, force: options.force || undefined, now: options.now || undefined })
+      if (wakeError) {
+        settle('failed', wakeError)
+        return { kind: 'failed' }
+      }
     } catch (error) {
       if (!(error instanceof APIError)) {
         // 请求可能已到达服务端：结果未知，保留同一个 id 供用户手动重试时去重。

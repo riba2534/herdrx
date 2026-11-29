@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { ArrowLeft, KeyRound, LogOut } from 'lucide-react'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
-import { navigate } from '../lib/navigation'
+import { navigate, navigateBack } from '../lib/navigation'
 import { MIN_PASSWORD_LENGTH, resubscribeThisDevice } from '../lib/password'
 import { Button, Field } from '../components/ui'
 import { AppearanceToggle } from '../components/AppearanceToggle'
@@ -60,12 +60,12 @@ export function AccountPage({ forced = false }: { forced?: boolean }) {
 
   return <main className="auth-shell auth-entry">
     <header className="auth-topbar">
-      <a className="brand" href="/" onClick={(event) => { event.preventDefault(); if (!forced) navigate('/') }}><BrandLogo/></a>
+      <a className="brand" href="/" onClick={(event) => { event.preventDefault(); if (!forced) navigateBack('/') }}><BrandLogo/></a>
       <div className="auth-topbar-actions">
         <AppearanceToggle/>
         {forced
           ? <Button className="button-ghost" pending={signingOut} onClick={() => void signOut()}><LogOut size={16}/>退出登录</Button>
-          : <Button className="button-ghost" onClick={() => navigate('/')}><ArrowLeft size={16}/>返回主机</Button>}
+          : <Button className="button-ghost" onClick={() => navigateBack('/')}><ArrowLeft size={16}/>返回主机</Button>}
       </div>
     </header>
     <section className="auth-card" aria-labelledby="account-title">
@@ -77,7 +77,7 @@ export function AccountPage({ forced = false }: { forced?: boolean }) {
       {done
         ? <>
           <p className="notice" role="status">密码已修改，其他设备已退出登录并停止通知。{done.push === 'failed' && '本设备的通知未能恢复，如需通知请在本设备重新开启。'}</p>
-          {forced && <Button className="button-primary button-wide" onClick={() => { navigate('/'); auth.setAuthenticated(done.user) }}>进入工作台</Button>}
+          {forced && <Button className="button-primary button-wide" onClick={() => { navigate('/', { replace: true }); auth.setAuthenticated(done.user) }}>进入工作台</Button>}
         </>
         : <Form onSubmit={submit} className="form-stack" aria-label="修改密码">
           <Field name="current_password" label={forced ? '临时密码' : '当前密码'} type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required />

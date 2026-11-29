@@ -14,7 +14,8 @@
   --ui-selected: #2a4859;
   --ui-danger: #f0a9b3;
   --ui-danger-bg: #482f3b;
-  --ui-working: #dbc18a;
+  --ui-waiting: #f5b740;
+  --ui-working: #f08a46;
   --ui-done: #a7c9e7;
   --ui-idle: #b1d1ad;
   --ui-overlay: #07131bb8;
@@ -29,6 +30,7 @@
   --muted: var(--ui-muted);
   --accent: var(--ui-accent);
   --accent-soft: var(--ui-selected);
+  /* 状态和错误色只在这一层取值，各页面和工作台都继承这里；--blocked 是旧名，实际是错误色。 */
   --blocked: var(--ui-danger);
   --working: var(--ui-working);
   --done: var(--ui-done);
@@ -57,7 +59,8 @@
   --ui-selected: #edf2f8;
   --ui-danger: #a62842;
   --ui-danger-bg: #fae8ec;
-  --ui-working: #835400;
+  --ui-waiting: #946200;
+  --ui-working: #c2410c;
   --ui-done: #285e8c;
   --ui-idle: #2d653b;
   --ui-overlay: #162a3f78;
@@ -78,7 +81,8 @@ html[data-appearance-scope="workbench"][data-appearance="solarized-light"] {
   --ui-selected: #e6dcc4;
   --ui-danger: #b52b2b;
   --ui-danger-bg: #f7e0d2;
-  --ui-working: #806000;
+  --ui-waiting: #876400;
+  --ui-working: #a04a12;
   --ui-done: #216b92;
   --ui-idle: #526b20;
   --ui-overlay: #36362966;
@@ -88,14 +92,13 @@ body { background: var(--ui-background); font-family: var(--ui-font); }
 button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 ::selection { color: var(--ui-text); background: var(--ui-selected); }
 .brand { font-size: 17px; font-weight: 600; }
-.brand-icon, .brand-mark { color: var(--ui-accent); background: var(--ui-raised); box-shadow: none; border-radius: 6px; font-weight: 600; }
+.brand-icon { color: var(--ui-accent); background: var(--ui-raised); box-shadow: none; border-radius: 6px; font-weight: 600; }
 .brand-icon { display: block; flex-shrink: 0; object-fit: contain; background: transparent; border-radius: 0; }
 .brand-logo { display: inline-flex; flex: 0 0 auto; width: 96px; height: 24px; align-items: center; gap: 8px; }
 .brand-logo .brand-icon { width: 24px; height: 24px; }
 .brand-wordmark { display: block; width: 64px; height: 18px; background: var(--ui-text); mask: url('/brand/v2/wordmark.png') center / contain no-repeat; mask-mode: luminance; }
 .hostbar-home .brand-icon { width: 18px; height: 18px; }
 .pair-brand-icon { width: 52px; height: 52px; margin-bottom: 26px; }
-.eyebrow { color: var(--ui-muted); font: 500 12px/1.5 var(--ui-font); letter-spacing: 0; text-transform: none; }
 .button { font-weight: 500; border-radius: 6px; }
 .button-primary, .boot-error button { background: var(--ui-accent); color: var(--ui-accent-ink); box-shadow: none; }
 .button-primary:hover { background: var(--ui-accent-hover); }
@@ -149,8 +152,8 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .auth-card .button-wide { min-height: 46px; margin-top: 4px; }
 .trust-note { text-align: left; font-size: 12px; line-height: 1.7; }
 .auth-switch { text-align: left; padding: 0; min-height: 36px; color: var(--ui-accent); }
-.modal-backdrop, .switcher-backdrop { background: var(--ui-overlay); }
-.modal, .switcher, .switcher-header { background: var(--ui-panel); color: var(--ui-text); }
+.modal-backdrop { background: var(--ui-overlay); }
+.modal, .switcher { background: var(--ui-panel); color: var(--ui-text); }
 .modal, .switcher { border: 1px solid var(--ui-border); box-shadow: 0 14px 44px #08172345; border-radius: 10px; }
 .modal-header h2 { font-size: 21px; font-weight: 600; }
 .key-block { background: var(--ui-input); color: var(--ui-text); }
@@ -215,8 +218,7 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench {
   --background: var(--ui-background); --panel: var(--ui-panel); --panel-strong: var(--ui-raised);
   --surface-raised: var(--ui-raised); --border: var(--ui-border); --text: var(--ui-text); --muted: var(--ui-muted);
-  --accent: var(--ui-accent); --accent-soft: var(--ui-selected); --blocked: var(--ui-danger);
-  --working: var(--ui-working); --done: var(--ui-done); --idle: var(--ui-idle); --unknown: var(--ui-muted); --danger-surface: var(--ui-danger-bg);
+  --accent: var(--ui-accent); --accent-soft: var(--ui-selected); --danger-surface: var(--ui-danger-bg);
   font-family: var(--ui-font); color-scheme: inherit;
 }
 .workbench .button-primary { background: var(--ui-accent); color: var(--ui-accent-ink); }
@@ -230,7 +232,6 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench .composer-mode-trigger { background: var(--ui-input); border-color: var(--ui-control-border); color: var(--ui-text); }
 .workbench .composer-modes > button { background: var(--ui-input); border-color: var(--ui-control-border); }
 .workbench .composer-modes > .composer-mode-active { background: var(--ui-selected); color: var(--ui-text); border-color: var(--ui-accent); }
-.workbench .ownership-control { color: var(--ui-accent); }
 .workbench .display-font { font-family: var(--ui-font); }
 .workbench .terminal-title small { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "SFMono-Regular", Consolas, monospace; }
 .workbench-sidebar { grid-template-rows: auto minmax(0,1fr) 32px; --workspace-gutter: 20px; }

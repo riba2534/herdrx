@@ -54,7 +54,7 @@ export function PlanCard({ dialog, plan, matches, session, collapsed, onCollapse
     {!loaded
       ? <p className="console-card-note" role="status">计划加载中…对话记录追上后才能批准。</p>
       : <>
-        {!matches && <p className="console-card-note console-card-warning" role="alert">屏幕上的计划和对话记录里的这份对不上，按钮已停用。请到 Shell 模式查看后再决定。</p>}
+        {!matches && <p className="console-card-note console-card-warning" role="alert">屏幕上的计划和对话记录里的这份对不上，按钮已停用。请到终端里查看后再决定。</p>}
         <PlanBody plan={plan}/>
       </>}
   </InteractionCardShell>

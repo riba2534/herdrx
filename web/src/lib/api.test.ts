@@ -36,3 +36,39 @@ describe('api.launchers', () => {
     }
   })
 })
+
+describe('api.paneSkills', () => {
+  it('sends the CSRF header, since listing skills lists directories on the remote host', async () => {
+    const fetchMock = vi.fn(async (path: string) => new Response(JSON.stringify(path === '/api/me'
+      ? { user: { id: 'u' }, csrf_token: 'csrf-skills', session_id: 'skills-session' }
+      : { skills: [] }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await api.me()
+      await api.paneSkills('host one', 'w1:p2', 'token')
+      const [path, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+      expect(path).toBe('/api/hosts/host%20one/panes/w1%3Ap2/skills?session=token')
+      expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-skills')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('api.hibernate', () => {
+  it('puts the session the user confirmed in the body, and sends an empty body without one', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ state: 'hibernated', pane_id: 'p1', session_id: 's' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await api.hibernate('host', 'w1:p1', '0f8fad5b-d9cb-469f-a165-70867728950e')
+      await api.hibernate('host', 'w1:p1')
+      const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect(path).toBe('/api/hosts/host/panes/w1%3Ap1/hibernate')
+      expect(init.method).toBe('POST')
+      expect(JSON.parse(String(init.body))).toEqual({ session_id: '0f8fad5b-d9cb-469f-a165-70867728950e' })
+      expect(JSON.parse(String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toEqual({})
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

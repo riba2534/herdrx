@@ -1,12 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { APIError, api } from '../lib/api'
+import { navigate, navigateBack } from '../lib/navigation'
 import { AccountPage } from './AccountPage'
 
 const user = { id: 'member', email: 'member@example.test', display_name: 'Member', role: 'user' as const, must_change_password: true }
 const auth = { user, setAuthenticated: vi.fn(), signOut: vi.fn() }
 vi.mock('../auth', () => ({ useAuth: () => auth }))
-vi.mock('../lib/navigation', () => ({ navigate: vi.fn() }))
+vi.mock('../lib/navigation', () => ({ navigate: vi.fn(), navigateBack: vi.fn() }))
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>()
   return { ...actual, api: { changePassword: vi.fn(), subscribePush: vi.fn() } }
@@ -64,6 +65,17 @@ it('keeps a forced change on this page until the user continues, and allows logo
   fill('temporary-password', 'new-password-value', 'new-password-value')
   fireEvent.click(await screen.findByRole('button', { name: '进入工作台' }))
   expect(auth.setAuthenticated).toHaveBeenCalledWith(changed)
+  // 改密码页可能盖在任务列表等页面上，进主机列表是顶层页之间的切换。
+  expect(navigate).toHaveBeenCalledWith('/', { replace: true })
+})
+
+it('goes back to the host list that opened it instead of stacking another one', () => {
+  render(<AccountPage/>)
+  fireEvent.click(screen.getByRole('button', { name: /返回主机/ }))
+  fireEvent.click(screen.getByRole('link', { name: 'herdrx' }))
+  expect(navigateBack).toHaveBeenCalledTimes(2)
+  expect(navigateBack).toHaveBeenCalledWith('/')
+  expect(navigate).not.toHaveBeenCalled()
 })
 
 it('re-registers this device after the change ended every push subscription', async () => {

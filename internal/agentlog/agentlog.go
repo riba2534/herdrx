@@ -179,6 +179,8 @@ type Record struct {
 	Blocks []Block `json:"blocks"`
 	// Queued 标记 Agent 工作中用户插入、被并入当前轮的消息（目前只有 Claude 的 queued_command）。
 	Queued bool `json:"queued,omitempty"`
+	// StartsTurn 标记不是用户提问、却让 Agent 另起一轮的系统记录（目前只有 Claude 空闲时到达的后台任务通知）。
+	StartsTurn bool `json:"starts_turn,omitempty"`
 }
 
 // Candidate 是一个可绑定的会话候选。

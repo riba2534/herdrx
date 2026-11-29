@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APIError, api, invalidateAuthentication } from '../lib/api'
 import { clearComposerDrafts, composerInFlight, readComposerDraft, readComposerSend } from '../lib/composerDrafts'
-import type { PaneDialog, PanePromptInput, PanePromptResult } from '../types'
+import type { PaneDialog, PanePromptInput, PanePromptResult, PaneSkillsResult } from '../types'
 import { Composer } from './Composer'
 
 const user = { id: 'user', email: 'user@example.test', role: 'user', display_name: 'User' }
@@ -90,6 +90,19 @@ describe('Composer', () => {
     expect(screen.getByRole('textbox', { name: '本地输入内容' })).toHaveValue('保留的多行草稿\n第二行')
     expect(readComposerDraft('host', 'p1')).toBe('保留的多行草稿\n第二行')
     expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it('picks a menu item on WebKit, where pressing a button does not focus it', () => {
+    const onDirectInput = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} compact onDirectInput={onDirectInput}/>)
+    fireEvent.click(screen.getByRole('button', { name: '输入方式：本地输入' }))
+    expect(screen.getByRole('menuitemradio', { name: /^本地输入/ })).toHaveFocus()
+    const direct = screen.getByRole('menuitemradio', { name: /^直接输入终端/ })
+    // WebKit：没被拦下的 mousedown 让当前焦点掉到 body，被按下的按钮也拿不到焦点。
+    if (fireEvent.mouseDown(direct)) act(() => (document.activeElement as HTMLElement).blur())
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.click(direct)
+    expect(onDirectInput).toHaveBeenCalledOnce()
   })
 
   it('dismisses the compact mode menu with Escape, outside taps, and focus leaving the menu', () => {
@@ -470,6 +483,19 @@ describe('Composer chat variant', () => {
     expect(prompt).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps Return as a newline on a phone and sends with the button', async () => {
+    const prompt = mockPrompt()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" compact/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    expect(box).toHaveAttribute('enterkeyhint', 'enter')
+    fireEvent.change(box, { target: { value: '第一行' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(prompt).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '第一行', submit: true })
+  })
+
   it('keeps the chat draft and never sends while the host is disconnected', () => {
     const prompt = mockPrompt()
     render(<Composer hostID="host" paneID="p1" {...props} variant="chat" sendDisabled/>)
@@ -498,6 +524,79 @@ describe('Composer chat variant', () => {
     fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2))
     expect(sent(prompt).map((call) => call.text)).toEqual(['第一行', '第二行'])
+    // 不是 Claude 会话：Ctrl/Cmd+Enter 和 Enter 一样，输入框空着时什么都不发。
+    expect(sent(prompt).map((call) => call.now)).toEqual([undefined, undefined])
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    expect(prompt).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends now with Ctrl/Cmd+Enter in a Claude session and hands an empty box to the queue', async () => {
+    const prompt = mockPrompt()
+    const onSendQueued = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={onSendQueued} working/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    // 空着或只有空白：交给排队条，也不让浏览器插入换行。
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    fireEvent.change(box, { target: { value: '  ' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', metaKey: true })).toBe(false)
+    expect(onSendQueued).toHaveBeenCalledTimes(2)
+    expect(prompt).not.toHaveBeenCalled()
+
+    fireEvent.change(box, { target: { value: '第一行' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.change(box, { target: { value: '第二行' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(box).toHaveValue(''))
+    // Enter 照旧：Claude 忙时排队。
+    fireEvent.change(box, { target: { value: '第三行' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(3))
+    expect(sent(prompt).map((call) => [call.text, call.now])).toEqual([['第一行', true], ['第二行', true], ['第三行', undefined]])
+    expect(onSendQueued).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends with Ctrl/Cmd+Enter as a plain send while Claude is idle, and now once it works', async () => {
+    const prompt = mockPrompt()
+    const view = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.change(box, { target: { value: '空闲时发' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.change(box, { target: { value: '还是空闲' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(box).toHaveValue(''))
+    view.rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}} working/>)
+    fireEvent.change(box, { target: { value: '工作中发' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(3))
+    expect(sent(prompt).map((call) => [call.text, call.now])).toEqual([['空闲时发', undefined], ['还是空闲', undefined], ['工作中发', true]])
+  })
+
+  it('hands nothing to the queue while the host is disconnected', () => {
+    const prompt = mockPrompt()
+    const onSendQueued = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" sendDisabled onSendQueued={onSendQueued}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    fireEvent.change(box, { target: { value: '断线时输入的内容' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    expect(onSendQueued).not.toHaveBeenCalled()
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it('keeps sending now after confirming on top of a draft typed at the computer', async () => {
+    const prompt = mockPrompt()
+    prompt.mockImplementationOnce(() => Promise.reject(new APIError(409, 'pane_draft', '电脑上的输入框里有未发送的内容')))
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}} working/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.change(box, { target: { value: '接着说' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await screen.findByRole('alertdialog', { name: '电脑上有未发送的输入，仍要发送吗？' })
+    fireEvent.click(screen.getByRole('button', { name: '仍要发送' }))
+    await waitFor(() => expect(readComposerSend('host', 'p1').status).toBe('delivered'))
+    expect(sent(prompt).map((call) => [call.force, call.now])).toEqual([[undefined, true], [true, true]])
   })
 
   it('ignores repeated Enter keydown and presses on an empty draft', async () => {
@@ -532,5 +631,283 @@ describe('Composer chat variant', () => {
     await act(async () => calls[0].resolve())
     await waitFor(() => expect(readComposerSend('host', 'p1').status).toBe('delivered'))
     expect(prompt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Composer skill completion', () => {
+  const skills = { hostID: 'host', paneID: 'p1', session: 'sealed-1' }
+  const listed: PaneSkillsResult = { skills: [
+    { name: 'review-notes', description: 'Synthetic notes skill.' },
+    { name: 'code-review', description: 'Synthetic review skill.' },
+    { name: 'user-alpha' },
+  ] }
+  const optionNames = () => screen.queryAllByRole('option').map((option) => option.querySelector('code')?.textContent)
+  const chatBox = () => screen.getByRole('textbox', { name: '对话输入内容' })
+
+  it('lists matching skills under a leading slash, moves with arrows, and fills with Enter or Tab instead of sending', async () => {
+    const prompt = mockPrompt()
+    const fetchSkills = vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    expect(box).toHaveAttribute('aria-autocomplete', 'list')
+    fireEvent.change(box, { target: { value: '/' } })
+    const list = await screen.findByRole('listbox', { name: 'skill 补全' })
+    expect(fetchSkills).toHaveBeenCalledWith('host', 'p1', 'sealed-1')
+    expect(optionNames()).toEqual(['/review-notes', '/code-review', '/user-alpha'])
+    expect(within(list).getAllByRole('option')[1]).toHaveTextContent('Synthetic review skill.')
+
+    fireEvent.change(box, { target: { value: '/rev' } })
+    expect(optionNames()).toEqual(['/review-notes', '/code-review'])
+    const options = screen.getAllByRole('option')
+    expect(box).toHaveAttribute('aria-controls', list.id)
+    expect(box).toHaveAttribute('aria-activedescendant', options[0].id)
+    expect(fireEvent.keyDown(box, { key: 'ArrowDown' })).toBe(false)
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    fireEvent.keyDown(box, { key: 'ArrowUp' })
+    expect(box).toHaveAttribute('aria-activedescendant', options[1].id)
+
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
+    expect(box).toHaveValue('/code-review ')
+    expect(readComposerDraft('host', 'p1')).toBe('/code-review ')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    fireEvent.change(box, { target: { value: '/us' } })
+    expect(optionNames()).toEqual(['/user-alpha'])
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(false)
+    expect(box).toHaveValue('/user-alpha ')
+    expect(prompt).not.toHaveBeenCalled()
+
+    // 补全之后 Enter 恢复发送；30 秒内重新打开用的是同一份列表。
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '/user-alpha ', submit: true })
+    expect(fetchSkills).toHaveBeenCalledTimes(1)
+  })
+
+  it('completes a /segment mid-sentence, keeps the rest of the draft, and leaves paths and URLs alone', async () => {
+    const prompt = mockPrompt()
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [
+      ...listed.skills,
+      { name: 'manual-beta', manual: true },
+      { name: 'project-docs' },
+      { name: 'example-plugin:docs-lint' },
+    ] })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox() as HTMLTextAreaElement
+    box.focus()
+    // 句中只按前缀匹配：开头的 /re 还会列出包含 re 的 code-review，句中不列。
+    fireEvent.change(box, { target: { value: '请按 /re' } })
+    await screen.findByRole('listbox')
+    expect(optionNames()).toEqual(['/review-notes'])
+    // 只靠包含才对上的 project-docs 句中不列，插件冒号后面的前缀照样算。
+    fireEvent.change(box, { target: { value: '看下 /docs' } })
+    expect(optionNames()).toEqual(['/example-plugin:docs-lint'])
+    fireEvent.change(box, { target: { value: '/docs' } })
+    expect(optionNames()).toEqual(['/example-plugin:docs-lint', '/project-docs'])
+    fireEvent.change(box, { target: { value: '请按 /view' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    fireEvent.change(box, { target: { value: '/view' } })
+    expect(optionNames()).toEqual(['/review-notes', '/code-review'])
+    fireEvent.change(box, { target: { value: '请按 /re' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
+    // 前面已经有空格，不再补。
+    expect(box).toHaveValue('请按 /review-notes ')
+    expect(box.selectionStart).toBe(17)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 光标挪回句中再打：只换这一段，前后已有空格就都不再补，光标落在原有的空格后面。
+    fireEvent.change(box, { target: { value: '请按 /co 的要求' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    box.setSelectionRange(6, 6)
+    fireEvent.focus(box)
+    expect(optionNames()).toEqual(['/code-review'])
+    fireEvent.keyDown(box, { key: 'Tab' })
+    expect(box).toHaveValue('请按 /code-review 的要求')
+    expect(box.selectionStart).toBe('请按 /code-review '.length)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 紧贴中文也弹，只能手动调用的照样列出；填入时前面补空格，Claude Code 才认得出是用户打的。
+    fireEvent.change(box, { target: { value: '请按/man' } })
+    expect(screen.getByRole('option')).toHaveTextContent('手动调用')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(box).toHaveValue('请按 /manual-beta ')
+    expect(box.selectionStart).toBe('请按 /manual-beta '.length)
+
+    for (const text of ['看下 /tmp/a', '看下 ./x', '看下 ~/x', '打开 http://example.test', 'a/b']) {
+      fireEvent.change(box, { target: { value: text } })
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    }
+    expect(prompt).not.toHaveBeenCalled()
+
+    // Esc 收起后 Enter 照常发送，句中的 /前缀原样发出。
+    fireEvent.change(box, { target: { value: '帮我看一下 /re' } })
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '帮我看一下 /re', submit: true })
+  })
+
+  it('takes Escape for itself so the run is not interrupted, then lets the next one through', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    const seen: boolean[] = []
+    const watch = (event: KeyboardEvent) => { if (event.key === 'Escape') seen.push(event.defaultPrevented) }
+    window.addEventListener('keydown', watch)
+    try {
+      render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+      const box = chatBox()
+      fireEvent.change(box, { target: { value: '/rev' } })
+      await screen.findByRole('listbox')
+      fireEvent.keyDown(box, { key: 'Escape' })
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+      fireEvent.keyDown(box, { key: 'Escape' })
+      expect(seen).toEqual([true, false])
+      // 收起后接着输入会重新打开。
+      fireEvent.change(box, { target: { value: '/re' } })
+      expect(screen.getByRole('listbox')).toBeInTheDocument()
+    } finally {
+      window.removeEventListener('keydown', watch)
+    }
+  })
+
+  it('stays closed during IME composition and opens once it ends', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.compositionStart(box)
+    fireEvent.change(box, { target: { value: '/rev' } })
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(box).toHaveValue('/rev')
+    fireEvent.compositionEnd(box)
+    expect(await screen.findByRole('listbox')).toBeInTheDocument()
+  })
+
+  it('keeps focus in the input when an option is tapped, and closes while the input is not focused', async () => {
+    const prompt = mockPrompt()
+    vi.spyOn(api, 'paneSkills').mockResolvedValue(listed)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" compact skills={skills}/>)
+    const box = chatBox()
+    box.focus()
+    fireEvent.change(box, { target: { value: '/' } })
+    await screen.findByRole('listbox')
+    fireEvent.blur(box)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    fireEvent.focus(box)
+    const option = screen.getAllByRole('option')[2]
+    // 按下不夺焦：手机矮屏下输入框失焦会被整个隐藏。拦 pointerdown 会让触屏 WebKit 不再派发 click。
+    expect(fireEvent.pointerDown(option)).toBe(true)
+    expect(fireEvent.mouseDown(option)).toBe(false)
+    fireEvent.click(option)
+    expect(box).toHaveValue('/user-alpha ')
+    expect(box).toHaveFocus()
+    expect(prompt).not.toHaveBeenCalled()
+  })
+
+  it('says why nothing is listed and leaves Enter to send', async () => {
+    const prompt = mockPrompt()
+    let resolve!: (result: PaneSkillsResult) => void
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+      .mockReturnValueOnce(new Promise((done) => { resolve = done }))
+      .mockResolvedValueOnce({ skills: [] })
+      .mockRejectedValueOnce(new Error('network down'))
+    const { rerender } = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: '' }}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/' } })
+    expect(screen.getByText('对上会话记录后才能列出 skill，可先发出第一条消息或选择会话记录。')).toBeInTheDocument()
+    expect(fetchSkills).not.toHaveBeenCalled()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    expect(await screen.findByText('正在读取 skill 列表…')).toBeInTheDocument()
+    await act(async () => resolve({ skills: [], reason: 'unsupported_transport' }))
+    expect(screen.getByText('当前接入方式读不到 skill 列表，可打开终端输入 / 查看。')).toBeInTheDocument()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+
+    // 没有可选项时 Enter 照常发送，内置命令不受影响。
+    fireEvent.change(box, { target: { value: '/compact' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(sent(prompt)[0]).toMatchObject({ text: '/compact' })
+    await waitFor(() => expect(box).toHaveValue(''))
+
+    // 每次打开都重读：先是还没写清单，再是读取失败。
+    fireEvent.change(box, { target: { value: '/' } })
+    expect(await screen.findByText('发出第一条消息后才能列出 skill')).toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.change(box, { target: { value: '/a' } })
+    expect(await screen.findByText('读取 skill 列表失败：network down')).toBeInTheDocument()
+    expect(fetchSkills).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows nothing mid-sentence until a skill matches, then keeps the incomplete-list note', async () => {
+    let resolve!: (result: PaneSkillsResult) => void
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+      .mockReturnValueOnce(new Promise((done) => { resolve = done }))
+      .mockRejectedValueOnce(new Error('network down'))
+    const { rerender } = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: '' }}/>)
+    const box = chatBox()
+    // 未对上会话记录、正在读取、读取失败的说明行只在开头显示，句中打路径时不挡视线。
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    fireEvent.change(box, { target: { value: '/re' } })
+    expect(screen.getByText('对上会话记录后才能列出 skill，可先发出第一条消息或选择会话记录。')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    await waitFor(() => expect(fetchSkills).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('.skill-completion')).toBeNull()
+    await act(async () => resolve({ ...listed, stale: true }))
+    expect(optionNames()).toEqual(['/review-notes'])
+    expect(screen.getByText('列表可能不全')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '看下 /tmp' } })
+    expect(document.querySelector('.skill-completion')).toBeNull()
+
+    rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={{ ...skills, session: 'sealed-2' }}/>)
+    fireEvent.change(box, { target: { value: '看下 /re' } })
+    await waitFor(() => expect(fetchSkills).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(document.querySelector('.skill-completion')).toBeNull()
+  })
+
+  it('hides when a full list has no match, and flags a list that may be incomplete', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ ...listed, stale: true })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/rev' } })
+    await screen.findByRole('listbox')
+    expect(screen.getByText('列表可能不全')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '/compact' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.queryByText('列表可能不全')).not.toBeInTheDocument()
+  })
+
+  it('labels skills filled in from the skills directories as manual-only, and fills them the same way', async () => {
+    vi.spyOn(api, 'paneSkills').mockResolvedValue({ skills: [...listed.skills, { name: 'manual-beta', manual: true }] })
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" skills={skills}/>)
+    const box = chatBox()
+    fireEvent.change(box, { target: { value: '/' } })
+    await screen.findByRole('listbox')
+    const options = screen.getAllByRole('option')
+    expect(options.map((option) => option.textContent?.includes('手动调用'))).toEqual([false, false, false, true])
+    expect(document.querySelector('.skill-completion-note')).toBeNull()
+    fireEvent.change(box, { target: { value: '/man' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(box).toHaveValue('/manual-beta ')
+  })
+
+  it('does nothing without a skill target', async () => {
+    const prompt = mockPrompt()
+    const fetchSkills = vi.spyOn(api, 'paneSkills')
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat"/>)
+    const box = chatBox()
+    expect(box).not.toHaveAttribute('aria-autocomplete')
+    fireEvent.change(box, { target: { value: '/rev' } })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
+    expect(fetchSkills).not.toHaveBeenCalled()
   })
 })

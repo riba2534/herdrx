@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { api } from '../api'
-import type { WorkbenchClient } from '../workbench'
+import { APIError, api } from '../api'
+import { notSent } from '../composerDrafts'
+import { createClientID, type WorkbenchClient } from '../workbench'
 import type { ConsoleMode } from './claudeScreen'
 import { errorText } from './errorText'
 
@@ -8,10 +9,11 @@ import { errorText } from './errorText'
 export const MODE_CHANGE_TIMEOUT_MS = 3000
 
 /**
- * 控制台对 Claude 的两个按键：中断（Esc）与切换模式（Shift+Tab）。都走 Herdr 的按键接口，
- * 每次只按一下；送达不确定或没看到变化时只报错，不重发——用户看过终端后自己决定。
- * 按键前先读一次屏：弹着对话框时 Esc 会取消它，Shift+Tab 会按下计划批准框里的
- * 「shift+tab to approve with this feedback」；有对话框或读不到画面都不按。
+ * 控制台对 Claude 的三个按键：中断（Esc）、切换模式（Shift+Tab）与立即发送（Ctrl+Enter）。每次只按一下；
+ * 送达不确定或没看到变化时只报错，不重发——用户看过终端后自己决定。
+ * 前两个走 Herdr 的按键接口，按键前先读一次屏：弹着对话框时 Esc 会取消它，Shift+Tab 会按下计划批准框里的
+ * 「shift+tab to approve with this feedback」；有对话框（认不出但画面像也算）或读不到画面都不按。
+ * 立即发送走服务端带防护的发送（同样读屏，另查电脑上的草稿），不带正文，只把排队的消息发出去。
  */
 export function useConsoleControls({ client, hostID, paneID, mode }: { client: WorkbenchClient; hostID: string; paneID: string; mode: ConsoleMode | null }) {
   // 切换模式时等着的回调：模式行一变就调用。
@@ -21,11 +23,12 @@ export function useConsoleControls({ client, hostID, paneID, mode }: { client: W
   const press = useCallback(async (key: string, label: string) => {
     let dialog: unknown
     try {
-      dialog = (await api.paneDialog(hostID, paneID)).dialog
+      const screen = await api.paneDialog(hostID, paneID)
+      dialog = screen.dialog || screen.looks_like_dialog
     } catch {
-      throw new Error(`读不到终端画面，没有按 ${label}。请稍后再试，或到 Shell 模式操作`)
+      throw new Error(`读不到终端画面，没有按 ${label}。请稍后再试，或到终端里操作`)
     }
-    if (dialog) throw new Error(`终端正弹着对话框，没有按 ${label}。请先在卡片或 Shell 模式里处理对话框`)
+    if (dialog) throw new Error(`终端正弹着对话框，没有按 ${label}。请先在卡片或终端里处理对话框`)
     try {
       await client.call('pane.send_keys', { pane_id: paneID, keys: [key] })
     } catch (error) {
@@ -51,5 +54,18 @@ export function useConsoleControls({ client, hostID, paneID, mode }: { client: W
     }
   }, [press])
 
-  return { interrupt, cycleMode }
+  const sendNow = useCallback(async () => {
+    try {
+      await api.panePrompt(hostID, paneID, { text: '', submit: true, now: true, client_msg_id: createClientID() })
+    } catch (error) {
+      if (error instanceof APIError && error.code === 'pane_dialog') throw new Error('终端正弹着对话框，没有按 Ctrl+Enter。请先在卡片或终端里处理对话框')
+      if (error instanceof APIError && error.code === 'pane_draft') throw new Error('电脑上的输入框里有未发送的内容，没有按 Ctrl+Enter，免得把它一起发出去。请到终端里处理')
+      if (error instanceof APIError && notSent(error)) throw error
+      // delivery_unknown 的原文说的是正文，这里没有正文。
+      const detail = error instanceof APIError && error.code === 'delivery_unknown' ? '' : `（${errorText(error, '没有收到回应')}）`
+      throw new Error(`没有确认 Ctrl+Enter 已送达${detail}，不会自动重发。请查看终端后再决定`)
+    }
+  }, [hostID, paneID])
+
+  return { interrupt, cycleMode, sendNow }
 }

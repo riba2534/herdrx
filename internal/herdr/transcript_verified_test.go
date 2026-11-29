@@ -89,6 +89,39 @@ func TestTranscriptEvidenceWithoutMatchKeepsCandidateFlow(t *testing.T) {
 	}
 }
 
+// Herdr 报了会话 id、Agent 还没写第一条记录：照样只列候选，另标 session_pending；写下后按证据认领。
+func TestTranscriptEvidenceNotYetWrittenIsPending(t *testing.T) {
+	home, files, codec, cwd := verifiedFixture(t)
+	pending := &AgentSession{Source: "herdr:claude", Agent: "claude", Kind: "id", Value: "sess-new"}
+	page := readTranscript(context.Background(), files, codec, verifiedScope(cwd, pending), TranscriptRequest{})
+	mustCandidates(t, page, 2)
+	if page.Reason != ChatReasonSessionPending || page.Binding != "" || page.Session != "" {
+		t.Fatalf("pending page = %+v", page)
+	}
+	// 这个 cwd 一份候选都没有时同样是 pending，而不是 no_session_candidates。
+	empty := readTranscript(context.Background(), files, codec, verifiedScope("/srv/fresh", pending), TranscriptRequest{})
+	if !empty.Supported || len(empty.Candidates) != 0 || empty.Reason != ChatReasonSessionPending {
+		t.Fatalf("pending without candidates = %+v", empty)
+	}
+
+	for name, evidence := range map[string]*AgentSession{
+		"third-party source": {Source: "custom:claude", Agent: "claude", Kind: "id", Value: "sess-new"},
+		"empty id":           {Source: "herdr:claude", Agent: "claude", Kind: "id"},
+		"path":               {Source: "herdr:claude", Agent: "claude", Kind: "path", Value: claudeSessionPath(home, cwd, "sess-new")},
+	} {
+		page := readTranscript(context.Background(), files, codec, verifiedScope(cwd, evidence), TranscriptRequest{})
+		if page.Reason != "" {
+			t.Fatalf("%s: reason = %q", name, page.Reason)
+		}
+	}
+
+	writeLines(t, claudeSessionPath(home, cwd, "sess-new"), []string{claudeUser("u-9", cwd, "第一条消息")})
+	bound := readTranscript(context.Background(), files, codec, verifiedScope(cwd, pending), TranscriptRequest{})
+	if bound.Binding != ChatBindingVerified || bound.SessionID != "sess-new" || bound.Reason != "" || len(bound.Messages) != 1 {
+		t.Fatalf("first record not claimed: %+v", bound)
+	}
+}
+
 // 用户显式选择的会话仍然是 selected，即使 Herdr 的证据恰好指向同一份文件。
 func TestTranscriptExplicitSelectionStaysSelected(t *testing.T) {
 	_, files, codec, cwd := verifiedFixture(t)

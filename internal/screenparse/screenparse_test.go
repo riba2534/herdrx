@@ -285,6 +285,33 @@ func TestHasDraft(t *testing.T) {
 	}
 }
 
+// 输入框画出来才算 Claude 能收消息：启动中的 Shell 回显、对话框、只有一条横线都不算。
+func TestHasInputBox(t *testing.T) {
+	cases := []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{"empty box", inputBox("❯ "), true},
+		{"draft", inputBox("❯ fix the login bug"), true},
+		{"bash mode", inputBox("! ls -la"), true},
+		{"legacy prompt", inputBox("> hello"), true},
+		{"starting", screen("% claude --session-id 2f1c4b8e-0000-4000-8000-000000000000", ""), false},
+		{"trust", trustPrompt, false},
+		{"permission", permissionPrompt, false},
+		{"question", askQuestion, false},
+		{"one rule", screen(rule, "❯ hello"), false},
+		{"not a prompt row", inputBox("  Esc to cancel"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HasInputBox(tc.screen); got != tc.want {
+				t.Fatalf("HasInputBox=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlainStripsEscapes(t *testing.T) {
 	got := Plain("\x1b]0;title\x07\x1b[1;31mred\x1b[0m\x1b7 x\r")
 	if got != "red x" {
@@ -342,6 +369,38 @@ func TestParseDialogJoinsWrappedLines(t *testing.T) {
 	}
 }
 
+// 按词折行只接缩进相同的下一行：下一行的第一个词接在上一行后面放不下，但缩进变了，就是另一段文字。
+// 权限框里的命令行下面紧跟着缩进更浅的说明不接；选项说明下面缩进不够深的行不归这个选项，认不出就不出卡片。
+func TestParseDialogDoesNotJoinLinesWithAnotherIndent(t *testing.T) {
+	wide := strings.Repeat("─", 60)
+	command := "   git push --force-with-lease origin"
+	note := " Synchronization-of-the-remote is required"
+	if cells(command) >= 60-12 || cells(command)+1+len("Synchronization-of-the-remote") <= 60-2 {
+		t.Fatal("the command line must end where the next word would not fit")
+	}
+	permission := ParseDialog(screen(wide, " Bash command", command, note, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No"))
+	if permission == nil || !reflect.DeepEqual(permission.Lines, []string{"Bash command", strings.TrimSpace(command), strings.TrimSpace(note)}) {
+		t.Fatalf("permission=%+v", permission)
+	}
+	// 缩进相同时照常接回一行。
+	joined := ParseDialog(screen(wide, " Bash command", command, "  "+note, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No"))
+	if joined == nil || !reflect.DeepEqual(joined.Lines, []string{"Bash command", strings.TrimSpace(command) + " " + strings.TrimSpace(note)}) {
+		t.Fatalf("joined=%+v", joined)
+	}
+
+	description := "      Deploys the branch to the staging cluster"
+	options := func(next string) string {
+		return screen(wide, " Where should it go?", "", " ❯ 1. Staging", description, next, "   2. Production", "", " Esc to cancel")
+	}
+	if dialog := ParseDialog(options("   Rollbacks-are-manual afterwards")); dialog != nil || !LooksLikeDialog(options("   Rollbacks-are-manual afterwards")) {
+		t.Fatalf("a line at the number column was taken as the description: %+v", dialog)
+	}
+	dialog := ParseDialog(options("      Rollbacks-are-manual afterwards"))
+	if dialog == nil || dialog.Options[0].Description != "Deploys the branch to the staging cluster Rollbacks-are-manual afterwards" {
+		t.Fatalf("dialog=%+v", dialog)
+	}
+}
+
 // 助手回复里的编号列表在对话框正上方（没有顶边）：选项只收紧挨页脚的那一组，说明不越过回复标记。
 func TestParseDialogDoesNotPullAgentListsIntoTheDialog(t *testing.T) {
 	for name, text := range map[string]string{
@@ -362,6 +421,23 @@ func TestParseDialogDoesNotPullAgentListsIntoTheDialog(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 自由填写项的编号只给标签还是占位文字的那一项：没有说明的真实选项、打过字的自由项都不标，
+// 卡片不会把选它们当成填字。
+func TestFreeIndexNeedsThePlaceholderLabel(t *testing.T) {
+	if dialog := ParseDialog(askQuestion); dialog == nil || dialog.FreeIndex != 3 || dialog.ChatIndex != 4 {
+		t.Fatalf("placeholder: %+v", dialog)
+	}
+	for name, text := range map[string]string{
+		"undescribed option": strings.NewReplacer("     Bright background for daytime\r\n", "", "     Low-glare background\r\n", "", "  3. Type something.", "  3. System").Replace(askQuestion),
+		"typed":              strings.Replace(askQuestion, "  3. Type something.", "  3. Solarized", 1),
+	} {
+		dialog := ParseDialog(text)
+		if dialog == nil || dialog.Kind != KindQuestion || dialog.FreeIndex != 0 || dialog.ChatIndex != 4 {
+			t.Fatalf("%s: %+v", name, dialog)
+		}
 	}
 }
 

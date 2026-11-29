@@ -3,7 +3,9 @@
 //
 // Herdr owns the agent lifecycle. "done" in Herdr already means "finished and
 // not yet looked at in Herdr"; the Web marker additionally hides a round the
-// user has opened in the Web client. Every state change takes a new value from
+// user has opened in the Web client. Herdr reports idle when the pane it has
+// focused finishes, so the server passes a round it saw end that way as done
+// too; any other idle counts as seen. Every state change takes a new value from
 // Herdr's instance-wide state_change_seq, so a round is seen only when the
 // marker equals the pane's current value. The counter restarts at 0 when
 // Herdr restarts and pane IDs repeat, so a marker above the current value is a

@@ -175,7 +175,10 @@ func TestScreenReadIgnoresAnotherWindowsCancellation(t *testing.T) {
 	go func() { _, _, err := a.readScreen(firstCtx, "h", endpoint, "p", 200, time.Time{}); firstDone <- err }()
 	<-started
 	secondDone := make(chan string, 1)
-	go func() { text, _, _ := a.readScreen(context.Background(), "h", endpoint, "p", 200, time.Time{}); secondDone <- text }()
+	go func() {
+		text, _, _ := a.readScreen(context.Background(), "h", endpoint, "p", 200, time.Time{})
+		secondDone <- text
+	}()
 	time.Sleep(20 * time.Millisecond)
 	cancelFirst()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
@@ -252,6 +255,9 @@ type screenTestPool struct{ endpoint *screenTestEndpoint }
 
 func (p screenTestPool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
+}
+func (p screenTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
 }
 func (screenTestPool) CloseHost(string) {}
 func (screenTestPool) Close()           {}

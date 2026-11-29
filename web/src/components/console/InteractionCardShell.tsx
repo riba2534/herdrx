@@ -1,6 +1,7 @@
 // Adapted from Cindy (https://github.com/makecindy/cindy, Apache-2.0) apps/desktop/src/renderer/components/interaction-portal/InteractionPromptCardShell.tsx@19dad9c225
 import type { ReactNode } from 'react'
 import { Minus, Plus } from 'lucide-react'
+import { ScrollArea } from '../ScrollArea'
 
 /**
  * 顶替输入框的交互卡片外壳：只管卡片框、收起成 44px 的条和展开。题目、作答和状态由各卡片自己管。
@@ -30,7 +31,7 @@ export function InteractionCardShell({ label, collapsed, onCollapsedChange, barT
       <div className="console-card-head-main">{header}</div>
       <button type="button" className="console-icon-button" aria-label="收起卡片" data-tooltip="收起成一条，只影响这台设备" onClick={() => onCollapsedChange(true)}><Minus size={16} aria-hidden="true"/></button>
     </header>
-    {children !== undefined && <div className="console-card-scroll">{children}</div>}
+    {children !== undefined && <ScrollArea className="console-card-scroll">{children}</ScrollArea>}
     {pinned && <div className="console-card-pinned">{pinned}</div>}
     {footer}
   </section>

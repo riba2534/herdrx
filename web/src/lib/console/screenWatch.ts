@@ -6,12 +6,12 @@ import type { ScreenError, WorkbenchClient } from '../workbench'
 // 画面视图（ScreenView）直接调用 client.watchScreen，不经过这里：调用方要保证同一时刻
 // 同一 pane 不同时挂着 ScreenView 和控制台订阅（Web UI 模式里 Claude pane 只显示对话视图）。
 
-/** 控制台只关心屏幕底部：spinner、模式行和最近的正文。 */
+/** 控制台只关心屏幕底部：spinner、模式行、排队的消息和最近的正文。 */
 export const CONSOLE_SCREEN_LINES = 60
 
 export type ScreenListener = {
-  /** 当前屏幕的纯文本行（已去掉 ANSI）。 */
-  onLines: (lines: readonly string[]) => void
+  /** 当前屏幕的纯文本行（已去掉 ANSI），以及同一屏的 ANSI 原文，行号一一对应。 */
+  onLines: (lines: readonly string[], raw: readonly string[]) => void
   onError: (error: ScreenError) => void
 }
 
@@ -19,6 +19,7 @@ type SharedWatch = {
   listeners: Set<ScreenListener>
   /** 已去掉 ANSI 的当前画面；还没收到第一帧时为 null。 */
   lines: string[] | null
+  raw: string[]
   stop: () => void
   offEpoch: () => void
 }
@@ -32,7 +33,8 @@ function start(client: WorkbenchClient, paneID: string, entry: SharedWatch) {
       const plain = { ...frame, lines: frame.lines?.map(plainScreenLine), set: frame.set?.map(([index, line]): [number, string] => [index, plainScreenLine(line)]) }
       const lines = applyScreenFrame(entry.lines || [], plain)
       entry.lines = lines
-      for (const listener of entry.listeners) listener.onLines(lines)
+      entry.raw = applyScreenFrame(entry.raw, frame)
+      for (const listener of entry.listeners) listener.onLines(lines, entry.raw)
     },
     onError: (error) => {
       for (const listener of entry.listeners) listener.onError(error)
@@ -49,7 +51,7 @@ export function watchPaneScreen(client: WorkbenchClient, paneID: string, listene
   }
   let entry = panes.get(paneID)
   if (!entry) {
-    const created: SharedWatch = { listeners: new Set(), lines: null, stop: () => {}, offEpoch: () => {} }
+    const created: SharedWatch = { listeners: new Set(), lines: null, raw: [], stop: () => {}, offEpoch: () => {} }
     start(client, paneID, created)
     // 每条新连接（server_info）都要重新登记 watch；旧连接上的 watch 已随连接结束。
     created.offEpoch = client.onEpoch(() => {
@@ -61,7 +63,7 @@ export function watchPaneScreen(client: WorkbenchClient, paneID: string, listene
   }
   const shared = entry
   shared.listeners.add(listener)
-  if (shared.lines) listener.onLines(shared.lines)
+  if (shared.lines) listener.onLines(shared.lines, shared.raw)
   return () => {
     if (!shared.listeners.delete(listener) || shared.listeners.size > 0) return
     shared.stop()

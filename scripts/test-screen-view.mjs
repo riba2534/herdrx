@@ -1,20 +1,24 @@
 #!/usr/bin/env node
-// Isolated browser regression for the pane screen view (画面视图). A fake
-// workbench WebSocket answers `screen.watch` with rendered ANSI lines the way
-// the Go server does (full frame, then drop/set deltas tagged with a watch
-// generation); it never connects to a real Herdr host, pane or PTY.
+// Isolated browser regression for a pane shown as its screen (画面视图) in both
+// workbench modes: a Claude session of the Web UI shown as its screen, and a
+// Web Shell pane switched to the screen view. A fake workbench WebSocket answers
+// `screen.watch` with rendered ANSI lines the way the Go server does (full
+// frame, then drop/set deltas tagged with a watch generation); it never
+// connects to a real Herdr host, pane or PTY.
 //
 // Pins: the view is reachable on phones and desktops, reflows long lines to
 // the window width without horizontal scrolling, keeps the remote size alone
-// (no control/resize messages), sends input through the local composer only,
-// drops frames of a replaced watch generation, and stops watching on exit.
+// (no control/resize messages), sends input through its command input (Web UI)
+// or the local-only composer (Web Shell) only, shows its live state in the
+// Shell header, drops frames of a replaced watch generation, and stops
+// watching on exit.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { servePanePrompt, enterShellMode } from './browser-controls.mjs'
+import { enterShellMode, servePanePrompt } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_SCREEN_ARTIFACTS
@@ -54,9 +58,9 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}`
 
-async function fixture(browser, options) {
+async function fixture(browser, options, mode) {
   const context = await browser.newContext(options)
-  await enterShellMode(context)
+  if (mode.shell) await enterShellMode(context)
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
   const messages = [], errors = []
@@ -119,13 +123,18 @@ async function fixture(browser, options) {
       }
     })
   })
-  await page.goto(base + '/h/screen-test')
-  await expect(page.locator('.xterm-rows').first()).toContainText('Screen terminal')
+  if (mode.shell) {
+    await page.goto(base + '/h/screen-test')
+    await expect(page.locator('.xterm-rows').first()).toContainText('Screen terminal')
+  } else {
+    await page.goto(base + '/h/screen-test?pane=p1')
+    await expect(page.locator('.session-header')).toContainText('构建')
+  }
   return { context, page, messages, errors, prompts }
 }
 
-async function withFixture(browser, options, body) {
-  const f = await fixture(browser, options)
+async function withFixture(browser, options, mode, body) {
+  const f = await fixture(browser, options, mode)
   try { return await body(f) } finally { await f.context.close() }
 }
 
@@ -137,6 +146,47 @@ async function screenshot(page, name) {
 
 const ofType = (messages, type) => messages.filter((item) => item.t === type)
 const sizing = (messages) => messages.filter((item) => item.t === 'terminal.control.acquire' || item.t === 'terminal.resize_v2')
+
+async function showScreen(page) {
+  await page.getByRole('button', { name: '会话操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '显示为画面' }).click()
+}
+
+// 两种模式进画面视图、发命令、切回终端的入口不同，画面本身的断言共用。
+const commandInput = (page) => page.getByRole('region', { name: '命令输入' })
+const screenRegion = (page) => page.getByRole('region', { name: '画面视图' })
+const UI = {
+  label: 'ui',
+  shell: false,
+  // 会话菜单把 Claude 会话显示为画面，手机和电脑是同一个入口。
+  enterPhone: showScreen,
+  enterDesktop: showScreen,
+  // 画面下方的命令输入只能整段发送。
+  input: (page) => commandInput(page).getByRole('textbox', { name: '发送到终端的命令' }),
+  send: (page) => commandInput(page).getByRole('button', { name: '发送', exact: true }),
+  // 画面工具挂在会话标题栏里。
+  wrap: (page) => page.locator('.session-header').getByRole('button', { name: '自动折行' }),
+  exit: (page) => commandInput(page).getByRole('button', { name: '打开终端' }),
+}
+const SHELL = {
+  label: 'shell',
+  shell: true,
+  // 手机从快捷切换进入，电脑从终端工具栏进入。
+  async enterPhone(page) {
+    await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
+    await page.getByRole('button', { name: /切换到画面视图/ }).click()
+  },
+  async enterDesktop(page) {
+    await page.getByRole('button', { name: '终端工具', exact: true }).first().click()
+    await page.getByRole('button', { name: '画面视图', exact: true }).click()
+  },
+  // 画面视图下自动出现工作台的本地输入框，没有直接输入终端的模式。
+  input: (page) => page.getByRole('textbox', { name: '本地输入内容' }),
+  send: (page) => page.getByRole('button', { name: '发送', exact: true }),
+  // pane 里的画面视图自己画一行标题：实时状态、画面工具和切回终端都在这里。
+  wrap: (page) => screenRegion(page).getByRole('button', { name: '自动折行' }),
+  exit: (page) => screenRegion(page).getByRole('button', { name: '显示终端' }),
+}
 
 async function logGeometry(page) {
   return page.evaluate(() => {
@@ -160,77 +210,88 @@ try {
   for (const name of engines) {
     const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: true, args: name === 'chromium' ? launchArgs : [] })
     try {
-      // 手机：从切换面板进入画面视图，长行按手机宽度折行、文字可读，输入走本地输入框。
-      await withFixture(browser, { ...(name === 'firefox' ? { ...mobile, isMobile: false } : mobile) }, async (phone) => {
-        await phone.page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
-        await phone.page.getByRole('button', { name: /切换到画面视图/ }).click()
-        const view = phone.page.getByRole('region', { name: '画面视图' })
-        await expect(view.getByRole('log', { name: 'Pane 画面' })).toContainText('构建完成')
-        assert.equal(ofType(phone.messages, 'screen.watch').at(-1).lines, 200)
-        await expect(view.getByText(/画面 · 实时/)).toBeAttached()
-        const wrapped = await logGeometry(phone.page)
-        assert.ok(wrapped.scrollWidth <= wrapped.clientWidth + 1, `${name}: wrapped screen scrolls horizontally ${JSON.stringify(wrapped)}`)
-        assert.ok(wrapped.fontSize >= 12, `${name}: screen text is not readable on a phone (${wrapped.fontSize}px)`)
-        assert.ok(wrapped.longLineHeight > wrapped.lineHeight * 2, `${name}: the long line did not reflow ${JSON.stringify(wrapped)}`)
-        assert.ok(wrapped.page.scroll <= wrapped.page.client + 1, `${name}: page overflows horizontally`)
-        await screenshot(phone.page, `${name}-mobile-screen`)
+      for (const mode of [UI, SHELL]) {
+        // 手机：Web UI 从会话菜单把 Claude 会话显示为画面，Shell 从快捷切换进入；长行按手机宽度折行、文字可读，
+        // 输入只走命令输入（Web UI）或本地输入框（Shell）。
+        await withFixture(browser, { ...(name === 'firefox' ? { ...mobile, isMobile: false } : mobile) }, mode, async (phone) => {
+          await mode.enterPhone(phone.page)
+          const view = screenRegion(phone.page)
+          await expect(view.getByRole('log', { name: 'Pane 画面' })).toContainText('构建完成')
+          assert.equal(ofType(phone.messages, 'screen.watch').at(-1).lines, 200)
+          // Shell 的画面视图在自己的标题行里标出实时状态。
+          if (mode.shell) await expect(view.getByText(/画面 · 实时/)).toBeAttached()
+          const wrapped = await logGeometry(phone.page)
+          assert.ok(wrapped.scrollWidth <= wrapped.clientWidth + 1, `${name} ${mode.label}: wrapped screen scrolls horizontally ${JSON.stringify(wrapped)}`)
+          assert.ok(wrapped.fontSize >= 12, `${name} ${mode.label}: screen text is not readable on a phone (${wrapped.fontSize}px)`)
+          assert.ok(wrapped.longLineHeight > wrapped.lineHeight * 2, `${name} ${mode.label}: the long line did not reflow ${JSON.stringify(wrapped)}`)
+          assert.ok(wrapped.page.scroll <= wrapped.page.client + 1, `${name} ${mode.label}: page overflows horizontally`)
+          await screenshot(phone.page, `${name}-${mode.label}-mobile-screen`)
 
-        // 本地输入框可见且只能本地输入；发送后回显由增量帧带回。
-        const box = phone.page.getByRole('textbox', { name: '本地输入内容' })
-        await expect(box).toBeVisible()
-        await expect(phone.page.getByRole('button', { name: /输入方式/ })).toHaveCount(0)
-        const boxRect = await box.boundingBox()
-        assert.ok(boxRect && boxRect.x <= 16 && boxRect.width > 240, `${name}: local-only composer leaves an empty mode column ${JSON.stringify(boxRect)}`)
-        await box.fill('echo 画面发送')
-        await phone.page.getByRole('button', { name: '发送', exact: true }).click()
-        await expect.poll(() => phone.prompts.length).toBe(1)
-        assert.equal(phone.prompts[0].text, 'echo 画面发送')
-        await expect(view.locator('.screen-line').filter({ hasText: 'echo 画面发送' })).toHaveCount(1)
-        await expect(view.getByText('STALE GENERATION')).toHaveCount(0)
+          // 输入框可见且只能整段发送；发送后回显由增量帧带回。
+          const box = mode.input(phone.page)
+          await expect(box).toBeVisible()
+          await expect(phone.page.getByRole('button', { name: /输入方式/ })).toHaveCount(0)
+          const boxRect = await box.boundingBox()
+          assert.ok(boxRect && boxRect.width > 240, `${name} ${mode.label}: the input is too narrow on a phone ${JSON.stringify(boxRect)}`)
+          // Shell 的本地输入框没有输入方式切换，左侧不能空出一列。
+          if (mode.shell) assert.ok(boxRect.x <= 16, `${name}: local-only composer leaves an empty mode column ${JSON.stringify(boxRect)}`)
+          await box.fill('echo 画面发送')
+          await mode.send(phone.page).click()
+          await expect.poll(() => phone.prompts.length).toBe(1)
+          assert.equal(phone.prompts[0].text, 'echo 画面发送')
+          await expect(view.locator('.screen-line').filter({ hasText: 'echo 画面发送' })).toHaveCount(1)
+          await expect(view.getByText('STALE GENERATION')).toHaveCount(0)
 
-        // 原样排版：长行保持一行，改为横向滚动。
-        await view.getByRole('button', { name: '自动折行' }).click()
-        const raw = await logGeometry(phone.page)
-        assert.ok(raw.scrollWidth > raw.clientWidth + 20, `${name}: raw layout should keep the remote line width ${JSON.stringify(raw)}`)
-        await view.getByRole('button', { name: '自动折行' }).click()
+          // 原样排版：长行保持一行，改为横向滚动。
+          const wrap = mode.wrap(phone.page)
+          await wrap.click()
+          const raw = await logGeometry(phone.page)
+          assert.ok(raw.scrollWidth > raw.clientWidth + 20, `${name} ${mode.label}: raw layout should keep the remote line width ${JSON.stringify(raw)}`)
+          await wrap.click()
 
-        assert.deepEqual(sizing(phone.messages), [], `${name}: the screen view must not take terminal size control`)
-        await view.getByRole('button', { name: '显示终端' }).click()
-        await expect(view).toHaveCount(0)
-        await expect.poll(() => ofType(phone.messages, 'screen.unwatch').length).toBe(1)
-        assert.deepEqual(phone.errors, [])
-      })
-
-      // 桌面：终端工具栏进入，本地输入框自动出现；更早内容分步加载并丢弃旧代次的帧；刷新后保持画面视图。
-      await withFixture(browser, desktop, async (desk) => {
-        await desk.page.getByRole('button', { name: '终端工具', exact: true }).first().click()
-        await desk.page.getByRole('button', { name: '画面视图', exact: true }).click()
-        const view = desk.page.getByRole('region', { name: '画面视图' })
-        await expect(view.getByRole('log', { name: 'Pane 画面' })).toContainText('step 0')
-        await expect(desk.page.getByRole('textbox', { name: '本地输入内容' })).toBeVisible()
-        await expect(desk.page.getByRole('button', { name: '直接输入终端' })).toHaveCount(0)
-        const selected = await desk.page.evaluate(() => {
-          const line = [...document.querySelectorAll('.screen-line')].find((item) => item.textContent.includes('构建完成'))
-          const range = document.createRange()
-          range.selectNodeContents(line)
-          const selection = getSelection()
-          selection.removeAllRanges()
-          selection.addRange(range)
-          return selection.toString()
+          assert.deepEqual(sizing(phone.messages), [], `${name} ${mode.label}: the screen view must not take terminal size control`)
+          // Web UI 的对话视图自己也读过画面，只数离开画面视图这一次。
+          const unwatched = ofType(phone.messages, 'screen.unwatch').length
+          await mode.exit(phone.page).click()
+          await expect(view).toHaveCount(0)
+          await expect(phone.page.locator('.xterm-rows').first()).toContainText('Screen terminal')
+          await expect.poll(() => ofType(phone.messages, 'screen.unwatch').length).toBe(unwatched + 1)
+          assert.deepEqual(phone.errors, [])
         })
-        assert.ok(selected.includes('error pnpm build'), `${name}: screen text is not selectable: ${selected}`)
 
-        await view.getByRole('button', { name: '加载更早内容（最近 500 行）' }).click()
-        await expect.poll(() => ofType(desk.messages, 'screen.watch').at(-1)?.lines).toBe(500)
-        await expect(view.locator('.screen-line')).toHaveCount(500)
-        await expect(view.getByText('STALE GENERATION')).toHaveCount(0)
-        await screenshot(desk.page, `${name}-desktop-screen`)
+        // 桌面：Web UI 从会话菜单进入，Shell 从终端工具栏进入，输入框随画面出现；更早内容分步加载并丢弃旧代次的帧；
+        // 刷新后保持画面视图。
+        await withFixture(browser, desktop, mode, async (desk) => {
+          await mode.enterDesktop(desk.page)
+          const view = screenRegion(desk.page)
+          await expect(view.getByRole('log', { name: 'Pane 画面' })).toContainText('step 0')
+          if (mode.shell) await expect(view.getByText(/画面 · 实时/)).toBeVisible()
+          await expect(mode.input(desk.page)).toBeVisible()
+          await expect(desk.page.getByRole('button', { name: '直接输入终端' })).toHaveCount(0)
+          const selected = await desk.page.evaluate(() => {
+            const line = [...document.querySelectorAll('.screen-line')].find((item) => item.textContent.includes('构建完成'))
+            const range = document.createRange()
+            range.selectNodeContents(line)
+            const selection = getSelection()
+            selection.removeAllRanges()
+            selection.addRange(range)
+            return selection.toString()
+          })
+          assert.ok(selected.includes('error pnpm build'), `${name} ${mode.label}: screen text is not selectable: ${selected}`)
 
-        await desk.page.reload()
-        await expect(desk.page.getByRole('region', { name: '画面视图' }).getByRole('log', { name: 'Pane 画面' })).toContainText('构建完成')
-        assert.deepEqual(sizing(desk.messages), [], `${name}: the screen view must not take terminal size control`)
-        assert.deepEqual(desk.errors, [])
-      })
+          await view.getByRole('button', { name: '加载更早内容（最近 500 行）' }).click()
+          await expect.poll(() => ofType(desk.messages, 'screen.watch').at(-1)?.lines).toBe(500)
+          await expect(view.locator('.screen-line')).toHaveCount(500)
+          await expect(view.getByText('STALE GENERATION')).toHaveCount(0)
+          await screenshot(desk.page, `${name}-${mode.label}-desktop-screen`)
+
+          await desk.page.reload()
+          await expect(screenRegion(desk.page).getByRole('log', { name: 'Pane 画面' })).toContainText('构建完成')
+          if (mode.shell) await expect(screenRegion(desk.page).getByText(/画面 · 实时/)).toBeVisible()
+          assert.deepEqual(sizing(desk.messages), [], `${name} ${mode.label}: the screen view must not take terminal size control`)
+          assert.deepEqual(desk.errors, [])
+        })
+      }
     } finally {
       await browser.close()
     }

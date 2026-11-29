@@ -11,6 +11,7 @@
 
 import type { ReactNode } from 'react'
 import type { ComposerSendStatus } from './composerDrafts'
+import type { SkillTarget } from './skillCompletion'
 
 /* ────────────────────────────── 图片附件 ────────────────────────────── */
 
@@ -236,4 +237,10 @@ export type ChatMediaComposerProps = {
   readSend: (hostID: string, paneID: string) => { status: ComposerSendStatus }
   /** 可选语音槽位；由调用方决定是否渲染 VoiceInput。 */
   voice?: ReactNode
+  /** 原样交给 Composer 的 skill 补全目标。 */
+  skills?: SkillTarget
+  /** 原样交给 Composer：Claude 会话里输入框空着按 Ctrl/Cmd+Enter 时调用，把已排队的消息立即发出去。 */
+  onSendQueued?: () => void
+  /** 原样交给 Composer：Claude 正在工作，只有这时 Ctrl/Cmd+Enter 才立即发送。 */
+  working?: boolean
 }

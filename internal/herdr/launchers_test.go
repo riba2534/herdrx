@@ -115,3 +115,36 @@ func TestSSHLaunchersReportsABrokenTransport(t *testing.T) {
 		t.Fatalf("result %+v err %v", result, err)
 	}
 }
+
+func TestAgentsCommandMatchesTheDaemonAllowlist(t *testing.T) {
+	spec, err := agent.ParseCommand(launchers.AgentsDaemonCommand)
+	if err != nil || spec.Internal != "agents" || len(spec.Args) != 0 {
+		t.Fatalf("allowlist: %+v %v", spec, err)
+	}
+	if _, err := agent.ParseCommand(launchers.AgentsSSHCommand); err == nil {
+		t.Fatal("daemon accepted the shell command")
+	}
+}
+
+func TestSSHAgentsPicksTheCommandAndClassifiesFailures(t *testing.T) {
+	output := "rc noise\nherdrx-agent codex\nherdrx-agent nope\n"
+	for transport, want := range map[string]string{"ssh": launchers.AgentsSSHCommand, "": launchers.AgentsSSHCommand, "tailcat": launchers.AgentsDaemonCommand} {
+		session := replied(output)
+		result, err := launcherEndpoint(transport, session).Agents(context.Background())
+		if err != nil || session.command != want {
+			t.Fatalf("%q: command %.40q err %v", transport, session.command, err)
+		}
+		if !reflect.DeepEqual(result, launchers.AgentsFound(map[string]bool{"codex": true})) {
+			t.Fatalf("%q: result %+v", transport, result)
+		}
+	}
+	// A daemon from before the probe refuses the unknown name.
+	result, err := launcherEndpoint("tailcat", refused(errors.New("ssh: command herdrx-agents failed"))).Agents(context.Background())
+	if err != nil || result.Supported || result.Reason != launchers.ReasonUnsupportedAgent || len(result.Agents) != len(launchers.KnownAgents) {
+		t.Fatalf("old daemon: %+v %v", result, err)
+	}
+	result, err = (&SSHEndpoint{host: store.Host{Transport: "ssh"}, client: failingTransport{}}).Agents(context.Background())
+	if !errors.Is(err, io.EOF) || result.Supported || result.Reason != launchers.ReasonReadFailed {
+		t.Fatalf("broken transport: %+v %v", result, err)
+	}
+}

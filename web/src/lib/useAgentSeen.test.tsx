@@ -11,10 +11,18 @@ function setVisibility(value: DocumentVisibilityState) {
   document.dispatchEvent(new Event('visibilitychange'))
 }
 
+let focused = true
+function setFocused(value: boolean) {
+  focused = value
+  window.dispatchEvent(new Event(value ? 'focus' : 'blur'))
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   visibility = 'visible'
+  focused = true
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => focused)
   vi.mocked(api.markAgentSeen).mockResolvedValue({ ok: true })
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(api.markAgentSeen).mockReset() })
@@ -59,6 +67,20 @@ describe('useAgentSeen', () => {
     expect(api.markAgentSeen).toHaveBeenCalledWith('h1', 'p1', 2)
   })
 
+  it('waits while the window is unfocused and marks once it regains focus', async () => {
+    focused = false
+    renderHook(() => useAgentSeen('h1', ['p1'], [{ pane_id: 'p1', state_change_seq: 2 }]))
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(api.markAgentSeen).not.toHaveBeenCalled()
+    await act(async () => { setFocused(true) })
+    await act(async () => { vi.advanceTimersByTime(500); setFocused(false) })
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(api.markAgentSeen).not.toHaveBeenCalled()
+    await act(async () => { setFocused(true) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledWith('h1', 'p1', 2)
+  })
+
   it('cancels a pending mark when the page is hidden or the hook unmounts', async () => {
     const { unmount } = renderHook(() => useAgentSeen('h1', ['p1'], [{ pane_id: 'p1', state_change_seq: 2 }]))
     await act(async () => { vi.advanceTimersByTime(500); setVisibility('hidden') })
@@ -77,6 +99,36 @@ describe('useAgentSeen', () => {
     await act(async () => { setVisibility('visible') })
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(api.markAgentSeen).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells the page about each round as it is marked', async () => {
+    const onSeen = vi.fn()
+    const { rerender } = renderHook<void, Props>(({ panes, agents }: Props) => useAgentSeen('h1', panes, agents, onSeen), {
+      initialProps: { panes: ['p1'], agents: [{ pane_id: 'p1', state_change_seq: 4 }] },
+    })
+    await act(async () => { vi.advanceTimersByTime(999) })
+    expect(onSeen).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    expect(onSeen).toHaveBeenCalledWith('p1', 4)
+    rerender({ panes: ['p1'], agents: [{ pane_id: 'p1', state_change_seq: 4 }] })
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(onSeen).toHaveBeenCalledTimes(1)
+  })
+
+  it('says once when a batch of marks is saved, and not when every mark failed', async () => {
+    const onSaved = vi.fn()
+    const { rerender } = renderHook<void, Props>(({ panes, agents }: Props) => useAgentSeen('h1', panes, agents, undefined, onSaved), {
+      initialProps: { panes: ['p1', 'p2'], agents: [{ pane_id: 'p1', state_change_seq: 4 }, { pane_id: 'p2', state_change_seq: 9 }] },
+    })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledTimes(2)
+    expect(onSaved).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.markAgentSeen).mockRejectedValue(new Error('offline'))
+    rerender({ panes: ['p1', 'p2'], agents: [{ pane_id: 'p1', state_change_seq: 5 }, { pane_id: 'p2', state_change_seq: 9 }] })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(api.markAgentSeen).toHaveBeenCalledTimes(3)
+    expect(onSaved).toHaveBeenCalledTimes(1)
   })
 
   it('does nothing without an on-screen agent', async () => {

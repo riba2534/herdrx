@@ -11,6 +11,9 @@ export type CardProps = {
   onCollapsedChange: (collapsed: boolean) => void
 }
 
+/** 卡片作答不了时去终端的按钮：Web UI 里是原地打开终端，Shell 对话视图里是切回终端。 */
+export type OpenTerminal = { label: string; onOpen: () => void }
+
 /** 正在为这个编号按键：按钮显示忙碌。 */
 export const answeringAt = (session: DialogSession, index?: number) => session.phase.kind === 'answering' && session.phase.index === index
 /** 这个编号是正在填写（或提交中）的自由输入项。 */

@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode } from './browser-controls.mjs'
+import { terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const cols = 150, rows = 45
@@ -56,7 +56,6 @@ try {
     try {
       for (const mobile of [false, true]) {
         const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1500, height: 950 }, deviceScaleFactor: mobile ? 3 : 1, hasTouch: mobile, ...(name !== 'firefox' ? { isMobile: mobile } : {}) })
-        await enterShellMode(context)
         const page = await context.newPage()
         await page.addInitScript(() => {
           // This suite exercises fixed source frames; reflow has its own geometry tests.
@@ -104,7 +103,7 @@ try {
             }
           })
         })
-        await page.goto(base + '/h/flicker-test')
+        await page.goto(terminalURL(base, 'flicker-test', 'p1'))
         await expect(page.locator('.xterm-rows')).toContainText('FRAME 0000')
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
         await page.evaluate(() => {
@@ -146,11 +145,7 @@ try {
         await expect(page.locator('.xterm-rows > div').first()).toContainText('DELTA')
         assert.equal(streamCount, 1, 'painting reopened or remounted the terminal')
         sendSnapshot({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, scroll: { ...pane.scroll, max_offset_from_bottom: 300 } })) })
-        if (mobile) await page.getByRole('button', { name: '终端工具', exact: true }).click()
-        else {
-          await page.locator('.terminal-pane').hover()
-          await page.getByRole('button', { name: '终端工具', exact: true }).click()
-        }
+        await page.getByRole('button', { name: '终端工具', exact: true }).click()
         await page.evaluate(() => { window.flickerPhase = 'history-entry' })
         await page.getByRole('button', { name: '查看终端历史', exact: true }).click()
         await expect(page.locator('.xterm-rows > div').first()).toContainText('FRAME 0400')

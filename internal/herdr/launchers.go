@@ -22,3 +22,14 @@ type LauncherEndpoint interface {
 func (e *LocalEndpoint) Launchers(ctx context.Context) (launchers.Result, error) {
 	return launchers.Discover(ctx), nil
 }
+
+// AgentsEndpoint is the same optional capability for the agents a host can
+// start (launchers.AgentsScript), with the same failure contract.
+type AgentsEndpoint interface {
+	Agents(context.Context) (launchers.AgentsResult, error)
+}
+
+// Agents runs the probe directly, like Launchers.
+func (e *LocalEndpoint) Agents(ctx context.Context) (launchers.AgentsResult, error) {
+	return launchers.DiscoverAgents(ctx), nil
+}

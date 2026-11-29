@@ -12,8 +12,11 @@
 
 .chat-view[data-variant] { background: var(--console-surface); color: var(--console-text); }
 
-/* ── 头部与说明 ── */
-.chat-view .chat-head { flex: 0 0 auto; min-width: 0; }
+/* 标题栏连同其下的横幅提示；断线时整块不可操作，和输入区一起变淡。 */
+.chat-head { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; }
+.chat-view [inert] { opacity: .55; }
+
+/* ── Shell pane 变体的标题行 ── */
 .chat-view .chat-head-title { min-width: 0; display: flex; align-items: center; gap: 6px; }
 .chat-view .chat-head-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-view .chat-head-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
@@ -22,9 +25,10 @@
 .chat-head-session small { flex: 0 0 auto; color: var(--console-text-3); font-size: 10px; }
 /* 显式读取源徽标：只在用户选过 DSH 读取源时出现，提示当前数据的来源。 */
 .chat-head-source { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 0 6px; border: 1px solid var(--console-line); border-radius: var(--console-radius-pill); color: var(--console-text-2); font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
-.chat-view[data-variant="console"] .chat-head { border-bottom: 1px solid var(--console-line); background: var(--console-surface); }
-.chat-view[data-variant="console"] .chat-head-title small { color: var(--console-text-2); }
+
+/* ── 说明 ── */
 .chat-view[data-variant="console"] .chat-notice { border-bottom-color: var(--console-line); color: var(--console-text-2); }
+.chat-copy-note { flex: 0 0 auto; margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--console-line); color: var(--console-text-2); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
 
 /* ── 记录区与正文列 ── */
 .chat-view[data-variant] .chat-log { display: flex; flex-direction: column; gap: 0; padding: 0; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-color: var(--console-line) transparent; }
@@ -77,6 +81,9 @@
 .chat-markdown a { color: var(--console-info); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .chat-markdown a svg { margin-left: 2px; vertical-align: -1px; }
 .chat-link-blocked { color: var(--console-text-3); text-decoration: line-through; }
+.chat-file-ref { max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: start; text-decoration: underline dashed var(--console-text-3); text-underline-offset: 2px; transition: color var(--console-motion-fast) var(--console-ease-out); }
+.chat-file-ref:hover { color: var(--console-info); }
+.chat-file-ref svg { margin-left: 2px; vertical-align: -1px; color: var(--console-text-3); }
 .chat-media-omitted { display: inline-flex; align-items: center; gap: 4px; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-table-wrap { max-width: 100%; margin: 0 0 0.75em; overflow-x: auto; }
 .chat-markdown table { border-collapse: collapse; font-size: 0.93em; }
@@ -160,6 +167,9 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-action-detail { min-width: 0; margin: 4px 0 6px 8px; padding: 10px 12px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); display: grid; gap: 8px; color: var(--console-text); }
 .chat-detail-input, .chat-output-pre { margin: 0; min-width: 0; font: calc(var(--console-font-code) - 1px)/1.55 var(--console-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .chat-detail-path { margin: 0; min-width: 0; color: var(--console-text-2); font: calc(var(--console-font-code) - 1px)/1.5 var(--console-font-mono); overflow-wrap: anywhere; }
+.chat-detail-file { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+.chat-detail-file > :first-child { flex: 1 1 auto; }
+.chat-detail-file > .chat-pill { flex: 0 0 auto; }
 .chat-detail-empty { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-output { min-width: 0; display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--console-line); }
 .chat-action-detail > .chat-output:first-child { padding-top: 0; border-top: 0; }
@@ -249,6 +259,7 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-candidate-time { flex: 0 0 auto; color: var(--console-text-3); font-size: var(--console-font-meta); }
 .chat-earlier { display: flex; justify-content: center; }
 .chat-load-earlier { min-height: 28px; font-size: 12px; }
+.chat-earlier-blocked { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); text-align: center; overflow-wrap: anywhere; }
 .chat-skipped, .chat-truncated { margin: 0; color: var(--console-text-3); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
 /* 受限读取超限提示：与"这个会话没有记录"区分开，说明是读不下而不是没有内容。 */
 .chat-limit { margin: 0; color: var(--console-danger); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
@@ -266,6 +277,50 @@ button.chat-work-head:hover { color: var(--console-text); }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"]):not(:has(> .console-interaction)) { padding-top: 0; }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"] .console-mode) + .chat-media-composer .chat-media-toolbar { flex-wrap: nowrap; padding-right: 112px; }
 .chat-console-controls[data-dock]:has(> .console-status[data-state="idle"] .console-mode) + .chat-media-composer .chat-media-pick { flex: 0 0 auto; }
+/* 卡片展开时输入区可以压缩对话记录、最多占满对话区，放不下的部分在卡片里滚动。 */
+.chat-view:has(.chat-compose .console-card) .chat-log-wrap { flex-basis: 0; }
+.chat-compose:has(.console-card) { flex-shrink: 1; }
+.chat-compose:has(.console-card), .chat-compose-column:has(.console-card), .chat-console-controls:has(.console-card), .console-interaction:has(> .console-card) { min-height: 0; display: flex; flex-direction: column; }
+
+/* ── 文件预览：宽屏是对话右侧的一栏，手机上和放不下两栏时盖住整个对话视图 ── */
+.chat-body { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+/* 下面的容器查询按对话这一栏的宽度算，预览打开时正文列跟着收窄。 */
+.chat-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: chat-view / inline-size; }
+.chat-file-preview { box-sizing: border-box; flex: 0 0 clamp(320px, 45%, 760px); min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--console-line); background: var(--console-surface); color: var(--console-text); }
+.chat-file-preview:focus { outline: none; }
+/* 盖过对话里的弹层（最高 20）；底部安全区由外层留。 */
+.chat-file-preview-compact { position: absolute; z-index: 30; inset: 0; border-left: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.chat-file-preview-head { flex: 0 0 auto; min-width: 0; display: grid; gap: 2px; padding: 4px 4px 8px 16px; border-bottom: 1px solid var(--console-line); }
+.chat-file-preview-title { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.chat-file-preview-title h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.chat-file-preview-title .icon-button { flex: 0 0 auto; }
+.chat-file-preview-path { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding-right: 12px; }
+/* 长路径从中间省略：先缩目录，文件名尽量留全。 */
+.chat-file-preview-path-text { flex: 0 1 auto; min-width: 0; display: flex; color: var(--console-text-2); font: var(--console-font-meta)/1.6 var(--console-font-mono); white-space: pre; user-select: text; -webkit-user-select: text; }
+.chat-file-preview-path-text > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-file-preview-path-text > span:last-child { flex: 0 0 auto; max-width: 100%; }
+.chat-file-preview-path .chat-copy { flex: 0 0 auto; }
+.chat-file-preview-path .chat-copy-status { flex-basis: 100%; margin: 0; }
+.chat-file-preview-meta { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 12px 0 0; color: var(--console-text-3); font-size: var(--console-font-meta); }
+.chat-file-preview-jump input { box-sizing: border-box; width: 7.5em; height: 30px; padding: 0 8px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); color: var(--console-text); font: var(--console-font-meta) var(--console-font-mono); }
+.chat-file-preview-jump input:focus { border-color: var(--console-text-2); outline: 2px solid var(--console-info); outline-offset: 1px; }
+/* iOS 聚焦字号小于 16px 的输入框会放大页面。 */
+.chat-file-preview-compact .chat-file-preview-jump input { height: 36px; font-size: var(--console-font-mobile-body); }
+.chat-file-preview-note { flex: 0 0 auto; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--console-line); color: var(--console-text-2); font-size: var(--console-font-meta); overflow-wrap: anywhere; }
+.chat-file-preview-status { display: flex; align-items: center; gap: 6px; margin: 0; padding: 16px; }
+.chat-file-preview-problem { min-height: 0; overflow: auto; display: grid; justify-items: start; align-content: start; gap: 10px; padding: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.chat-file-preview-candidates { justify-self: stretch; margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.chat-file-preview-candidates button { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid var(--console-line); border-radius: var(--console-radius-sm); background: var(--console-card); color: var(--console-text); font: var(--console-font-meta)/1.5 var(--console-font-mono); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.chat-file-preview-candidates button:hover { background: var(--console-raised); }
+.chat-file-doc { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 20px 32px; user-select: text; -webkit-user-select: text; }
+/* 源码视图照 diff 的行：行高固定 20px，长行横向滚动。 */
+.chat-file-lines { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--console-code-bg); font: 12px/20px var(--console-font-mono); tab-size: 4; user-select: text; -webkit-user-select: text; }
+.chat-file-doc:focus-visible, .chat-file-lines:focus-visible { outline: 2px solid var(--console-info); outline-offset: -2px; }
+.chat-file-lines-body { width: max-content; }
+.chat-file-line { display: flex; height: 20px; white-space: pre; }
+.chat-file-line[data-mark] { background: var(--console-warning-bg); }
+.chat-file-line-num { flex: 0 0 auto; padding: 0 8px; color: var(--console-text-3); text-align: right; user-select: none; -webkit-user-select: none; }
+.chat-file-line-text { flex: 1 0 auto; padding-right: 12px; }
 
 /* 手机：正文 16px；Web UI 正文列两侧各留 20px。 */
 @container chat-view (max-width: 700px) {
@@ -280,7 +335,7 @@ button.chat-work-head:hover { color: var(--console-text); }
 /* 窄 pane：消息与按钮不越界，头部按钮换行而不是把标题挤没。 */
 @container chat-view (max-width: 420px) {
   .chat-view[data-variant="pane"] .chat-column { padding: 12px 8px 24px; }
-  .chat-view .chat-head { padding: 0 4px 0 8px; }
+  .chat-view .chat-head-bar { padding: 0 4px 0 8px; }
   .chat-head-session { max-width: 30vw; }
   .chat-candidates { padding: 10px 8px; }
   .chat-action-raw { padding-left: 8px; }

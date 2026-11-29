@@ -130,6 +130,7 @@ export function normalizeStructuredChatResponse(value: unknown): StructuredChatR
       const at = optionalText(item.at)
       const message: ChatRecord = at ? { id: item.id, role: item.role, at, blocks } : { id: item.id, role: item.role, blocks }
       if (item.role === 'user' && item.queued === true) message.queued = true
+      if (item.role === 'system' && item.starts_turn === true) message.starts_turn = true
       messages.push(message)
     }
   }
@@ -234,6 +235,12 @@ type PageDirection = 'forward' | 'earlier'
 
 function mergePage(state: StructuredChatState, page: StructuredChatResponse, direction: PageDirection): StructuredChatState {
   if (!page.supported) {
+    if (state.session !== undefined) {
+      // 往前读不下（如更早处有超过 8 MiB 的行）：收起按钮但留一行说明，否则看起来像已经翻到开头。
+      if (direction === 'earlier') return { ...state, previousCursor: undefined, earlierBlocked: page.reason || 'internal_error' }
+      // 已绑定会话的正向读取读不到（超限、刚唤醒还没认出程序）：保留记录和绑定，只标出原因，读到正常页就恢复。
+      return { ...state, status: state.messages.length ? 'ready' : 'empty', reason: page.reason || 'internal_error' }
+    }
     return {
       status: 'unavailable',
       reason: page.reason || 'internal_error',
@@ -305,11 +312,13 @@ function mergePage(state: StructuredChatState, page: StructuredChatResponse, dir
     // 绑定来源在同一次绑定内不变：verified 之后的续读页由服务端标成 selected，但那只是续读。
     binding: bound ? state.binding || page.binding || 'selected' : undefined,
     messages,
-    nextCursor: page.next_cursor ?? (page.reset ? undefined : state.nextCursor),
+    // 反向页的 next_cursor 指向那段更早窗口的末尾，拿它轮询会把已加载的历史整段重读一遍。
+    nextCursor: direction === 'earlier' && !page.reset ? state.nextCursor : page.next_cursor ?? (page.reset ? undefined : state.nextCursor),
     // 反向请求（加载更早）的响应是**权威**的：服务端不再给 previous_cursor 就表示已经读到
     // 文件开头，必须清掉它，否则按钮会一直留着、点了也没有任何变化。正向请求只描述游标之后
     // 的新增记录，不携带「更早」的信息，不能拿它覆盖已有的锚点。
     previousCursor: page.previous_cursor ?? (direction === 'earlier' || page.reset ? undefined : state.previousCursor),
+    earlierBlocked: page.reset ? undefined : state.earlierBlocked,
     hasMore: page.has_more === true,
     skipped: (page.reset ? 0 : state.skipped || 0) + (page.skipped || 0),
     truncated: (page.reset ? 0 : state.truncated || 0) + (page.truncated || 0),
@@ -433,6 +442,8 @@ export type StructuredChatSnapshot = {
   candidates: readonly ChatSessionCandidate[]
   /** 传输层错误（网络 / 401 / 服务端 5xx）的可读文案；业务降级不走这里。 */
   error: string
+  /** 用户点了「加载更早」、那一页还没回来（含排在在途请求之后的等待）。 */
+  loadingEarlier: boolean
 }
 
 /**
@@ -443,12 +454,20 @@ export type StructuredChatSnapshot = {
 const DISCOVERY_FAST_WINDOW_MS = 60_000
 const DISCOVERY_SLOW_POLL_MS = 10_000
 /**
- * 只有可能自己消失的原因才继续等：还没有记录文件（no_session_candidates）、会话被轮转
- * （session_unavailable）、取不到 cwd 或日志根目录（Agent 刚启动、第一次写盘会建好）。
+ * 只有可能自己消失的原因才继续等：还没有记录文件（no_session_candidates）、Herdr 上报的会话
+ * 还没写下记录（session_pending）、会话被轮转（session_unavailable）、取不到 cwd 或日志根目录
+ * （Agent 刚启动、第一次写盘会建好）。
  * 不支持的接入方式 / 程序、读取被拒、格式不认识、超限、服务端内部错误都不会靠等待恢复，
- * 而每次读取服务端都会记一条审计，这些情形保持只读一次，由用户点「重试」。
+ * 这些情形保持只读一次，由用户点「重试」。
  */
-const RECLAIMABLE_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['no_session_candidates', 'session_unavailable', 'cwd_unavailable', 'log_root_unavailable'])
+const RECLAIMABLE_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['no_session_candidates', 'session_pending', 'session_unavailable','cwd_unavailable', 'log_root_unavailable'])
+/** 服务端只为这两种失败每读一次记一条审计，它们也不会自己恢复：已绑定时遇到就停轮询，等用户点「重试」。 */
+const POLL_HALTING_REASONS: ReadonlySet<ChatReason> = new Set<ChatReason>(['read_denied', 'unsupported_transport'])
+
+/** 已绑定会话是否因为这个原因停了轮询。 */
+export function boundPollingHalted(reason?: ChatReason) {
+  return reason !== undefined && POLL_HALTING_REASONS.has(reason)
+}
 
 export type StructuredChatSessionOptions = {
   hostID: string
@@ -462,7 +481,7 @@ export type StructuredChatSessionOptions = {
   fetchPage?: StructuredChatFetch
   /** 轮询间隔，默认契约值。 */
   pollMs?: number
-  /** 单次"追上增量"最多连取几页，避免服务端持续 has_more 时打满浏览器。 */
+  /** 单次"追上增量"或一次「加载更早」最多连取几页，避免服务端持续 has_more 时打满浏览器。 */
   maxCatchUpPages?: number
 }
 
@@ -477,7 +496,7 @@ export type StructuredChatSessionOptions = {
  * - 切换显式读取源等于换数据源：清空选择 / 游标 / 候选后重新列候选，**仍然不自动绑定**。
  */
 export class StructuredChatSession {
-  private snapshotValue: StructuredChatSnapshot = { state: { ...EMPTY_STRUCTURED_CHAT_STATE }, candidates: [], error: '' }
+  private snapshotValue: StructuredChatSnapshot = { state: { ...EMPTY_STRUCTURED_CHAT_STATE }, candidates: [], error: '', loadingEarlier: false }
   private readonly listeners = new Set<() => void>()
   private readonly fetchPage: StructuredChatFetch
   private readonly pollMs: number
@@ -493,6 +512,7 @@ export class StructuredChatSession {
   private active = true
   private inFlight = false
   private earlierQueued = false
+  private loadingEarlier = false
   private timer = 0
   private controller: AbortController | null = null
   private unsubscribeAuth: (() => void) | null = null
@@ -514,7 +534,7 @@ export class StructuredChatSession {
 
   private publish(state: StructuredChatState, error = '', candidates = this.snapshotValue.candidates) {
     // 读取源永远以会话字段为准写回状态：合并函数不会因为某一页响应而"忘记"用户选过的源。
-    this.snapshotValue = { state: { ...state, source: this.source }, candidates, error }
+    this.snapshotValue = { state: { ...state, source: this.source }, candidates, error, loadingEarlier: this.loadingEarlier }
     for (const listener of this.listeners) listener()
   }
 
@@ -594,9 +614,10 @@ export class StructuredChatSession {
     void this.load({ session: candidateID })
   }
 
-  /** 放弃当前选择，回到候选列表；本会话之后不再按 Herdr 证据自动绑定。 */
+  /** 放弃当前选择（或不再等 Herdr 上报的会话写下记录），回到候选列表；本会话之后不再按 Herdr 证据自动绑定。 */
   reselect() {
-    if (this.snapshotValue.state.session === undefined) return
+    const { session, reason } = this.snapshotValue.state
+    if (session === undefined && reason !== 'session_pending') return
     this.manual = true
     this.restartUnbound()
   }
@@ -620,6 +641,8 @@ export class StructuredChatSession {
       return
     }
     this.invalidate()
+    // 重读的尾部窗口不是 reset 页，合并时不会清「更早读不到」的说明，刷新要在这里清。
+    if (this.snapshotValue.state.earlierBlocked) this.publish({ ...this.snapshotValue.state, earlierBlocked: undefined }, this.snapshotValue.error)
     void this.load(session ? { session } : {})
   }
 
@@ -632,6 +655,10 @@ export class StructuredChatSession {
   loadEarlier() {
     const { session, previousCursor } = this.snapshotValue.state
     if (!this.running || !session || !previousCursor) return
+    if (!this.loadingEarlier) {
+      this.loadingEarlier = true
+      this.publish(this.snapshotValue.state, this.snapshotValue.error)
+    }
     if (this.inFlight) {
       this.earlierQueued = true
       return
@@ -649,6 +676,7 @@ export class StructuredChatSession {
     this.inFlight = false
     // 排队中的反向分页属于上一个选择 / 上一份数据，不能跨过去继续执行。
     this.earlierQueued = false
+    this.loadingEarlier = false
   }
 
   private clearTimer() {
@@ -665,9 +693,10 @@ export class StructuredChatSession {
 
   private async tick() {
     if (!this.running || !this.active || this.inFlight) return
-    const { session, nextCursor } = this.snapshotValue.state
-    if (session) await this.load(nextCursor ? { session, cursor: nextCursor } : { session })
-    else if (this.waitingForClaim()) await this.load({})
+    const { session, nextCursor, reason } = this.snapshotValue.state
+    if (session) {
+      if (!boundPollingHalted(reason)) await this.load(nextCursor ? { session, cursor: nextCursor } : { session })
+    } else if (this.waitingForClaim()) await this.load({})
   }
 
   /**
@@ -691,7 +720,7 @@ export class StructuredChatSession {
     return now - this.unboundSince < DISCOVERY_FAST_WINDOW_MS ? this.pollMs : Math.max(this.pollMs, DISCOVERY_SLOW_POLL_MS)
   }
 
-  private async load(query: StructuredChatQuery, direction: PageDirection = 'forward') {
+  private async load(query: StructuredChatQuery, requested: PageDirection = 'forward') {
     if (this.inFlight) { this.schedule(this.pollMs); return }
     const generation = this.generation
     const epoch = authenticationGeneration()
@@ -702,8 +731,9 @@ export class StructuredChatSession {
     this.inFlight = true
     const stale = () => !this.running || generation !== this.generation || epoch !== authenticationGeneration() || login !== currentSessionID()
     let cursor = query.cursor
-    // 续页必须带上会话：无 session 的首页被 verified 认领后，之后的游标只对那个会话有效。
+    let before = query.before
     let session = query.session
+    let direction = requested
     try {
       // 服务端触顶后 `has_more` 表示还有记录：立刻续取，而不是等下一个心跳。
       for (let page = 0; page < this.maxCatchUpPages; page++) {
@@ -713,7 +743,7 @@ export class StructuredChatSession {
           // 显式读取源只在用户选过时出现；请求里永远没有 `agent` / `cwd` / 路径。
           ...(this.source ? { source: this.source } : {}),
           ...(session ? { session } : this.manual ? { manual: true } : {}),
-          ...(query.before ? { before: query.before } : {}),
+          ...(before ? { before } : {}),
           ...(cursor ? { cursor } : {}),
           signal: controller.signal,
         })
@@ -722,11 +752,24 @@ export class StructuredChatSession {
         const merged = direction === 'earlier' ? prependStructuredChatPage(current, response) : applyStructuredChatPage(current, response)
         // 候选只在服务端给出时更新；「重选」回到列表时沿用上一次的候选，不必等一次往返。
         const candidates = response.candidates ?? (response.reset ? [] : this.snapshotValue.candidates)
+        // 反向一页常常整页落在同一轮中间，只会并进顶上收起的工作组、看不出加载了什么：接着往前取到这一轮的提问。
+        const earlierMore = direction === 'earlier' && !response.reset && !!merged.previousCursor && page + 1 < this.maxCatchUpPages
+          && !response.messages.some((record) => record.role === 'user')
+        // 首屏一条提问都没有（压缩刚结束时常见）：同样接着往前取，与「加载更早」共用页数上限。
+        const firstScreenMore = direction === 'forward' && !cursor && response.supported && merged.session !== undefined && !!merged.previousCursor
+          && page + 1 < this.maxCatchUpPages && !merged.messages.some((record) => record.role === 'user')
+        if (direction === 'earlier' && !earlierMore) this.loadingEarlier = false
+        if (firstScreenMore) this.loadingEarlier = true
         this.publish(merged, '', candidates)
-        if (direction === 'earlier' || !response.has_more || !response.next_cursor) return
+        if (earlierMore || firstScreenMore) {
+          direction = 'earlier'
+          session = merged.session
+          before = merged.previousCursor
+          continue
+        }
+        // 不带游标的首页和 reset 页是反向读的尾部窗口，`has_more` 说的是「还有更早」，不用续取。
+        if (direction === 'earlier' || !cursor || response.reset || !response.has_more || !response.next_cursor) return
         cursor = response.next_cursor
-        session = merged.session
-        if (!session) return
       }
     } catch (error) {
       if (stale()) return
@@ -737,6 +780,7 @@ export class StructuredChatSession {
           ? error.message
           : '读取会话记录失败，请稍后重试'
       const current = this.snapshotValue.state
+      if (direction === 'earlier') this.loadingEarlier = false
       // 有内容时保留内容，只在空态把状态机置为 error，避免一次网络抖动清空正在看的对话。
       this.publish(current.messages.length ? current : { ...current, status: 'error' }, message)
     } finally {

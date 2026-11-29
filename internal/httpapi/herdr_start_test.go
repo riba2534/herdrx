@@ -29,6 +29,9 @@ type startTestPool struct {
 func (p *startTestPool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
 }
+func (p *startTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (p *startTestPool) CloseHost(id string) { p.closed = append(p.closed, id) }
 func (*startTestPool) Close()                {}
 

@@ -41,8 +41,84 @@ export function resetWorkbenchSessionCache() {
   cachedWorkbenchSession = undefined
 }
 
-export function workbenchLocationFromSession(session: WorkbenchSession | null | undefined, hostID: string): WorkbenchLocation | null {
-  if (!session?.host_id || session.host_id !== hostID) return null
+// 服务端只记任意设备最后用的那台主机的位置；每台主机上次的位置另记在本机，切回这台主机时用；
+// 本机上次用的主机也记在本机，任务列表新建时默认用它。
+const LAST_HOST_KEY = 'herdrx.workbench-last-host'
+
+function hostLocationKey(hostID: string) {
+  return `herdrx.workbench-location.${hostID}`
+}
+
+// 浏览器禁用存储时，读 localStorage 本身就会抛 SecurityError；默认参数在函数体的 try 之外求值，
+// 所以先在这里接住，各函数拿到 undefined 就什么都不做。
+function browserStorage(): Storage | undefined {
+  try {
+    return localStorage
+  } catch {
+    return undefined
+  }
+}
+
+// 上面两项记下时登录的账号：每台主机的位置和上次用的主机只属于这个账号。
+const LOCATION_OWNER_KEY = 'herdrx.workbench-location-owner'
+
+/** 登出、登录失效（401）时清掉每台主机的位置和上次用的主机，下一个用这台设备的人看不到。 */
+export function clearHostLocations(storage: Storage | undefined = browserStorage()) {
+  try {
+    if (!storage) return
+    for (let index = storage.length - 1; index >= 0; index--) {
+      const key = storage.key(index)
+      if (key?.startsWith('herdrx.workbench-location.')) storage.removeItem(key)
+    }
+    storage.removeItem(LAST_HOST_KEY)
+    storage.removeItem(LOCATION_OWNER_KEY)
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
+/** 登录后：换了账号（或记录不知道属于谁）就先清掉，再记下现在的账号；同一账号刷新、重新登录都保留。 */
+export function retainHostLocations(userID: string, storage: Storage | undefined = browserStorage()) {
+  try {
+    if (!storage || !userID) return
+    if (storage.getItem(LOCATION_OWNER_KEY) === userID) return
+    clearHostLocations(storage)
+    storage.setItem(LOCATION_OWNER_KEY, userID)
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
+export function rememberHostLocation(location: WorkbenchLocation, storage: Storage | undefined = browserStorage()) {
+  try {
+    storage?.setItem(hostLocationKey(location.host_id), JSON.stringify({ workspace_id: location.workspace_id, tab_id: location.tab_id, pane_id: location.pane_id }))
+    storage?.setItem(LAST_HOST_KEY, location.host_id)
+  } catch {
+    // Private storage may be unavailable.
+  }
+}
+
+export function lastWorkbenchHost(storage: Storage | undefined = browserStorage()) {
+  try {
+    return storage?.getItem(LAST_HOST_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberedHostLocation(hostID: string, storage: Storage | undefined): WorkbenchLocation | null {
+  try {
+    const parsed = JSON.parse(storage?.getItem(hostLocationKey(hostID)) || 'null') as Record<string, unknown> | null
+    if (!parsed || typeof parsed.workspace_id !== 'string' || !parsed.workspace_id) return null
+    const text = (value: unknown) => typeof value === 'string' ? value : ''
+    return { host_id: hostID, workspace_id: parsed.workspace_id, tab_id: text(parsed.tab_id), pane_id: text(parsed.pane_id) }
+  } catch {
+    return null
+  }
+}
+
+export function workbenchLocationFromSession(session: WorkbenchSession | null | undefined, hostID: string, storage: Storage | undefined = browserStorage()): WorkbenchLocation | null {
+  if (!session?.host_id || session.host_id !== hostID) return rememberedHostLocation(hostID, storage)
   return {
     host_id: session.host_id,
     workspace_id: session.workspace_id,
@@ -51,7 +127,7 @@ export function workbenchLocationFromSession(session: WorkbenchSession | null | 
   }
 }
 
-export function workbenchDeviceID(storage: Storage | undefined = localStorage) {
+export function workbenchDeviceID(storage: Storage | undefined = browserStorage()) {
   let value: string | null = null
   try {
     value = storage?.getItem(WORKBENCH_DEVICE_KEY) ?? null
@@ -80,7 +156,7 @@ export function workbenchWindowForm(clientClass: WorkbenchClientClass = workbenc
   return clientClass === 'mobile' ? 'compact' : 'large'
 }
 
-export function applyAttachWindowForm(clientClass: WorkbenchClientClass = workbenchClientClass(), storage: Storage | undefined = localStorage) {
+export function applyAttachWindowForm(clientClass: WorkbenchClientClass = workbenchClientClass(), storage: Storage | undefined = browserStorage()) {
   const form = workbenchWindowForm(clientClass)
   try {
     if (form === 'large') storage?.setItem(WORKBENCH_SIDEBAR_KEY, 'true')
@@ -115,16 +191,14 @@ export function markWorkbenchVisit(storage: Storage | undefined = sessionStorage
   }
 }
 
+// 只在打开应用时交接到最后的位置；刷新时本标签页已有访问记录，哪台设备最后写入都不交接。
 export function shouldRestoreWorkbenchSession(
   session: WorkbenchSession | null | undefined,
-  options: { path?: string; deviceID: string; clientClass: WorkbenchClientClass; hasVisit: boolean },
+  options: { path?: string; hasVisit: boolean },
 ) {
   if (!session?.host_id) return false
   if (options.path && options.path !== '/') return false
-  if (!options.hasVisit) return true
-  if (session.device_id && session.device_id !== options.deviceID) return true
-  if (session.client_class && session.client_class !== options.clientClass) return true
-  return false
+  return !options.hasVisit
 }
 
 export function matchWorkbenchLocation(snapshot: Snapshot, location: Omit<WorkbenchLocation, 'host_id'> | WorkbenchLocation) {

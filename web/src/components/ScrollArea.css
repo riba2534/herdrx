@@ -1,0 +1,32 @@
+/* 外层可以被父级 flex 压缩，滚动发生在里面带 className 的那层。 */
+.scroll-area { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.scroll-area > :first-child { min-height: 0; }
+.scroll-area[data-more] > :first-child { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent); }
+
+.scroll-area-more {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-strong, var(--panel));
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+  cursor: pointer;
+}
+
+.scroll-area-more:hover { color: var(--text); }
+
+/* 控制台卡片沿用对话区胶囊（.chat-chip）的配色。 */
+.console-card .scroll-area-more { border-color: var(--console-line); border-radius: var(--console-radius-pill); background: var(--console-card); color: var(--console-text-2); font-size: var(--console-font-meta); box-shadow: var(--console-overlay-shadow); }
+.console-card .scroll-area-more:hover { color: var(--console-text); }

@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.mocked(api.relayOffer).mockResolvedValue({ available: false })
   vi.mocked(api.workbenchSession).mockResolvedValue({ session: null })
 })
-afterEach(() => { vi.resetAllMocks(); auth.user.role = 'user'; sessionStorage.clear() })
+afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); auth.user.role = 'user'; sessionStorage.clear() })
 
 describe('host renaming', () => {
   it.each(['user', 'admin'])('offers local Herdr only to an administrator (%s)', async (role) => {
@@ -92,6 +92,35 @@ it('imports a Tailcat endpoint update, retains a failed draft, and clears it aft
   expect(screen.getAllByRole('heading', { name: 'Old host' })).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '更新连接端点 Old host' }))
   expect(screen.getByRole('textbox', { name: '签名端点更新包' })).toHaveValue('')
+})
+
+describe('Tailcat commands without a workbench relay', () => {
+  const tailcat = { ...host, transport: 'tailcat' as const }
+
+  it('offers the plain endpoint refresh command', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [tailcat] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '更新连接端点 Old host' }))
+    expect(await screen.findByLabelText('生成端点更新包')).toHaveTextContent(/^~\/\.local\/bin\/herdrx connect --refresh-endpoint --plain$/)
+  })
+
+  it('offers the plain connect command and says how to renew in the setup guide', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '添加第一台主机' }))
+    fireEvent.click(await screen.findByRole('button', { name: '已安装，下一步' }))
+    fireEvent.click(await screen.findByRole('button', { name: '服务已就绪，下一步' }))
+    expect(await screen.findByLabelText('生成绑定凭据')).toHaveTextContent(/^~\/\.local\/bin\/herdrx connect --plain$/)
+    expect(screen.getByText('~/.local/bin/herdrx connect --renew --plain')).toBeInTheDocument()
+    expect(screen.queryByText(/自有中继版|不使用公共中继/)).toBeNull()
+  })
+
+  it('tells how to reconnect a deleted host', async () => {
+    vi.mocked(api.hosts).mockResolvedValue({ hosts: [tailcat] })
+    render(<HostsPage/>)
+    fireEvent.click(await screen.findByRole('button', { name: '删除 Old host' }))
+    expect(await screen.findByRole('alertdialog', { name: '删除主机' })).toHaveTextContent('重新接入时运行 herdrx connect --plain')
+  })
 })
 
 it('keeps an empty SSH port instead of coercing it to 0', async () => {
@@ -250,5 +279,45 @@ it('continues the last workbench after switching devices', async () => {
   render(<HostsPage/>)
   fireEvent.click(await screen.findByRole('button', { name: /继续上次工作台 · Old host/ }))
   expect(window.location.pathname).toBe('/h/hst_test')
+  window.history.replaceState({}, '', '/')
+})
+
+it('swaps itself for the Agent overview and pushes the workbench', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [host] })
+  window.history.replaceState(null, '', '/')
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  const length = window.history.length
+  fireEvent.click(screen.getByRole('link', { name: '任务' }))
+  expect(window.location.pathname).toBe('/agents')
+  expect(window.history.length).toBe(length)
+
+  window.history.replaceState(null, '', '/')
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname).toBe('/h/hst_test')
+  expect(window.history.length).toBe(length + 1)
+  window.history.replaceState({}, '', '/')
+})
+
+it('encodes the host ID in the workbench path', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ ...host, id: 'hst/a?b' }] })
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname).toBe('/h/hst%2Fa%3Fb')
+  window.history.replaceState({}, '', '/')
+})
+
+it('opens the task list of the host on a phone instead of one of its sessions', async () => {
+  vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ ...host, id: 'hst/a?b' }] })
+  window.history.replaceState(null, '', '/')
+  render(<HostsPage/>)
+  await screen.findByRole('heading', { name: 'Old host' })
+  const length = window.history.length
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  expect(window.location.pathname + window.location.search).toBe('/agents?host=hst%2Fa%3Fb')
+  // 压栈进入，返回回到主机列表。
+  expect(window.history.length).toBe(length + 1)
   window.history.replaceState({}, '', '/')
 })

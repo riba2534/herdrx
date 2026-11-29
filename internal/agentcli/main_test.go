@@ -9,5 +9,9 @@ import (
 // real Herdr server: subprocesses inherit this variable through os.Environ().
 func TestMain(m *testing.M) {
 	_ = os.Setenv(herdrAutostartEnv, "0")
-	os.Exit(m.Run())
+	code := m.Run()
+	if cliDir != "" {
+		_ = os.RemoveAll(cliDir)
+	}
+	os.Exit(code)
 }

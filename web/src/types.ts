@@ -108,6 +108,8 @@ export type Pane = {
   revision: number
   right_click_passthrough?: boolean
   scroll?: { max_offset_from_bottom: number; offset_from_bottom: number; viewport_rows: number }
+  // 服务端从 Herdr 上报的会话引用里认出的 Claude 会话编号（规范小写 UUID）；原始引用带路径，不下发。
+  claude_session_id?: string
 }
 
 export type Agent = {
@@ -146,6 +148,19 @@ export type Snapshot = {
   layouts: Layout[]
   agents: Agent[]
 }
+// pane_id → the state_change_seq this user last looked at in the Web client.
+export type SeenRounds = Record<string, number>
+// 手动休眠：用户确认后 Claude 退出，快照仍按原会话显示，panes 给出每个休眠 pane 的状态，modes 是休眠前的 `--permission-mode` 取值。
+export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
+// 休眠时终端跟着关掉的会话（pane 的根进程不是交互 shell）：只能在新标签页恢复，或忽略。
+export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; label?: string; name?: string; title?: string; cwd?: string; closed_at: string }
+export type HibernationStatus = { panes: Record<string, HibernationState>; modes: Record<string, string>; closed: ClosedHibernation[] }
+// 休眠成功（POST /api/hosts/{id}/panes/{pane}/hibernate）。
+export type HibernateResult = { state: 'hibernated'; pane_id: string; session_id: string }
+// 一个会话休眠、恢复的时间（GET /api/hosts/{id}/sessions/{session}/hibernations），取自审计。
+export type HibernationEvent = { kind: 'hibernated' | 'resumed'; at: string }
+// 唤醒成功（POST /api/hosts/{id}/panes/{pane}/wake）：在新标签页恢复时 pane 是新建的那个。
+export type WakeResult = { state: 'awake'; workspace_id?: string; tab_id?: string; pane_id: string }
 
 export type Pagination = { offset: number; limit: number; next_offset: number; has_more: boolean }
 export type AdminUser = User & { disabled: boolean; created_at: string; active_sessions: number }
@@ -163,20 +178,39 @@ export type AgentOverviewItem = {
   workspace_id: string
   tab_id: string
   workspace_label?: string
+  workspace_index: number // 在 Herdr 工作区列表里的位置。
   tab_label?: string
   agent: string
   name?: string
+  label?: string
   title?: string
   agent_status: AgentStatus
   attention: AgentAttention
   state_change_seq: number
   cwd?: string
+  hibernation?: HibernationState
+  // Herdr 上报的 Claude 会话编号；休眠时带上，服务端核对用户确认的还是不是这个会话。
+  session_id?: string
+}
+// A pane without an Agent; phones list these under the 终端 filter.
+export type AgentOverviewTerminal = {
+  host_id: string
+  host_name: string
+  pane_id: string
+  workspace_id: string
+  tab_id: string
+  workspace_label?: string
+  tab_label?: string
+  label?: string
+  title?: string
+  cwd?: string
 }
 export type AgentOverviewHost = { host_id: string; host_name: string; status: 'ok' | 'error'; error?: string }
-export type AgentOverview = { agents: AgentOverviewItem[]; hosts: AgentOverviewHost[]; attention_count: number }
+export type AgentOverviewClosed = ClosedHibernation & { host_id: string; host_name: string }
+export type AgentOverview = { agents: AgentOverviewItem[]; terminals: AgentOverviewTerminal[]; hosts: AgentOverviewHost[]; attention_count: number; closed: AgentOverviewClosed[] }
 
 // Guarded prompt delivery (POST /api/hosts/{id}/panes/{pane}/prompt).
-export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean }
+export type PanePromptInput = { text: string; submit: boolean; client_msg_id: string; force?: boolean; now?: boolean }
 export type PanePromptResult = { delivered: 'sent' | 'duplicate' }
 
 // A dialog parsed from the pane screen (GET .../dialog). fingerprint pins the
@@ -187,7 +221,23 @@ export type PaneDialogOption = { index: number; label: string; selected: boolean
 //   question: one AskUserQuestion step   review: the "Review your answers / Submit" step
 //   plan: ExitPlanMode approval           trust: "Do you trust this folder"
 export type PaneDialogKind = 'question' | 'review' | 'plan' | 'trust'
-export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind }
+// free_index / chat_index: option numbers of a question's free-text item and "Chat about this" (omitted when none).
+// multiple / checked / free_text / action: a Claude multi-select page. checked lists the ticked numbers (an empty
+// free item never counts), free_text is what was typed into the free item, action is the unnumbered row under it.
+export type PaneDialogAction = { label: 'Submit' | 'Next'; selected: boolean }
+export type PaneDialog = { fingerprint: string; title?: string; lines: string[]; options: PaneDialogOption[]; kind?: PaneDialogKind; header?: string; free_index?: number; chat_index?: number; multiple?: boolean; checked?: number[]; free_text?: string; action?: PaneDialogAction }
+// Answer to a Claude multi-select page (POST .../dialog/multi). base is what the card read; the server presses
+// nothing when the screen no longer matches it. then: "advance" presses Submit/Next, "chat" picks Chat about this.
+export type PaneMultiAnswer = { fingerprint: string; base: { checked: number[]; free_text: string }; checked: number[]; free_text: string; then: 'advance' | 'chat' }
+
+// GET .../panes/{pane}/skills?session=: the skills the pane's Claude session can invoke, read from its
+// transcript, for completing "/" in the chat composer. reason is a ChatReason when they cannot be read;
+// no reason and no skills means the session has not written its list yet (before the first message).
+// stale: the last full list was too far from the end of the transcript, so this one may be incomplete.
+/** manual：会话记录的清单里没有、按远程主机的 skills 目录补上的，只能手动调用，没有说明。 */
+export type PaneSkill = { name: string; description?: string; manual?: boolean }
+/** manual：skills 目录没列成的原因（取值同目录列表的 reason），这时只能手动调用的 skill 可能没补全。 */
+export type PaneSkillsResult = { skills: PaneSkill[]; reason?: string; stale?: boolean; manual?: string }
 
 // Claude launchers discovered on the remote host (GET /api/hosts/{id}/launchers).
 // Only alias names and three flags leave the host: alias bodies carry gateway
@@ -206,29 +256,80 @@ export type LaunchersResult = {
   /** false when this host cannot list launchers (an older Tailcat CLI, no zsh, a timeout). */
   supported: boolean
   /** Machine-readable reason when supported is false or the list is partial. */
-  reason?: 'unsupported_agent' | 'shell_unavailable' | 'timeout' | 'read_failed'
+  reason?: 'unsupported_agent' | 'revoked' | 'shell_unavailable' | 'timeout' | 'read_failed'
 }
 
 // POST /api/hosts/{id}/sessions: open a workspace (or a tab in an existing one)
 // in cwd and start Claude there through one launcher, with a session id the
 // workbench picks so the transcript binding is exact.
 export type StartSessionTarget = { kind: 'workspace' } | { kind: 'tab'; workspace_id: string }
+export type SessionAgent = 'claude' | 'codex'
+
+// POST /api/hosts/{id}/directories: the subdirectories of one directory on the
+// remote host, for the new-session picker. Only directory names come back.
+export type DirectoryEntry = { name: string; /** A symlink to a directory. */ link?: boolean }
+export type DirectoryListing = {
+  /** false when this host cannot list directories (an older Tailcat CLI, no python3, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'revoked' | 'python_unavailable' | 'timeout' | 'read_failed'
+  /** The listed directory with symlinks resolved; empty when error is set. */
+  path: string
+  /** The remote home directory, for expanding ~. */
+  home: string
+  entries: DirectoryEntry[]
+  /** Only the first 1000 subdirectories are listed. */
+  truncated?: boolean
+  error?: 'bad_request' | 'home_unavailable' | 'not_found' | 'not_directory' | 'denied' | 'read_failed'
+}
+
+// POST /api/hosts/{id}/file: one text file on the remote host, for the chat preview.
+export type FileContent = {
+  /** false when this host cannot read files (an older Tailcat CLI, no python3, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'revoked' | 'python_unavailable' | 'timeout' | 'read_failed'
+  /** The file with symlinks resolved; empty when error is set. */
+  path: string
+  size: number
+  /** Only the first 1 MiB comes back. */
+  truncated?: boolean
+  content: string
+  error?: 'bad_request' | 'home_unavailable' | 'not_found' | 'not_file' | 'denied' | 'binary' | 'read_failed'
+}
+
+// GET /api/hosts/{id}/agents: which agent commands the host's login shell finds.
+export type HostAgent = { kind: string; name: string; command: string; installed: boolean }
+export type HostAgentsResult = {
+  agents: HostAgent[]
+  /** false when this host cannot check (an older Tailcat CLI, no shell, a timeout). */
+  supported: boolean
+  reason?: 'unsupported_agent' | 'revoked' | 'shell_unavailable' | 'timeout' | 'read_failed'
+}
 export type StartSessionInput = {
   /** Client-generated id; repeating it within 10 minutes returns the first result. */
   request_id: string
   /** Absolute path on the remote host. */
   cwd: string
-  /** A discovered launcher name, or "claude". */
+  /** A discovered launcher name, or "claude"; for another agent, the command that starts it. */
   launcher: string
+  /** Omitted for Claude; otherwise a kind from the agents list. */
+  agent?: string
   target: StartSessionTarget
   /** Optional Herdr label for the new workspace or tab. */
   label?: string
+  /** Claude only: append --dangerously-skip-permissions. */
+  bypass_permissions?: boolean
+  /** Claude only, ignored with bypass_permissions: append --allow-dangerously-skip-permissions so bypass can be switched to later. */
+  allow_bypass_later?: boolean
 }
 export type StartSessionResult = {
   workspace_id: string
   tab_id: string
   pane_id: string
-  /** The Claude session id passed as --session-id. */
+  /** The Claude session id passed as --session-id; empty for another agent. */
   session_id: string
   launcher: string
+  /** Set when the agent is not Claude. */
+  agent?: string
+  /** The session started, but a step around it, such as naming it, did not. */
+  warning?: string
 }

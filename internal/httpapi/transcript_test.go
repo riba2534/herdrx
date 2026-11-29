@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/herdr"
@@ -90,6 +91,9 @@ func (p *transcriptTestPool) Open(context.Context, store.Host) (herdr.Endpoint, 
 	p.opened++
 	return p.endpoint, nil
 }
+func (p *transcriptTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (*transcriptTestPool) CloseHost(string) {}
 func (*transcriptTestPool) Close()           {}
 
@@ -98,6 +102,7 @@ type transcriptFixture struct {
 	db     *store.Store
 	server string
 	client *http.Client
+	csrf   string
 	owner  string
 	host   store.Host
 	pool   *transcriptTestPool
@@ -116,7 +121,7 @@ func newTranscriptFixture(t *testing.T, endpoint herdr.Endpoint) *transcriptFixt
 	}
 	pool := &transcriptTestPool{endpoint: endpoint}
 	value.hosts = pool
-	return &transcriptFixture{api: value, db: db, server: server.URL, client: client, owner: owner, host: host, pool: pool}
+	return &transcriptFixture{api: value, db: db, server: server.URL, client: client, csrf: info["csrf_token"].(string), owner: owner, host: host, pool: pool}
 }
 
 // get 发一次读取请求并返回原始响应；不需要 CSRF（只读 GET）。
@@ -414,6 +419,39 @@ func TestVerifiedOpenIsAuditedWithoutASessionQuery(t *testing.T) {
 	}
 }
 
+// 对话视图每 2 秒按游标续读一次，开着的会话不能每次续读都记一条 opened。
+func TestTranscriptFollowUpReadsAreNotAuditedAsOpens(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", ""),
+		page: herdr.TranscriptPage{
+			Supported: true, Agent: agentlog.AgentClaude, SessionID: "sess-1", Binding: herdr.ChatBindingVerified, Session: "candidate-token",
+			Messages: []agentlog.Record{{ID: "u-1", Role: agentlog.RoleUser, Blocks: []agentlog.Block{{Type: agentlog.BlockText, Text: "正文"}}}},
+		},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+	countOpened := func() int {
+		opened, err := fixture.db.ListAudit(context.Background(), store.AuditFilter{Action: "transcript.opened"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(opened)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	endpoint.page.Binding = herdr.ChatBindingSelected
+	for range 3 {
+		requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token&cursor=next-1"), "", nil, 200)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token&before=earlier-1"), "", nil, 200)
+	if got := countOpened(); got != 1 {
+		t.Fatalf("opened audits after follow-up reads = %d", got)
+	}
+	// 用户选中或刷新一个会话是一次新的打开。
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=candidate-token"), "", nil, 200)
+	if got := countOpened(); got != 2 {
+		t.Fatalf("opened audits after a new open = %d", got)
+	}
+}
+
 // 响应必须 no-store：会话正文不得被任何中间层缓存。
 func TestTranscriptResponseIsNotCacheable(t *testing.T) {
 	endpoint := &transcriptTestEndpoint{
@@ -499,6 +537,65 @@ func TestTranscriptIncrementalPollCarriesOnlyTheCursor(t *testing.T) {
 	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=sess-token&before=prev-1"), "", nil, 200)
 	if endpoint.request.Before != "prev-1" || endpoint.request.Cursor != "" {
 		t.Fatalf("reverse request = %+v", endpoint.request)
+	}
+}
+
+// 已绑定会话的续读复用最近一次 snapshot；不带 session 的请求每次现取并刷新它，过期后续读也现取。
+func TestTranscriptSessionReadsReuseARecentSnapshot(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane(agentlog.AgentClaude, "/srv/proj", ""),
+		page:     herdr.TranscriptPage{Supported: true, Messages: []agentlog.Record{}, Candidates: []agentlog.Candidate{}},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c1"), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&before=b1"), "", nil, 200)
+	if endpoint.snapshots != 1 {
+		t.Fatalf("snapshots = %d, want the open's snapshot reused", endpoint.snapshots)
+	}
+
+	endpoint.snapshot = agentPane(agentlog.AgentClaude, "/srv/moved", "")
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c2"), "", nil, 200)
+	if endpoint.snapshots != 2 || endpoint.scope.CWD != "/srv/moved" {
+		t.Fatalf("snapshots = %d, scope = %+v; want the open to refresh the cache", endpoint.snapshots, endpoint.scope)
+	}
+
+	cache := &fixture.api.transcriptSnapshots
+	cache.mu.Lock()
+	entry := cache.entries[fixture.host.ID]
+	entry.taken = entry.taken.Add(-transcriptSnapshotTTL - time.Second)
+	cache.entries[fixture.host.ID] = entry
+	cache.mu.Unlock()
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c3"), "", nil, 200)
+	if endpoint.snapshots != 3 {
+		t.Fatalf("snapshots = %d, want an expired snapshot refreshed", endpoint.snapshots)
+	}
+}
+
+// 对话页里唤醒休眠会话：休眠记录删掉后，缓存里那份 shell snapshot 认不出 agent，续读要现取一次而不是报 no_agent。
+func TestTranscriptSessionReadRefreshesASnapshotThatLostTheAgent(t *testing.T) {
+	endpoint := &transcriptTestEndpoint{
+		snapshot: agentPane("", "/srv/proj", ""),
+		page:     herdr.TranscriptPage{Supported: true, Messages: []agentlog.Record{}, Candidates: []agentlog.Candidate{}},
+	}
+	fixture := newTranscriptFixture(t, endpoint)
+	ctx := t.Context()
+	if err := fixture.db.PutAgentHibernation(ctx, store.AgentHibernation{HostID: fixture.host.ID, PaneID: "w1:p1", SessionID: hibernateTestSession,
+		Title: "t", AgentStatus: "done", StateChangeSeq: 1, State: store.HibernationHibernated}); err != nil {
+		t.Fatal(err)
+	}
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", ""), "", nil, 200)
+	if endpoint.scope.Agent != agentlog.AgentClaude {
+		t.Fatalf("hibernated open read agent %q", endpoint.scope.Agent)
+	}
+
+	endpoint.snapshot = agentPane(agentlog.AgentClaude, "/srv/proj", "")
+	fixture.api.dropHibernation(ctx, fixture.host.ID, "w1:p1")
+	requestJSON(t, fixture.client, "GET", fixture.url("w1:p1", "session=s1&cursor=c1"), "", nil, 200)
+	if endpoint.scope.Agent != agentlog.AgentClaude || endpoint.snapshots != 2 {
+		t.Fatalf("read after wake: agent %q snapshots %d; want claude from a fresh snapshot", endpoint.scope.Agent, endpoint.snapshots)
 	}
 }
 

@@ -171,6 +171,22 @@ func tailGeminiRecords(records []agentlog.Record) ([]agentlog.Record, int) {
 	return records[first:], first
 }
 
+// geminiLineBoundary 把尾部页的起点挪到行首：字节游标只能落在行首，同一行解出的记录
+// （一条消息拆出的工具结果、$set 里的多条消息）不能拆到两页。往后挪会让本页变空时整行放进本页。
+func geminiLineBoundary(offsets []int64, first int) int {
+	moved := first
+	for moved > 0 && moved < len(offsets) && offsets[moved] == offsets[moved-1] {
+		moved++
+	}
+	if moved < len(offsets) {
+		return moved
+	}
+	for first > 0 && offsets[first] == offsets[first-1] {
+		first--
+	}
+	return first
+}
+
 func headGeminiRecords(records []agentlog.Record) ([]agentlog.Record, int) {
 	last := 0
 	size := 0
@@ -273,7 +289,9 @@ func transcriptGeminiTail(ctx context.Context, files transcriptFS, codec transcr
 	if sessionID == "" || !geminiOwned(ctx, files, headDoc.ProjectHash, rel, cwd) {
 		return transcriptSessionLost(ctx, files, codec, agent, cwd)
 	}
-	pageRecords, first := tailGeminiRecords(document.Records)
+	_, first := tailGeminiRecords(document.Records)
+	first = geminiLineBoundary(document.Offsets, first)
+	pageRecords := document.Records[first:]
 	page := TranscriptPage{
 		Supported: true,
 		Agent:     agent,
@@ -291,8 +309,13 @@ func transcriptGeminiTail(ctx context.Context, files transcriptFS, codec transcr
 		return transcriptDegrade(ChatReasonInternalError, agent)
 	}
 	page.NextCursor = next
-	if alignedStart > 0 {
-		previous, err := codec.seal(sessionID, rel, identity, geminiBytePosition(part.Data, start, alignedStart))
+	// before 页紧接本页第一条往前读；窗口里没放进本页的记录留给它。
+	previousAt := alignedStart
+	if first > 0 {
+		previousAt = document.Offsets[first]
+	}
+	if previousAt > 0 {
+		previous, err := codec.seal(sessionID, rel, identity, geminiBytePosition(part.Data, start, previousAt))
 		if err != nil {
 			return transcriptDegrade(ChatReasonInternalError, agent)
 		}

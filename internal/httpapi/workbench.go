@@ -344,7 +344,26 @@ func (s *workbenchSession) sendSnapshot() error {
 	s.updateGeometrySnapshot(snapshot)
 	s.events.observe(snapshot)
 	s.refreshViewports()
-	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": snapshot, "at": time.Now().UTC()})
+	view, overlaid := s.api.reconciledOverlay(ctx, s.owner, s.hostID, s.endpoint, snapshot)
+	view, _, finished := s.api.observeAgents(s.hostID, view, time.Now())
+	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.hostID, overlaid), "seen": s.seenRounds(ctx), "finished_in_idle": finished, "at": time.Now().UTC()})
+}
+
+// seenRounds maps each pane of this host to the state_change_seq the user last
+// looked at in the Web client, so the page shows those finished rounds as idle.
+// A failed read only leaves Herdr's own status on screen.
+func (s *workbenchSession) seenRounds(ctx context.Context) map[string]int64 {
+	seen := make(map[string]int64)
+	markers, err := s.api.store.AgentSeenForUser(ctx, s.owner)
+	if err != nil {
+		return seen
+	}
+	for _, marker := range markers {
+		if marker.HostID == s.hostID {
+			seen[marker.PaneID] = marker.StateChangeSeq
+		}
+	}
+	return seen
 }
 
 func (s *workbenchSession) invalidateEndpoint() {
@@ -609,6 +628,10 @@ func (s *workbenchSession) handleBinary(encoded []byte) {
 	switch frame.Opcode {
 	case terminalwire.OpcodeInput:
 		if stream.closing.Load() {
+			return
+		}
+		if s.api.transitions.active(s.hostID, stream.paneID) {
+			_ = s.writer.JSON(s.ctx, map[string]any{"t": "error", "code": "pane_hibernated", "message": hibernationTransitionMessage, "stream_id": stream.id, "stream_epoch": stream.epoch, "pane_id": stream.paneID})
 			return
 		}
 		if stream.input != nil {
@@ -929,6 +952,10 @@ func (s *workbenchSession) call(message workbenchMessage) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
+	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.transitions.active(s.hostID, paneID) {
+		s.writeRequestError(message.RequestID, "pane_hibernated", hibernationTransitionMessage)
+		return
+	}
 	result, err := s.endpoint.Call(ctx, message.Method, params)
 	if paneID := screenInputPane(message.Method, params); paneID != "" {
 		// Even a failed or uncertain write may have reached the PTY; reread now.
@@ -945,7 +972,7 @@ func (s *workbenchSession) call(message workbenchMessage) {
 func allowedMethod(method string) bool {
 	_, ok := map[string]struct{}{
 		"pane.split": {}, "pane.close": {}, "pane.zoom": {}, "pane.focus_direction": {}, "pane.swap": {}, "pane.resize": {}, "pane.rename": {}, "pane.input.set": {},
-		"layout.set_split_ratio": {}, "tab.create": {}, "tab.close": {}, "tab.rename": {}, "workspace.create": {}, "workspace.close": {}, "workspace.rename": {},
+		"layout.set_split_ratio": {}, "tab.create": {}, "tab.close": {}, "tab.rename": {}, "workspace.create": {}, "workspace.close": {}, "workspace.rename": {}, "workspace.move": {},
 		"worktree.list": {}, "worktree.create": {}, "worktree.open": {}, "worktree.remove": {},
 		"pane.send_text": {}, "pane.send_keys": {}, "pane.send_input": {}, "pane.read": {}, "agent.prompt": {}, "agent.wait": {}, "agent.send_keys": {},
 	}[method]

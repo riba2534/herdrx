@@ -13,6 +13,7 @@ afterEach(() => window.history.replaceState(null, '', '/'))
 describe('workbench deep links', () => {
   it('builds and parses /h/<host>?pane=<pane>', () => {
     expect(workbenchPaneURL('host 1', 'w1:p1')).toBe('/h/host%201?pane=w1%3Ap1')
+    expect(workbenchPaneURL('host 1', 'w1:p1', true)).toBe('/h/host%201?pane=w1%3Ap1&terminal=1')
     expect(readPaneParam('?pane=w1%3Ap1')).toBe('w1:p1')
     expect(readPaneParam('')).toBe('')
     expect(readPaneParam(`?pane=${'p'.repeat(257)}`)).toBe('')
@@ -38,7 +39,7 @@ describe('workbench deep links', () => {
     expect(onFocus).not.toHaveBeenCalled()
     expect(window.location.search).toContain('pane=')
     rerender({ current: snapshot })
-    expect(onFocus).toHaveBeenCalledExactlyOnceWith({ workspaceID: 'w2', tabID: 't5', paneID: 'w2:p3' })
+    expect(onFocus).toHaveBeenCalledExactlyOnceWith({ workspaceID: 'w2', tabID: 't5', paneID: 'w2:p3' }, false)
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/h/host-1?view=x#top')
     expect(window.history.state).toEqual({ keep: 1 })
     rerender({ current: { ...snapshot } })
@@ -46,8 +47,16 @@ describe('workbench deep links', () => {
     expect(onMissing).not.toHaveBeenCalled()
   })
 
+  it('asks to open the terminal with terminal=1 and removes both parameters', () => {
+    window.history.replaceState(null, '', '/h/host-1?pane=w2%3Ap3&terminal=1&view=x')
+    const onFocus = vi.fn()
+    renderHook(() => usePaneDeepLink(snapshot, onFocus, vi.fn()))
+    expect(onFocus).toHaveBeenCalledExactlyOnceWith({ workspaceID: 'w2', tabID: 't5', paneID: 'w2:p3' }, true)
+    expect(window.location.search).toBe('?view=x')
+  })
+
   it('reports a pane that has been closed', () => {
-    window.history.replaceState(null, '', '/h/host-1?pane=gone')
+    window.history.replaceState(null, '', '/h/host-1?pane=gone&terminal=1')
     const onFocus = vi.fn()
     const onMissing = vi.fn()
     renderHook(() => usePaneDeepLink(snapshot, onFocus, onMissing))
@@ -66,11 +75,13 @@ describe('workbench deep links', () => {
       act(() => { worker.dispatchEvent(new MessageEvent('message', { data: { type: 'FOCUS_PANE', pane: 'w2:p3' } })) })
       act(() => { worker.dispatchEvent(new MessageEvent('message', { data: { type: 'FOCUS_PANE', pane: 'w2:p3' } })) })
       expect(onFocus).toHaveBeenCalledTimes(2)
+      expect(onFocus).toHaveBeenLastCalledWith(expect.anything(), false)
       act(() => {
-        window.history.pushState({}, '', '/h/host-1?pane=w2%3Ap3')
+        window.history.pushState({}, '', '/h/host-1?pane=w2%3Ap3&terminal=1')
         window.dispatchEvent(new PopStateEvent('popstate'))
       })
       expect(onFocus).toHaveBeenCalledTimes(3)
+      expect(onFocus).toHaveBeenLastCalledWith(expect.anything(), true)
     } finally {
       Reflect.deleteProperty(navigator, 'serviceWorker')
     }

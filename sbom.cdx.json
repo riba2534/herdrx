@@ -18,11 +18,11 @@
     "properties": [
       {
         "name": "herdrx:go.mod:sha256",
-        "value": "99afd9f4bff984a719842b578d0ff687dadd0d511445947226bd2aa007796601"
+        "value": "eb44117c8e9e67b50e7f12d376c4d2815a55ab163b2e9a4f6654e9fd39e5c805"
       },
       {
         "name": "herdrx:go.sum:sha256",
-        "value": "609753e29134b89e4cbd646b657070343071185f5fa03dbea76802e020225392"
+        "value": "9868ff95e63bcf2687dd25aa6c637b96f348e80fb70b2543ed00212e17e1f221"
       },
       {
         "name": "herdrx:web/pnpm-lock.yaml:sha256",
@@ -416,9 +416,9 @@
     {
       "type": "library",
       "name": "github.com/klauspost/compress",
-      "version": "v1.19.1",
-      "bom-ref": "pkg:golang/github.com/klauspost/compress@v1.19.1",
-      "purl": "pkg:golang/github.com/klauspost/compress@v1.19.1",
+      "version": "v1.20.2",
+      "bom-ref": "pkg:golang/github.com/klauspost/compress@v1.20.2",
+      "purl": "pkg:golang/github.com/klauspost/compress@v1.20.2",
       "licenses": [
         {
           "expression": "Apache-2.0 AND BSD-3-Clause AND MIT"

@@ -45,6 +45,57 @@ describe('DialogCard', () => {
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
   })
 
+  it('shows the same wording as the Web UI card for the free-text and chat items', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-q', kind: 'question', title: '输出格式用 json 还是 yaml？', lines: [], free_index: 3, chat_index: 4, options: [
+      { index: 1, label: 'json', selected: false, description: '输出格式用 JSON' },
+      { index: 2, label: 'yaml', selected: false, description: '输出格式用 YAML' },
+      { index: 3, label: 'Type something.', selected: true },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValueOnce({ dialog: question }).mockResolvedValue({ dialog: null })
+    const answer = vi.spyOn(api, 'answerPaneDialog').mockResolvedValue({ ok: true })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    await screen.findByRole('group', { name: question.title })
+    expect([...document.querySelectorAll('.dialog-card-label')].map((label) => label.textContent)).toEqual(['json', 'yaml', '自己填写答案', '不选，直接和 Claude 聊'])
+    expect(screen.getByRole('button', { name: /^json/ })).toHaveTextContent('输出格式用 JSON')
+    fireEvent.click(screen.getByRole('button', { name: /直接和 Claude 聊/ }))
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('host', 'w1:p1', 'fp-q', 4))
+    expect(await screen.findByText('已选择：不选，直接和 Claude 聊')).toBeInTheDocument()
+  })
+
+  it('shows the question header from the screen as a chip instead of the tab line', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-report', kind: 'question', header: '报告格式', title: '这次的报告要保存成哪种格式？', lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'], free_index: 3, chat_index: 4, options: [
+      { index: 1, label: 'json', selected: true, description: '结构化，脚本直接读' },
+      { index: 2, label: 'csv', selected: false, description: '表格软件能打开' },
+      { index: 3, label: 'Type something.', selected: false },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    const card = await screen.findByRole('group', { name: question.title })
+    expect(card.querySelector('.dialog-card-chip')).toHaveTextContent('报告格式')
+    expect(card).toHaveTextContent('报告生成后会交给后续的脚本读取。')
+    expect(card).not.toHaveTextContent('☐')
+    expect(screen.getByRole('button', { name: /^csv/ })).toHaveTextContent('表格软件能打开')
+  })
+
+  it('offers no one-click answer for a Claude multi-select page', async () => {
+    const question: PaneDialog = { fingerprint: 'fp-multi', kind: 'question', title: '提交前要跑哪些检查？', lines: [], free_index: 3, chat_index: 4, multiple: true, checked: [1], free_text: '', action: { label: 'Submit', selected: false }, options: [
+      { index: 1, label: '类型检查', selected: true },
+      { index: 2, label: '单元测试', selected: false },
+      { index: 3, label: 'Type something', selected: false },
+      { index: 4, label: 'Chat about this', selected: false },
+    ] }
+    vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+    const answer = vi.spyOn(api, 'answerPaneDialog').mockResolvedValue({ ok: true })
+    render(<DialogCard hostID="host" paneID="w1:p1"/>)
+    const card = await screen.findByRole('group', { name: question.title })
+    expect(card).toHaveTextContent('这是多选题，请在对话视图里作答或打开终端。')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['收起对话框卡片'])
+    expect(answer).not.toHaveBeenCalled()
+  })
+
   it('refreshes the card and explains in Chinese when the dialog changed before the answer', async () => {
     const changed = { ...dialog, fingerprint: 'fedcba9876543210', title: 'Would you like to proceed?' }
     vi.spyOn(api, 'paneDialog').mockResolvedValueOnce({ dialog }).mockResolvedValue({ dialog: changed })

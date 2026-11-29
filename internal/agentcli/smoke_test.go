@@ -149,6 +149,11 @@ exit 0
 			_ = serveCmd.Process.Kill()
 		}
 	}()
+	disarmReaper, err := armServeReaper(daemonPid)
+	if err != nil {
+		t.Fatalf("arm serve reaper: %v", err)
+	}
+	t.Cleanup(disarmReaper)
 
 	// 轮询等待 control.sock 就绪
 	sockPath := filepath.Join(runtimeDir, "control.sock")
@@ -230,6 +235,7 @@ exit 0
 	if err := serveCmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM: %v", err)
 	}
+	disarmReaper()
 	waitErr := serveCmd.Wait()
 	t.Logf("Subprocess exited gracefully: %v", waitErr)
 

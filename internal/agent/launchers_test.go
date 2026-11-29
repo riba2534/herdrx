@@ -122,3 +122,46 @@ func TestSSHServerFailsAnInternalSpecWithoutACase(t *testing.T) {
 		t.Fatalf("daemon stopped serving: %+v", result)
 	}
 }
+
+func TestAgentsCommandIsAnExactInternalCommand(t *testing.T) {
+	spec, err := ParseCommand(AgentsCommand)
+	if err != nil || spec.Internal != "agents" || len(spec.Args) != 0 {
+		t.Fatalf("spec=%+v err=%v", spec, err)
+	}
+	if command, err := ExecutableCommand(spec, "/opt/herdr"); err == nil || command != nil {
+		t.Fatal("the agents spec became a command")
+	}
+}
+
+func TestSSHServerServesAgents(t *testing.T) {
+	launcherstest.IsolateAgents(t, "sh")
+	_, server, clientConfig, _, _ := setupTestSSH(t, true, false)
+	client, err := dialLocalTCP(t, server, clientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	result := runExec(t, client, AgentsCommand)
+	if result.err != nil || result.status != 0 || result.stdout != string(launchers.FormatAgents(launcherstest.InstalledAgents)) {
+		t.Fatalf("result = %+v", result)
+	}
+	if strings.Contains(result.stdout+result.stderr, "agent-alias-body") {
+		t.Fatalf("an alias body left the host: %+v", result)
+	}
+	if result := runExec(t, client, AgentsCommand+" codex"); result.err == nil {
+		t.Fatalf("daemon accepted an argument: %+v", result)
+	}
+}
+
+func TestSSHServerRefusesAgentsBeforePairing(t *testing.T) {
+	_, server, clientConfig, _, _ := setupTestSSH(t, false, false)
+	client, err := dialLocalTCP(t, server, clientConfig)
+	if err != nil {
+		t.Skipf("unpaired handshake rejected: %v", err)
+	}
+	defer client.Close()
+	if result := runExec(t, client, AgentsCommand); result.err == nil || result.stdout != "" {
+		t.Fatalf("unpaired agent ran the probe: %+v", result)
+	}
+}

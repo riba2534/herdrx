@@ -568,6 +568,12 @@ func (s *IPCServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	renew := r.URL.Query().Get("renew") == "true"
 	if !renew && shouldRestoreEphemeral(cfg) {
+		// A cached string pinned to another relay must not answer an explicit
+		// workbench request: the website would dial a relay the user did not pick.
+		if input.Relay != nil && !sameWorkbenchRelay(regionFromConfig(cfg), input.Relay) {
+			http.Error(w, fmt.Sprintf("an unexpired connection string already exists, but it uses %s, not the workbench relay in this command; append --renew to the command you just copied to revoke it and issue one through the workbench, or run herdrx connect --plain to print the existing one", describeRelay(regionFromConfig(cfg))), http.StatusConflict)
+			return
+		}
 		res, rerr := s.reuseUnexpiredEnrollment(cfg)
 		if rerr != nil {
 			http.Error(w, rerr.Error(), http.StatusInternalServerError)
@@ -700,19 +706,57 @@ func (s *IPCServer) startEphemeralFromConfig(cfg Config) error {
 	return nil
 }
 
-func (s *IPCServer) issueEnrollment(cfg Config, renew bool, relays ...*tunnel.RelayBootstrap) (ConnectResult, error) {
-	s.mu.Lock()
-	if s.ephemServer != nil {
-		_ = s.ephemServer.Close()
-		s.ephemServer = nil
+// revokePendingEnrollment is the first step of --renew, ahead of relay
+// selection: once the user asks to revoke, a failed relay or listener must not
+// leave the old string usable. The revocation is persisted before the
+// listeners close; if it cannot be saved the old string stays valid (a restart
+// would restore it), so nothing is closed and the error says so.
+func (s *IPCServer) revokePendingEnrollment(cfg Config) (Config, error) {
+	updated, err := s.store.Update(func(c *Config) error {
+		if c.Paired || c.Binding.Status == "active" {
+			return errors.New("agent binding changed during connect")
+		}
+		c.Enrollment = agent.EnrollmentConfig{}
+		c.Binding = agent.BindingConfig{Status: "none", Epoch: agent.NextEpoch(c.Binding.Epoch)}
+		return nil
+	})
+	if err != nil {
+		if !shouldRestoreEphemeral(cfg) {
+			return cfg, fmt.Errorf("revoke pending connection string: %w", err)
+		}
+		until := cfg.Enrollment.ExpiresAt
+		if cfg.Binding.Status == "prepared" && cfg.Binding.PreparedExpiresAt.After(until) {
+			until = cfg.Binding.PreparedExpiresAt
+		}
+		return cfg, fmt.Errorf("the old connection string is still valid until %s because revoking it failed: %v; make %s writable, then rerun herdrx connect --renew --plain to revoke it, or run herdrx unpair", until.Local().Format("15:04:05 MST"), err, s.store.ConfigPath())
 	}
-	if renew && cfg.Binding.Status == "prepared" && s.formalServer != nil {
-		_ = s.formalServer.Close()
+	s.mu.Lock()
+	s.closeEphemeralLocked()
+	var formal *tunnel.PermanentTailcatServer
+	if cfg.Binding.Status == "prepared" && s.formalServer != nil {
+		formal = s.formalServer
 		s.formalServer = nil
 		s.formalClientNode = ""
 	}
+	s.remoteListenerActive = s.formalServer != nil
 	s.mu.Unlock()
+	if formal != nil {
+		_ = formal.Close()
+	}
+	return updated, nil
+}
 
+func (s *IPCServer) issueEnrollment(cfg Config, renew bool, relays ...*tunnel.RelayBootstrap) (result ConnectResult, err error) {
+	if renew {
+		if cfg, err = s.revokePendingEnrollment(cfg); err != nil {
+			return ConnectResult{}, err
+		}
+		defer func() {
+			if err != nil {
+				err = fmt.Errorf("the old connection string was revoked, but a new one could not be issued: %w; rerun herdrx connect --plain", err)
+			}
+		}()
+	}
 	enrollmentID, err := newEnrollmentID()
 	if err != nil {
 		return ConnectResult{}, err
@@ -736,7 +780,15 @@ func (s *IPCServer) issueEnrollment(cfg Config, renew bool, relays ...*tunnel.Re
 		}
 		nodes = append(nodes, cfg.RelayProbePrivate.Public())
 	}
-	region, relayStatus := selectWorkbenchRelay(context.Background(), cfg, selected, nodes)
+	// Select before closing the listener; --renew already revoked it above.
+	region, relayStatus := selectEnrollmentRelay(context.Background(), cfg, selected, nodes)
+
+	s.mu.Lock()
+	if s.ephemServer != nil {
+		_ = s.ephemServer.Close()
+		s.ephemServer = nil
+	}
+	s.mu.Unlock()
 
 	hostSigner, err := ssh.ParsePrivateKey([]byte(cfg.SSHHostPrivate))
 	if err != nil {

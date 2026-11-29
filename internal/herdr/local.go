@@ -25,6 +25,8 @@ type LocalEndpoint struct {
 	Binary      string
 	SocketPath  string
 	SessionName string
+
+	skills claudeSkillsCache
 }
 
 func NewLocalEndpoint(binary, sessionName string) (*LocalEndpoint, error) {

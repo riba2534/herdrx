@@ -9,6 +9,7 @@ import { InteractionCard } from './InteractionCard'
 import { ChatThinking } from './ChatThinking'
 import { DiffView } from './DiffView'
 import { ChatChips } from './ChatChips'
+import { FileRefContext } from './FileRefContext'
 
 let sequence = 0
 function tool(name: string, input: unknown, result?: Partial<ToolResult> & { output: string }): ToolEntry {
@@ -96,6 +97,30 @@ describe('ActionRow', () => {
     expect(screen.getByRole('button', { name: /调用 docs · read page/ })).toBeVisible()
     render(<ActionRow entry={tool('', undefined, { output: 'orphan' })} live={false}/>)
     expect(screen.getByRole('button', { name: /工具结果/ })).toBeVisible()
+  })
+
+  it('offers a preview of the file once a file tool is expanded, inside the chat view only', () => {
+    const open = vi.fn()
+    const read = tool('Read', { file_path: '/srv/app/calc.py' }, { output: '1\tdef add(a, b):' })
+    const edit = tool('Edit', { file_path: '/srv/app/calc.py', old_string: 'add', new_string: 'plus' }, { output: 'ok' })
+    const relative = tool('Read', { file_path: 'notes.md' }, { output: '' })
+    const chat = render(<FileRefContext.Provider value={{ open }}>
+      <ActionRow entry={read} live={false}/><ActionRow entry={edit} live={false}/><ActionRow entry={relative} live={false}/>
+    </FileRefContext.Provider>)
+    expect(screen.queryByRole('button', { name: /^预览/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^读取 calc\.py（/ }))
+    fireEvent.click(screen.getByRole('button', { name: '预览 calc.py' }))
+    expect(open).toHaveBeenCalledWith({ path: '/srv/app/calc.py' })
+    fireEvent.click(screen.getByRole('button', { name: /^编辑 calc\.py（/ }))
+    expect(screen.getAllByRole('button', { name: '预览 calc.py' })).toHaveLength(2)
+    // 没有会话目录时相对路径拼不出来，不给按钮。
+    fireEvent.click(screen.getByRole('button', { name: /^读取 notes\.md（/ }))
+    expect(screen.queryByRole('button', { name: '预览 notes.md' })).toBeNull()
+    chat.unmount()
+    // 计划卡片等对话视图以外的地方没有 provider，不给预览。
+    render(<ActionRow entry={tool('Write', { file_path: '/srv/app/new.py', content: 'x = 1\n' }, { output: 'ok' })} live={false}/>)
+    fireEvent.click(screen.getByRole('button', { name: /new\.py（/ }))
+    expect(screen.queryByRole('button', { name: /^预览/ })).toBeNull()
   })
 })
 

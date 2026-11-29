@@ -67,9 +67,19 @@ func (r *processUpdateRunner) Restart(name string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	disarm, err := armServeReaper(cmd.Process.Pid)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
 	r.process = cmd
 	r.exited = make(chan error, 1)
-	go func() { r.exited <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		disarm() // serve 会自己退出（crashVersion），只能回收后立刻解除
+		r.exited <- err
+	}()
 	if r.crashVersion != "" {
 		raw, err := exec.Command(r.stable, "version").Output()
 		if err == nil && strings.Contains(string(raw), r.crashVersion) {

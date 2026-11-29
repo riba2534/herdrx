@@ -126,6 +126,11 @@ export type ChatRecord = {
    * 缺省即普通输入。
    */
   queued?: boolean
+  /**
+   * 不是用户提问、却让 Agent 另起一轮的系统记录（Claude 空闲时到达的后台任务通知）。只出现在
+   * `system` 记录上，缺省即落在当前轮里。
+   */
+  starts_turn?: boolean
 }
 
 /**
@@ -166,7 +171,9 @@ export type ChatBinding = (typeof CHAT_BINDINGS)[number]
  * - `log_root_unavailable`   远端日志根不存在、不可读，或取不到 `$HOME`。
  * - `session_unavailable`    `session` 参数已失效（文件被删除 / 轮转 / 不再是同一个身份）。
  * - `no_session_candidates`  supported 成立，但当前 pane agent + 精确 cwd 下没有候选。
- * - `read_denied`            路径逃逸、符号链接、非普通文件被拒。
+ * - `session_pending`        Herdr 集成为该 pane 上报了会话 id（kind=id），候选里还没有它：
+ *                            Agent 多半还没写第一条记录。照样附带 `candidates`，写下后按证据认领。
+ * - `read_denied`           路径逃逸、符号链接、非普通文件被拒。
  * - `unrecognized_format`    文件存在但不是可识别的会话日志（字段形状全不匹配）。
  * - `read_limit_exceeded`    受限读取超出预算（压缩输入 / 解压输出 / 单文件大小超限）。
  *                            它是明确的"读不下"，**不是**空日志，也**不是**格式错误。
@@ -180,6 +187,7 @@ export const CHAT_REASONS = [
   'log_root_unavailable',
   'session_unavailable',
   'no_session_candidates',
+  'session_pending',
   'read_denied',
   'unrecognized_format',
   'read_limit_exceeded',
@@ -221,7 +229,8 @@ export type StructuredChatQuery = {
  * 状态组合是闭合的：
  * 1. `supported: false` → `reason` 必填，`messages: []`，`candidates` 可省略。
  * 2. `supported: true` 且无 `session` → 返回 `candidates`，`messages: []`。
- *    候选为空时 `reason: 'no_session_candidates'`。
+ *    候选为空时 `reason: 'no_session_candidates'`；Herdr 上报的会话 id 不在候选里时
+ *    `reason: 'session_pending'`（候选照常返回）。
  * 3. `supported: true` 且 `session` 失效 → `reason: 'session_unavailable'`，
  *    同时重新返回 `candidates` 让用户重选，`messages: []`，`reset: true`。
  * 4. `supported: true` 且已绑定 → `messages` 为该页记录，`binding: 'selected'`，
@@ -307,6 +316,8 @@ export type StructuredChatState = {
   messages: ChatRecord[]
   nextCursor?: string
   previousCursor?: string
+  /** 「加载更早」读不到时的原因：只由反向页设置，正向轮询不清，刷新、重新选择会话或 reset 时才清。 */
+  earlierBlocked?: ChatReason
   hasMore: boolean
   skipped: number
   truncated: number

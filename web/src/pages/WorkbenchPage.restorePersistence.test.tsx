@@ -4,7 +4,7 @@ import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
-import type { Snapshot } from '../types'
+import type { SeenRounds, Snapshot } from '../types'
 
 const snapshot: Snapshot = {
   protocol: 1, version: 'test', focused_workspace_id: 'w1', focused_tab_id: 't1', focused_pane_id: 'p1',
@@ -15,7 +15,7 @@ const snapshot: Snapshot = {
   layouts: [],
 }
 vi.mock('../lib/workbench', () => ({ WorkbenchClient: class {
-  onSnapshot(handler: (snapshot: Snapshot) => void) { handler(snapshot); return () => {} }
+  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds) => void) { handler(snapshot, {}); return () => {} }
   onState(handler: (state: string) => void) { handler('ready'); return () => {} }
   onEpoch() { return () => {} }
   connect() {}
@@ -43,10 +43,13 @@ it('keeps saving manual selections after a slow restore response arrives', async
   let restored!: (value: { session: { host_id: string; workspace_id: string; tab_id: string; pane_id: string } }) => void
   vi.mocked(api.workbenchSession).mockImplementationOnce(() => new Promise((resolve) => { restored = resolve }))
   render(<WorkbenchPage hostID="host"/>)
-  fireEvent.click(await screen.findByRole('button', { name: /agent1/ }))
+  // Shell 侧栏的 Agent 行也写着所在工作区：点工作区那一行。
+  const workspaceRow = (name: RegExp) => screen.getAllByRole('button', { name }).find((row) => row.classList.contains('workspace-row'))!
+  await screen.findAllByRole('button', { name: /Workspace 1/ })
+  fireEvent.click(workspaceRow(/Workspace 1/))
   await act(async () => restored({ session: { host_id: 'host', workspace_id: 'w2', tab_id: 't2', pane_id: 'p2' } }))
   await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'w1' })))
-  expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
-  fireEvent.click(screen.getByRole('button', { name: /agent2/ }))
+  expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('Workspace 1')
+  fireEvent.click(workspaceRow(/Workspace 2/))
   await waitFor(() => expect(api.saveWorkbenchSession).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'w2' })))
 })

@@ -212,7 +212,7 @@ describe('TerminalPane paste interception', () => {
     const input = vi.spyOn(client, 'sendInput').mockReturnValue(true)
     const call = vi.spyOn(client, 'call')
     let send: ((data: string) => void) | null = null
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} onControlReady={(handler) => { send = handler }} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} onControlReady={(handler) => { send = handler }} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     act(() => send!('sent once'))
     act(() => frames.mock.calls[0][2]!('herdr: command not found'))
@@ -229,6 +229,46 @@ describe('TerminalPane paste interception', () => {
     act(() => send!('new explicit input'))
     expect(input).toHaveBeenLastCalledWith(8, 'new explicit input')
   })
+  it('sends no keys, text or images while the session is hibernating or waking, and says to wait', async () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    const input = vi.spyOn(client, 'sendInput').mockReturnValue(true)
+    const call = vi.spyOn(client, 'call').mockResolvedValue({})
+    const paste = vi.spyOn(api, 'pasteImage').mockResolvedValue({ ok: true, path: '/staged/a.png', injected: true })
+    let send: ((data: string) => void) | null = null
+    let sendKey: ((key: string) => void) | undefined
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, onControlReady: (handler: ((data: string) => void) | null, key?: (key: string) => void) => { send = handler; sendKey = key }, theme: {}, enhancedContrast: false, toolsTarget: document.body }
+    const view = render(<TerminalPane {...props} hibernation="hibernating"/>)
+    await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('status')).toHaveTextContent('正在休眠，稍等几秒')
+    const typeAll = () => {
+      act(() => terminalHarness.dataHandler?.('typed'))
+      act(() => send!('from the dock'))
+      act(() => sendKey!('shift+enter'))
+    }
+    typeAll()
+    const pasteImage = () => {
+      const pasteEvent = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(pasteEvent, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => new File(['png'], 'a.png', { type: 'image/png' }) }] } })
+      fireEvent(document.querySelector('.terminal-host')!, pasteEvent)
+    }
+    pasteImage()
+    expect(await screen.findByText('正在休眠，稍等几秒后再粘贴图片。')).toBeInTheDocument()
+    view.rerender(<TerminalPane {...props} hibernation="waking"/>)
+    expect(screen.getByRole('status')).toHaveTextContent('正在恢复，稍等几秒')
+    typeAll()
+    await act(async () => {})
+    expect(input).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+    expect(paste).not.toHaveBeenCalled()
+    // 已休眠（shell 在前台）照常能打字。
+    view.rerender(<TerminalPane {...props} hibernation="hibernated"/>)
+    for (const text of ['正在休眠，稍等几秒', '正在恢复，稍等几秒']) expect(screen.queryByText(text)).not.toBeInTheDocument()
+    act(() => terminalHarness.dataHandler?.('ls'))
+    expect(input).toHaveBeenLastCalledWith(7, 'ls')
+  })
+
   it('sends input typed before the first open, but never replays input typed while reconnecting', async () => {
     const client = new WorkbenchClient('hst_test')
     const resolvers: Array<(id: number) => void> = []
@@ -399,7 +439,7 @@ describe('TerminalPane paste interception', () => {
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
     const acknowledge = vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
     const read = vi.spyOn(client, 'call').mockResolvedValue({ read: { text: 'first\nsecond\r\nthird' } })
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     const live = new TextEncoder().encode('\x1b[Hlive')
     act(() => frames.mock.calls[0][1]({ streamID: 7, seq: 1n, full: true, cols: 80, rows: 24, ansi: live }))
@@ -434,7 +474,7 @@ describe('TerminalPane paste interception', () => {
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
     vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
     vi.spyOn(client, 'call').mockResolvedValue({ read: { text: 'history line\nnext' } })
-    const { unmount } = render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    const { unmount } = render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     const live = new TextEncoder().encode('\x1b[Hlive')
     act(() => frames.mock.calls[0][1]({ streamID: 7, seq: 1n, full: true, cols: 80, rows: 24, ansi: live }))
@@ -536,7 +576,7 @@ describe('TerminalPane paste interception', () => {
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
     vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
     const read = vi.spyOn(client, 'call').mockResolvedValue({ read: { text: 'history-keep' } })
-    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, display: { fontSize: 14, zoom: 100, mode: 'fixed' as const } }
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, toolsTarget: document.body, display: { fontSize: 14, zoom: 100, mode: 'fixed' as const } }
     const { rerender } = render(<TerminalPane {...props} layoutVersion={0}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     const encode = (text: string) => new TextEncoder().encode(text)
@@ -621,7 +661,7 @@ describe('TerminalPane paste interception', () => {
     enableSizing(client)
     const resize = vi.spyOn(client, 'resize').mockImplementation(() => {})
     vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
-    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, display: { fontSize: 14, zoom: 100, mode: 'fixed' as const } }
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, toolsTarget: document.body, display: { fontSize: 14, zoom: 100, mode: 'fixed' as const } }
     const { rerender } = render(<TerminalPane {...props} layoutVersion={0}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     const emit = (seq: bigint, cols: number, rows: number) => act(() => frames.mock.calls[0][1]({ streamID: 7, seq, full: true, cols, rows, ansi: new TextEncoder().encode('authoritative frame') }))
@@ -805,7 +845,7 @@ describe('TerminalPane paste interception', () => {
     const resize = vi.spyOn(client, 'resize').mockImplementation(() => {})
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
     const font = vi.fn()
-    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, sourceCols: 295, sourceRows: 40, onFocus: () => {}, onFontSizeChange: font, theme: {}, enhancedContrast: false }
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, sourceCols: 295, sourceRows: 40, onFocus: () => {}, onFontSizeChange: font, theme: {}, enhancedContrast: false, toolsTarget: document.body }
     const { rerender, unmount } = render(<TerminalPane {...props} display={{ mode: 'fixed', fontSize: 14, zoom: 100 }}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     expect(open).toHaveBeenCalledExactlyOnceWith('p1', 295, 40)
@@ -831,7 +871,7 @@ describe('TerminalPane paste interception', () => {
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
     const sizing = enableSizing(client)
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     sizing.state({ pane_id: 'p1', state: 'other' })
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
@@ -852,7 +892,7 @@ describe('TerminalPane paste interception', () => {
     const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
     const sizing = enableSizing(client)
-    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false }
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, toolsTarget: document.body }
     const { rerender } = render(<TerminalPane {...props}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     await chooseWindowSize()
@@ -883,11 +923,13 @@ describe('TerminalPane paste interception', () => {
     const release = vi.spyOn(client, 'releaseControl').mockImplementation(() => {})
     const resize = vi.spyOn(client, 'resize').mockImplementation(() => {})
     const props = { client, connectionEpoch: 1, onFocus: () => {}, theme: {}, enhancedContrast: false }
-    const panes = (secondActive: boolean, layoutVersion = 0) => <><TerminalPane {...props} pane={mockPane} active={!secondActive} layoutVersion={layoutVersion}/><TerminalPane {...props} pane={{ ...mockPane, pane_id: 'p2', terminal_id: 'term2' }} active={secondActive} layoutVersion={layoutVersion}/></>
+    const tools = [document.createElement('span'), document.createElement('span')]
+    document.body.append(...tools)
+    const panes = (secondActive: boolean, layoutVersion = 0) => <><TerminalPane {...props} pane={mockPane} toolsTarget={tools[0]} active={!secondActive} layoutVersion={layoutVersion}/><TerminalPane {...props} pane={{ ...mockPane, pane_id: 'p2', terminal_id: 'term2' }} toolsTarget={tools[1]} active={secondActive} layoutVersion={layoutVersion}/></>
     const { rerender } = render(panes(false))
     const sections = document.querySelectorAll('.terminal-pane')
-    for (const section of sections) {
-      fireEvent.click(within(section as HTMLElement).getByRole('button', { name: '终端工具' }))
+    for (const [index, section] of [...sections].entries()) {
+      fireEvent.click(within(tools[index]).getByRole('button', { name: '终端工具' }))
       const action = within(section as HTMLElement).getByRole('button', { name: '使用此窗口尺寸' })
       await waitFor(() => expect(action).toBeEnabled())
       fireEvent.click(action)
@@ -900,6 +942,7 @@ describe('TerminalPane paste interception', () => {
     rerender(panes(true, 1))
     await waitFor(() => expect(resize).toHaveBeenCalledWith(7, expect.any(Number), expect.any(Number)))
     expect(resize).toHaveBeenCalledWith(8, expect.any(Number), expect.any(Number))
+    tools.forEach((target) => target.remove())
   })
 
   it('keeps an externally blocked controller retryable and never acquires a zero-sized viewport', async () => {
@@ -910,7 +953,7 @@ describe('TerminalPane paste interception', () => {
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
     const sizing = enableSizing(client)
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     sizing.state({ pane_id: 'p1', state: 'blocked', reason: '请先在对应客户端释放尺寸控制。' })
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
@@ -929,7 +972,7 @@ describe('TerminalPane paste interception', () => {
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const acquire = vi.spyOn(client, 'acquireControl')
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
     expect(screen.getByText(/当前工作台不支持尺寸控制/)).toBeVisible()
@@ -1231,7 +1274,7 @@ describe('TerminalPane paste interception', () => {
     const client = new WorkbenchClient('hst_test')
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
     const toggle = screen.getByRole('button', { name: '选择文本' })
     fireEvent.click(toggle)
@@ -1248,7 +1291,7 @@ describe('TerminalPane paste interception', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('isSecureContext', true)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
     fireEvent.click(screen.getByRole('button', { name: '复制屏幕' }))
     await waitFor(() => expect(read).toHaveBeenCalledWith('pane.read', { pane_id: 'p1', source: 'visible', format: 'text' }))
@@ -1263,7 +1306,7 @@ describe('TerminalPane paste interception', () => {
     vi.spyOn(client, 'call').mockResolvedValue({ read: { text: 'manual copy' } })
     vi.stubGlobal('isSecureContext', false)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body}/>)
     fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
     fireEvent.click(screen.getByRole('button', { name: '复制屏幕' }))
     expect(await screen.findByRole('dialog', { name: '复制屏幕文本' })).toBeInTheDocument()
@@ -1274,7 +1317,20 @@ describe('TerminalPane paste interception', () => {
 describe('TerminalPane header and crop badge', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it('keeps the agent name in the pane layout flow as a separate truncatable label', () => {
+  it('puts the terminal tools into the given header slot and leaves the name to that header', () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    const tools = document.body.appendChild(document.createElement('span'))
+    render(<TerminalPane client={client} pane={{ ...mockPane, label: 'Claude 前端', agent_status: 'working' }} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={tools}/>)
+    expect(within(tools).getByRole('button', { name: '终端工具' })).toHaveAttribute('aria-expanded', 'false')
+    // 名称只留在收起的工具栏里，标题栏已经写着它。
+    expect(screen.getByText('Claude 前端').closest('.terminal-titlebar')).not.toBeNull()
+    expect(document.querySelector('.terminal-pane > .pane-body > .terminal-viewport')).not.toBeNull()
+    tools.remove()
+    expect(document.querySelector('.pane-header')).toBeNull()
+  })
+
+  it('draws its own compact header with the name and view switch in a Shell split', () => {
     const client = new WorkbenchClient('hst_test')
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     render(<TerminalPane client={client} pane={{ ...mockPane, label: 'Claude 前端', agent_status: 'working' }} connectionEpoch={1} active onFocus={() => {}} onViewModeChange={() => {}} theme={{}} enhancedContrast={false}/>)
@@ -1369,6 +1425,7 @@ describe('TerminalPane header and crop badge', () => {
     expect(await screen.findByRole('button', { name: '显示与尺寸：80×40 · 已裁切' })).toBeInTheDocument()
     // The phone layout has no pane header: the view switch lives in the top bar.
     expect(document.querySelector('.pane-header')).toBeNull()
+    expect(screen.queryByRole('button', { name: '终端工具' })).toBeNull()
   })
 
   it('hides the crop badge only after explicitly obtaining size control', async () => {
@@ -1377,7 +1434,7 @@ describe('TerminalPane header and crop badge', () => {
     const client = new WorkbenchClient('hst_test')
     enableSizing(client)
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} display={{ fontSize: 14, zoom: 100, mode: 'fixed' }} sourceCols={80} sourceRows={40} layoutVersion={0}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body} display={{ fontSize: 14, zoom: 100, mode: 'fixed' }} sourceCols={80} sourceRows={40} layoutVersion={0}/>)
     await chooseWindowSize()
     expect(screen.queryByRole('button', { name: /已裁切/ })).not.toBeInTheDocument()
   })
@@ -1458,6 +1515,24 @@ describe('TerminalPane chat view', () => {
     expect(terminalHarness.last?.options.disableStdin).toBe(false)
   })
 
+  it('lets Esc interrupt Claude only in the selected pane of a split', async () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    const call = vi.spyOn(client, 'call').mockResolvedValue({})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ supported: true, agent: 'claude', candidates: [], messages: [] }), { status: 200 })))
+    const pane: Pane = { ...mockPane, agent: 'claude', agent_status: 'working' }
+    const props = { client, hostID: 'hst_test', pane, connectionEpoch: 1, connected: true, onFocus: () => {}, onViewModeChange: () => {}, theme: {}, enhancedContrast: false, viewMode: 'chat' as const }
+    const escapes = () => call.mock.calls.filter(([method, params]) => method === 'pane.send_keys' && JSON.stringify(params).includes('esc'))
+    const { rerender } = render(<TerminalPane {...props} active={false}/>)
+    expect(await screen.findByRole('button', { name: '中断' })).toBeInTheDocument()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(escapes()).toHaveLength(0)
+    rerender(<TerminalPane {...props} active/>)
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    await waitFor(() => expect(escapes()).toHaveLength(1))
+  })
+
   it('exposes one role=switch toggle in the pane header and switches without reopening the stream', async () => {
     const client = new WorkbenchClient('hst_test')
     const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
@@ -1529,7 +1604,7 @@ describe('TerminalPane mobile display and sizing', () => {
     const sizing = enableSizing(client)
     const resize = vi.spyOn(client, 'resize').mockImplementation(() => {})
     const font = vi.fn()
-    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, onFontSizeChange: font, theme: {}, enhancedContrast: false, display: { fontSize: 14, zoom: 100, mode: 'auto' as const } }
+    const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, onFontSizeChange: font, theme: {}, enhancedContrast: false, toolsTarget: document.body, display: { fontSize: 14, zoom: 100, mode: 'auto' as const } }
     const { rerender } = render(<TerminalPane {...props} layoutVersion={0}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     frameEmitter(frames)(1n, 173, 54)
@@ -1563,7 +1638,7 @@ describe('TerminalPane mobile display and sizing', () => {
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
     const sizing = enableSizing(client)
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} display={{ fontSize: 14, zoom: 100, mode: 'fixed' }} layoutVersion={0}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body} display={{ fontSize: 14, zoom: 100, mode: 'fixed' }} layoutVersion={0}/>)
     const viewport = document.querySelector('.terminal-viewport') as HTMLElement
     viewport.style.paddingLeft = '59px'
     viewport.style.paddingRight = '59px'
@@ -1891,7 +1966,7 @@ describe('TerminalPane mobile display and sizing', () => {
     vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
     const sizing = enableSizing(client)
     vi.spyOn(client, 'resize').mockImplementation(() => {})
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} display={{ fontSize: 14, zoom: 100, mode: 'auto' }} layoutVersion={0}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body} display={{ fontSize: 14, zoom: 100, mode: 'auto' }} layoutVersion={0}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     const emit = frameEmitter(frames)
     emit(1n, 46, 42)

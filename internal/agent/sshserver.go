@@ -77,10 +77,10 @@ func (s *SSHServer) Handle(connection net.Conn) {
 	done := make(chan struct{})
 	defer close(done)
 	go s.watchRevocation(done, serverConn)
-	go ssh.DiscardRequests(requests)
 
 	// 角色严格取自认证时刻写入 Permissions 的扩展字段，不再猜测认证后磁盘状态
 	isPairedAtAuth := (serverConn.Permissions != nil && serverConn.Permissions.Extensions["role"] == "paired")
+	go ssh.DiscardRequests(requests)
 
 	for newChannel := range channels {
 		switch newChannel.ChannelType() {
@@ -195,6 +195,9 @@ func (s *SSHServer) handleSession(newChannel ssh.NewChannel, isPairedAtAuth bool
 			}
 		case "launchers":
 			status = ServeLaunchers(context.Background(), channel)
+		case "agents", "dirs", "file":
+			// 有时限和并发上限，见 remoteread.go。
+			status = ServeRemoteRead(context.Background(), spec.Internal, channel, channel, channel.Stderr())
 		default:
 			command, err := executableCommand(spec, latest.HerdrBin)
 			if err != nil {

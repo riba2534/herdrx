@@ -7,6 +7,8 @@ import type { PaneDialog } from '../types'
 import { DialogCard, usePrimaryDialogCard } from './DialogCard'
 import { useConfirm } from './useConfirm'
 import type { ComposerMediaHost } from '../lib/chatMediaTypes'
+import type { SkillTarget } from '../lib/skillCompletion'
+import { useSkillCompletion } from './SkillCompletion'
 import './Composer.css'
 
 function composing(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
@@ -85,7 +87,9 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
       {directInput ? <SquareTerminal size={18} aria-hidden="true"/> : <Keyboard size={18} aria-hidden="true"/>}
       <ChevronUp size={10} aria-hidden="true"/>
     </button>
-    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown}>
+    {/* 按下菜单项时不挪焦点：WebKit 点按钮不给按钮焦点，焦点从菜单项掉到 body 会触发上面的 onBlur，
+        菜单在 click 之前就关掉了。外部点击照旧由 pointerdown 监听关闭。 */}
+    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown} onMouseDown={(event) => event.preventDefault()}>
       <button type="button" role="menuitemradio" aria-checked={!directInput} onClick={() => { setOpen(false); onLocalInput() }}>
         <Keyboard size={18} aria-hidden="true"/><span>本地输入<small>编辑后整段发送</small></span>
       </button>
@@ -96,7 +100,7 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
   </div>
 }
 
-export function Composer({ hostID, paneID, visible, directInput, localOnly = false, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost }: {
+export function Composer({ hostID, paneID, visible, directInput, localOnly = false, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued, working = false }: {
   hostID: string
   paneID: string
   visible: boolean
@@ -117,6 +121,12 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
    * 见 docs/design/chat-media-contract.md §8.3。
    */
   mediaHost?: ComposerMediaHost
+  /** 给了就在开头或句中的 / 后面补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
+  skills?: SkillTarget
+  /** Claude 会话：Claude 工作时 Ctrl/Cmd+Enter 立即发送、不排队；输入框空着时改为调用它，把已排队的消息立即发出去。 */
+  onSendQueued?: () => void
+  /** Claude 正在工作，Enter 发的消息会排队。只有这时 Ctrl/Cmd+Enter 才立即发送，空闲时和普通发送一样。 */
+  working?: boolean
 }) {
   const chat = variant === 'chat'
   const [value, setValue] = useState(() => readComposerDraft(hostID, paneID))
@@ -172,12 +182,23 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
     setValue(text)
     writeComposerDraft(hostID, paneID, text)
   }
+  // 受控 textarea 改值后光标会跳到末尾，句中填入要放回原处。不带依赖：填入的字和原来一样时 value 不变，靠收起弹层那次渲染。
+  const fillCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const caret = fillCaret.current
+    fillCaret.current = null
+    if (caret !== null) textareaRef.current?.setSelectionRange(caret, caret)
+  })
+  const skill = useSkillCompletion(skills, value, (text, caret) => {
+    fillCaret.current = caret
+    change(text)
+  })
 
   // 最新的 props：确认框在发送结果回来之后才弹，必须按此刻的上传状态判断，不能用发起时的快照。
   const latest = useRef({ sendDisabled, mediaHost })
   latest.current = { sendDisabled, mediaHost }
 
-  const sendNow = (force = false) => {
+  const sendNow = (options: { force?: boolean; now?: boolean } = {}) => {
     const { sendDisabled, mediaHost } = latest.current
     if (sendDisabled || !paneID || composerInFlight(hostID, paneID)) return
     // 「仅图片也能发」：没有正文但媒体层有已 staged 的附件时同样可发送。
@@ -189,7 +210,7 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
       writeComposerDraft(hostID, paneID, composed)
     }
     setRefusedDialog(undefined)
-    void runComposerPrompt(hostID, paneID, { force }).then(async (result) => {
+    void runComposerPrompt(hostID, paneID, options).then(async (result) => {
       mediaHost?.onSettled?.(readComposerSend(hostID, paneID).status)
       // 结果回来前已切到别的终端：不在新终端上弹卡片或确认框，原终端的状态行仍记着这次结果。
       const stillHere = () => hostRef.current === hostID && paneRef.current === paneID
@@ -203,12 +224,13 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
         refuseComposerSend(hostID, paneID, '暂时不能发送（图片仍在上传或主机未连接），请稍后再点发送')
         return
       }
-      sendNow(true)
+      sendNow({ ...options, force: true })
     })
   }
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (composing(event)) return
+    if (skill.keyDown(event)) return
     if (event.key !== 'Enter') return
     // 长按 Enter 会持续产生 repeat keydown，这里一律不发送；发送中的重入由 composerInFlight 拦截。
     if (event.repeat) return
@@ -216,11 +238,17 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
       // 对话视图 Shift+Enter 优先换行，Ctrl/Cmd+Shift+Enter 也不发送。
       if (chat && event.shiftKey) return
       event.preventDefault()
-      sendNow()
+      // 没有要发的内容：交给排队条把已排队的消息立即发出去。
+      if (onSendQueued && !readComposerDraft(hostID, paneID).trim() && !mediaHost?.canSend()) {
+        if (!sendDisabled) onSendQueued()
+        return
+      }
+      // 「立即发送」只在排队成立时有意义；Claude 空闲时按普通发送，不把 Ctrl+Enter 送进它的输入框。
+      sendNow({ now: Boolean(onSendQueued) && working })
       return
     }
-    // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。
-    if (chat && !event.shiftKey && !event.altKey) {
+    // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。手机的回车只换行，用发送按钮发出。
+    if (chat && !compact && !event.shiftKey && !event.altKey) {
       event.preventDefault()
       sendNow()
     }
@@ -246,22 +274,24 @@ export function Composer({ hostID, paneID, visible, directInput, localOnly = fal
   </div>
   return <>{dialogCard}<div className={`composer${compact ? ' composer-compact' : ''}${chat ? ' composer-chat' : ''}${localOnly ? ' composer-local-only' : ''}`} role="region" aria-label={chat ? '对话输入' : '本地输入'}>
     {compact && !chat && !localOnly && <InputModeMenu key={`${hostID}:${paneID}`} directInput={directInput} onDirectInput={onDirectInput} onLocalInput={selectLocalInput}/>}
+    {skill.popup}
     {mediaHost?.tray && <div className="composer-media">{mediaHost.tray}</div>}
     <textarea
+      {...skill.inputProps}
       ref={textareaRef}
       className="input composer-input"
       aria-label={chat ? '对话输入内容' : '本地输入内容'}
       rows={compact ? 1 : 2}
       value={value}
-      placeholder={placeholder || (canEdit ? compact ? (chat ? '输入消息，Enter 发送' : directInput ? '点此切回本地输入' : '本地输入，可换行') : chat ? '输入消息，Enter 发送，Shift+Enter 换行' : '在本地编辑，发送后整段进入当前终端' : '请先选择一个终端再编辑')}
+      placeholder={placeholder || (canEdit ? compact ? (chat ? '输入消息' : directInput ? '点此切回本地输入' : '本地输入，可换行') : chat ? '输入消息，Enter 发送，Shift+Enter 换行' : '在本地编辑，发送后整段进入当前终端' : '请先选择一个终端再编辑')}
       autoComplete="off"
       autoCorrect="off"
       autoCapitalize="off"
       spellCheck={false}
-      enterKeyHint={chat ? 'send' : 'enter'}
+      enterKeyHint={chat && !compact ? 'send' : 'enter'}
       disabled={!canEdit}
-      onChange={(event) => change(event.target.value)}
-      onFocus={onLocalInput}
+      onChange={(event) => { change(event.target.value); skill.track(event.target) }}
+      onFocus={(event) => { skill.track(event.target); onLocalInput() }}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
     />

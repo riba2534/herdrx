@@ -89,3 +89,33 @@ func TestPermanentDaemonFailsAnInternalSpecWithoutACase(t *testing.T) {
 		t.Fatalf("daemon stopped serving: stdout=%q status=%d err=%v", stdout, status, err)
 	}
 }
+
+func TestPermanentAgentsCommandIsWhitelisted(t *testing.T) {
+	launcherstest.IsolateAgents(t, "sh")
+
+	_, _, dial := permanentSSHFixture(t, false)
+	prepared, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Close()
+	if stdout, _, _, err := runPermanentExec(t, prepared, agent.AgentsCommand); err == nil || stdout != "" {
+		t.Fatal("prepared connection ran the agent probe")
+	}
+
+	_, _, dial = permanentSSHFixture(t, true)
+	active, err := dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	for _, command := range []string{agent.AgentsCommand + " codex", "sh -c " + agent.AgentsCommand, "sh -ic type"} {
+		if _, _, _, err := runPermanentExec(t, active, command); err == nil {
+			t.Fatalf("active daemon accepted %q", command)
+		}
+	}
+	stdout, stderr, status, err := runPermanentExec(t, active, agent.AgentsCommand)
+	if err != nil || status != 0 || stdout != string(launchers.FormatAgents(launcherstest.InstalledAgents)) {
+		t.Fatalf("stdout=%q stderr=%q status=%d err=%v", stdout, stderr, status, err)
+	}
+}

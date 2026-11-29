@@ -41,6 +41,10 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 	if len(creates) != 1 || creates[0].params["cwd"] != "/srv/proj one" || creates[0].params["focus"] != false || creates[0].params["label"] != "Demo 演示" {
 		t.Fatalf("creates = %+v", creates)
 	}
+	// The task list names sessions by their pane, so the name goes there too.
+	if renames := f.endpoint.callsOf("pane.rename"); len(renames) != 1 || renames[0].params["pane_id"] != "w9:p1" || renames[0].params["label"] != "Demo 演示" || result["warning"] != nil {
+		t.Fatalf("renames = %+v, result = %v", renames, result)
+	}
 	// The shell prompt is awaited: two empty reads, then the prompt.
 	reads := f.endpoint.callsOf("pane.read")
 	if len(reads) != 3 || reads[0].params["pane_id"] != "w9:p1" || reads[0].params["source"] != "visible" {
@@ -53,6 +57,9 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 	if keys, _ := sends[0].params["keys"].([]string); len(keys) != 1 || keys[0] != "Enter" {
 		t.Fatalf("keys = %#v", sends[0].params["keys"])
 	}
+	if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.PaneID != "w9:p1" || launch.TerminalID != "term_9" || launch.Launcher != "xcc" || launch.Bypass {
+		t.Fatalf("launch = %+v, %v", launch, err)
+	}
 	// After the prompt and before typing: the directory, then the foreground process.
 	var order []string
 	for _, call := range f.endpoint.calls {
@@ -60,7 +67,7 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 			order = append(order, call.method)
 		}
 	}
-	if strings.Join(order, ",") != "workspace.create,pane.process_info,session.snapshot,pane.send_input" {
+	if strings.Join(order, ",") != "workspace.create,pane.rename,pane.process_info,session.snapshot,pane.send_input" {
 		t.Fatalf("order = %v", order)
 	}
 	if info := f.endpoint.callsOf("pane.process_info"); info[0].params["pane_id"] != "w9:p1" {
@@ -90,7 +97,7 @@ func TestStartSessionInAnExistingWorkspaceOpensATab(t *testing.T) {
 	if len(creates) != 1 || creates[0].params["workspace_id"] != "w1" || creates[0].params["cwd"] != "/srv/proj one" || creates[0].params["focus"] != false {
 		t.Fatalf("creates = %+v", creates)
 	}
-	if _, ok := creates[0].params["label"]; ok {
+	if _, ok := creates[0].params["label"]; ok || len(f.endpoint.callsOf("pane.rename")) != 0 {
 		t.Fatal("an empty label was sent")
 	}
 	// claude needs no discovery.
@@ -102,6 +109,125 @@ func TestStartSessionInAnExistingWorkspaceOpensATab(t *testing.T) {
 	if missing["code"] != "workspace_not_found" || len(f.endpoint.callsOf("tab.create")) != 1 {
 		t.Fatalf("missing workspace: %v", missing)
 	}
+}
+
+func TestStartSessionStartsEvenWhenTheNameDoesNotStick(t *testing.T) {
+	for name, err := range map[string]error{
+		"herdr refuses":  &herdr.APIError{Code: "unknown_method", Message: "unknown method"},
+		"result unknown": errors.New("connection lost"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSessionFixture(t)
+			f.endpoint.renameErr = err
+			body := sessionBody("request-0001", "xcc", newWorkspace)
+			body["label"] = "Demo 演示"
+			result := f.start(t, body, 200)
+			if result["pane_id"] != "w9:p1" || result["warning"] != "没能确认会话名称已设上，可以稍后在会话菜单里重命名。" {
+				t.Fatalf("result = %v", result)
+			}
+			if sends := f.endpoint.callsOf("pane.send_input"); len(sends) != 1 {
+				t.Fatalf("sends = %+v", sends)
+			}
+		})
+	}
+}
+
+func TestStartSessionBypassAddsTheFlagForClaudeOnly(t *testing.T) {
+	f := newSessionFixture(t)
+	body := sessionBody("request-bypass-1", "claude", newWorkspace)
+	body["bypass_permissions"] = true
+	result := f.start(t, body, 200)
+	sessionID, _ := result["session_id"].(string)
+	sends := f.endpoint.callsOf("pane.send_input")
+	if len(sends) != 1 || sends[0].params["text"] != "claude --dangerously-skip-permissions --session-id "+sessionID {
+		t.Fatalf("sends = %+v", sends)
+	}
+	if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Launcher != "claude" || !launch.Bypass {
+		t.Fatalf("launch = %+v, %v", launch, err)
+	}
+	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"bypass_permissions":true`) {
+		t.Fatalf("audit = %+v %v", entries, err)
+	}
+	// The same id without bypass is another request.
+	body["bypass_permissions"] = false
+	if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" {
+		t.Fatalf("mismatch = %v", mismatch)
+	}
+
+	codex := sessionBody("request-bypass-2", "codex", newWorkspace)
+	codex["agent"] = "codex"
+	codex["bypass_permissions"] = true
+	if rejected := f.start(t, codex, 400); rejected["code"] != "invalid_bypass" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+		t.Fatalf("codex = %v", rejected)
+	}
+}
+
+// Bypass stays out of the Shift+Tab cycle unless the start asks for it: only
+// allow_bypass_later adds --allow-dangerously-skip-permissions, and bypass
+// itself overrides it.
+func TestStartSessionAllowsBypassLaterOnlyWhenAsked(t *testing.T) {
+	cases := []struct {
+		name                string
+		bypass, allowLater  bool
+		flag                string
+		audited, notAudited []string
+	}{
+		{"neither", false, false, "", nil, []string{"bypass_permissions", "allow_bypass_later"}},
+		{"allow later", false, true, " --allow-dangerously-skip-permissions", []string{`"allow_bypass_later":true`}, []string{"bypass_permissions"}},
+		{"bypass", true, false, " --dangerously-skip-permissions", []string{`"bypass_permissions":true`}, []string{"allow_bypass_later"}},
+		{"bypass ignores allow later", true, true, " --dangerously-skip-permissions", []string{`"bypass_permissions":true`}, []string{"allow_bypass_later"}},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSessionFixture(t)
+			body := sessionBody("request-later-"+strconv.Itoa(index), "xcc", newWorkspace)
+			body["bypass_permissions"] = tc.bypass
+			body["allow_bypass_later"] = tc.allowLater
+			result := f.start(t, body, 200)
+			sessionID, _ := result["session_id"].(string)
+			if sends := f.endpoint.callsOf("pane.send_input"); len(sends) != 1 || sends[0].params["text"] != "xcc"+tc.flag+" --session-id "+sessionID {
+				t.Fatalf("sends = %+v", sends)
+			}
+			if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Bypass != tc.bypass || launch.AllowBypass != (tc.allowLater && !tc.bypass) {
+				t.Fatalf("launch = %+v, %v", launch, err)
+			}
+			entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("audit = %+v %v", entries, err)
+			}
+			details := string(entries[0].Details)
+			for _, expected := range tc.audited {
+				if !strings.Contains(details, expected) {
+					t.Fatalf("audit lost %s: %s", expected, details)
+				}
+			}
+			for _, unexpected := range tc.notAudited {
+				if strings.Contains(details, unexpected) {
+					t.Fatalf("audit has %s: %s", unexpected, details)
+				}
+			}
+			// The same id with the option flipped is another request.
+			body["allow_bypass_later"] = !tc.allowLater
+			if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+				t.Fatalf("mismatch = %v", mismatch)
+			}
+		})
+	}
+	t.Run("not for another agent", func(t *testing.T) {
+		f := newSessionFixture(t)
+		codex := sessionBody("request-later-codex", "codex", newWorkspace)
+		codex["agent"] = "codex"
+		codex["allow_bypass_later"] = true
+		if rejected := f.start(t, codex, 400); rejected["code"] != "invalid_bypass" || !strings.Contains(rejected["error"].(string), "之后允许切到免授权") || len(f.endpoint.calls) != 0 {
+			t.Fatalf("codex = %v, calls = %+v", rejected, f.endpoint.calls)
+		}
+		// Nothing was created, so the same id runs once the option is off.
+		codex["allow_bypass_later"] = false
+		if result := f.start(t, codex, 200); result["agent"] != "codex" || f.endpoint.callsOf("pane.send_input")[0].params["text"] != "codex" {
+			t.Fatalf("result = %v", result)
+		}
+	})
 }
 
 func TestStartSessionValidatesEveryField(t *testing.T) {
@@ -124,6 +250,8 @@ func TestStartSessionValidatesEveryField(t *testing.T) {
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "-x" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "" }},
 		{"invalid_launcher", func(b map[string]any) { b["launcher"] = "xcc\n" }},
+		{"invalid_agent", func(b map[string]any) { b["agent"] = "nope" }},
+		{"invalid_agent", func(b map[string]any) { b["agent"] = "Codex" }},
 		{"invalid_label", func(b map[string]any) { b["label"] = strings.Repeat("名", 65) }},
 		{"invalid_label", func(b map[string]any) { b["label"] = "two\nlines" }},
 		{"invalid_target", func(b map[string]any) { b["target"] = map[string]any{"kind": "pane"} }},
@@ -174,6 +302,40 @@ func TestStartSessionLauncherRules(t *testing.T) {
 	f.api.launcherLists = launcherCache{}
 	if result := f.start(t, sessionBody("request-0006", "yolo", newWorkspace), 200); result["launcher"] != "yolo" {
 		t.Fatalf("retry = %v", result)
+	}
+}
+
+func TestStartSessionStartsCodexWithItsCommandAlone(t *testing.T) {
+	f := newSessionFixture(t)
+	f.endpoint.processInfo = foregroundInfo(41, "bash")
+	body := sessionBody("request-codex-1", "codex-mobile", newWorkspace)
+	body["agent"] = "codex"
+	result := f.start(t, body, 200)
+	if result["agent"] != "codex" || result["launcher"] != "codex-mobile" || result["session_id"] != "" || result["pane_id"] != "w9:p1" {
+		t.Fatalf("result = %v", result)
+	}
+	sends := f.endpoint.callsOf("pane.send_input")
+	if len(sends) != 1 || sends[0].params["text"] != "codex-mobile" {
+		t.Fatalf("sends = %+v", sends)
+	}
+	// The command is not a Claude alias: it is not checked against the discovered list.
+	if f.endpoint.discoveries.Load() != 0 {
+		t.Fatal("a Codex command was checked against the Claude launchers")
+	}
+	entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+	if err != nil || len(entries) != 1 || !strings.Contains(string(entries[0].Details), `"agent":"codex"`) {
+		t.Fatalf("audit = %+v %v", entries, err)
+	}
+	// The same id for another agent is another request.
+	body["agent"] = "claude"
+	if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+		t.Fatalf("mismatch = %v", mismatch)
+	}
+	// Every known agent starts the same way.
+	body = sessionBody("request-opencode-1", "opencode", map[string]any{"kind": "tab", "workspace_id": "w1"})
+	body["agent"] = "opencode"
+	if result := f.start(t, body, 200); result["agent"] != "opencode" || f.endpoint.callsOf("pane.send_input")[1].params["text"] != "opencode" {
+		t.Fatalf("result = %v", result)
 	}
 }
 

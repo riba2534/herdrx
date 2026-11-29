@@ -32,6 +32,7 @@ var Version = "dev"
 
 type hostPool interface {
 	Open(context.Context, store.Host) (herdr.Endpoint, error)
+	OpenUnlessFailing(context.Context, store.Host) (herdr.Endpoint, error)
 	CloseHost(string)
 	Close()
 }
@@ -67,15 +68,26 @@ type API struct {
 	// sessionStarts deduplicates session starts by request_id (sessions.go).
 	launcherLists launcherCache
 	sessionStarts sessionStarts
+	// transcriptSnapshots lets session-bound transcript reads reuse a recent snapshot (transcript.go).
+	transcriptSnapshots transcriptSnapshots
+	// agentActivity orders the Agent overview by last activity (agents.go).
+	agentActivity agentActivity
+	// resumeChecks 记着对账后没对上的 pane，30 秒内不再查（hibernate.go）；
+	// hibernationLogs 记着手动休眠读会话记录读到了哪里（hibernate_activity.go）。
+	resumeChecks    resumeChecks
+	hibernationLogs hibernationLogs
+	// transitions 记着正在休眠或恢复的 pane，期间拦住终端输入（hibernate.go）。
+	transitions paneTransitions
 }
 
 func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets fs.FS, logger *slog.Logger) (*API, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	hosts := &hostruntime.Factory{Config: cfg, Store: dataStore, Vault: vault}
 	api := &API{
 		config: cfg, store: dataStore, vault: vault, assets: assets, logger: logger,
-		hosts:              &hostruntime.Factory{Config: cfg, Store: dataStore, Vault: vault},
+		hosts:              hosts,
 		passwordHashes:     make(chan struct{}, cfg.AuthHashConcurrency),
 		registrationHashes: make(chan struct{}, 1),
 		access:             newAccessManager(dataStore),

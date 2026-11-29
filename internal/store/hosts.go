@@ -194,6 +194,10 @@ func (s *Store) DeleteHost(ctx context.Context, ownerID, id string) error {
 		return err
 	}
 	if credentialID != "" {
+		// A Tailcat host's enrollment record only serves that host and would keep its credential alive.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM enrollment_tasks WHERE credential_id=? AND owner_id=?`, credentialID, ownerID); err != nil {
+			return err
+		}
 		if err := deleteUnusedCredential(ctx, tx, ownerID, credentialID); err != nil {
 			return err
 		}

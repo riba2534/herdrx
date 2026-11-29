@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { MessageSquareWarning, X } from 'lucide-react'
+import { MessageCircleQuestion, X } from 'lucide-react'
 import { APIError, api } from '../lib/api'
+import { questionView } from '../lib/console/interaction'
+import { questionOptionLabels } from '../lib/labels'
 import type { PaneDialog } from '../types'
+import { ScrollArea } from './ScrollArea'
 import { Toast } from './Toast'
 import './DialogCard.css'
 
@@ -162,32 +165,45 @@ export function DialogCard({ hostID, paneID, initial, primary = false, onClose }
 
   const toastNode = <Toast message={toast} onClear={() => setToast('')}/>
   if (!dialog || dialog.fingerprint === dismissed || dialog.fingerprint === answered) return toastNode
+  // 终端视图的浮层卡片只读屏：不传对话记录，题干、header 和选项说明都取屏幕。
+  const view = questionView(dialog)
   return <>
     <section className="dialog-card" role="group" aria-labelledby={titleID}>
       <header className="dialog-card-head">
-        <MessageSquareWarning size={16} aria-hidden="true"/>
-        <strong id={titleID}>{dialog.title || '终端在等你选择'}</strong>
+        <MessageCircleQuestion size={16} aria-hidden="true"/>
+        <strong id={titleID}>{view.title || '终端在等你选择'}</strong>
         <button type="button" className="dialog-card-close" aria-label="收起对话框卡片" onClick={close}><X size={14} aria-hidden="true"/></button>
       </header>
-      {dialog.lines.length > 0 && <div className="dialog-card-lines">{dialog.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
-      <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
-        {dialog.options.map((option) => <div role="listitem" key={option.index}>
-          <button
-            type="button"
-            className={`dialog-card-option${option.selected ? ' dialog-card-option-selected' : ''}`}
-            data-tooltip={option.label}
-            disabled={answering !== null}
-            aria-busy={answering === option.index || undefined}
-            aria-describedby={option.selected ? `${titleID}-current` : undefined}
-            onClick={() => void answer(option.index, option.label)}
-          >
-            <span className="dialog-card-index" aria-hidden="true">{option.index}</span>
-            <span className="dialog-card-label">{option.label}</span>
-          </button>
-        </div>)}
-      </div>
+      <ScrollArea className="dialog-card-body">
+        {view.header && <span className="dialog-card-chip">{view.header}</span>}
+        {view.lines.length > 0 && <div className="dialog-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}
+        {!dialog.multiple && <div className="dialog-card-options" ref={listRef} role="list" aria-label="选项" onKeyDown={moveFocus}>
+          {view.options.map((option, position) => {
+            const label = option.role === 'answer' ? option.label : questionOptionLabels[option.role]
+            const { selected } = dialog.options[position]
+            return <div role="listitem" key={option.index}>
+              <button
+                type="button"
+                className={`dialog-card-option${selected ? ' dialog-card-option-selected' : ''}`}
+                data-tooltip={label}
+                disabled={answering !== null}
+                aria-busy={answering === option.index || undefined}
+                aria-describedby={selected ? `${titleID}-current` : undefined}
+                onClick={() => void answer(option.index, label)}
+              >
+                <span className="dialog-card-index" aria-hidden="true">{option.index}</span>
+                <span className="dialog-card-text">
+                  <span className="dialog-card-label">{label}</span>
+                  {option.description && <span className="dialog-card-description">{option.description}</span>}
+                </span>
+              </button>
+            </div>
+          })}
+        </div>}
+      </ScrollArea>
       <span id={`${titleID}-current`} hidden>终端光标当前所在</span>
-      <p className="dialog-card-hint">选择后会直接按下对应的键。认不出的对话框请回终端操作。</p>
+      {/* 多选要逐个勾选再翻页，一键按不了。 */}
+      <p className="dialog-card-hint">{dialog.multiple ? '这是多选题，请在对话视图里作答或打开终端。' : '选择后会直接按下对应的键。认不出的对话框请回终端操作。'}</p>
     </section>
     {toastNode}
   </>

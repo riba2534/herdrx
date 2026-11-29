@@ -34,8 +34,8 @@ type voiceSessionRequest struct {
 }
 
 type voiceSessionResponse struct {
-	Ticket       string                  `json:"ticket"`
-	ExpiresAt    time.Time               `json:"expiresAt"`
+	Ticket       string                    `json:"ticket"`
+	ExpiresAt    time.Time                 `json:"expiresAt"`
 	Capabilities voicegateway.Capabilities `json:"capabilities"`
 }
 

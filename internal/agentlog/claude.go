@@ -63,10 +63,10 @@ func decodeClaudeLine(context LineContext, line string) (*Record, bool) {
 		blocks = injected
 	}
 	if role == RoleUser {
-		var system bool
-		blocks, system = claudeUserBlocks(blocks)
+		var system, startsTurn bool
+		blocks, system, startsTurn = claudeUserBlocks(blocks)
 		if system {
-			return &Record{ID: id, Role: RoleSystem, At: at, Blocks: blocks}, false
+			return &Record{ID: id, Role: RoleSystem, At: at, Blocks: blocks, StartsTurn: startsTurn}, false
 		}
 	}
 	if len(blocks) == 0 {
@@ -77,25 +77,27 @@ func decodeClaudeLine(context LineContext, line string) (*Record, bool) {
 }
 
 // claudeUserBlocks 清理用户记录里 Claude Code 自己加的包装（长文本粘贴、命令标签、
-// 系统提醒）。第二个返回值表示这条记录其实是本地命令输出 / 后台通知这类系统消息。
-func claudeUserBlocks(blocks []Block) ([]Block, bool) {
+// 系统提醒）。第二个返回值表示这条记录其实是本地命令输出 / 后台通知这类系统消息；
+// 第三个表示其中有后台任务通知，Claude 空闲时 Claude Code 用这条记录另起一轮。
+func claudeUserBlocks(blocks []Block) ([]Block, bool, bool) {
 	kept := blocks[:0]
-	systemOnly, sawText := true, false
+	systemOnly, sawText, task := true, false, false
 	for _, block := range blocks {
 		if block.Type != BlockText {
 			systemOnly = false
 			kept = append(kept, block)
 			continue
 		}
-		text, system := claudeUserText(block.Text)
+		text, system, notice := claudeUserText(block.Text)
 		if text == "" {
 			continue
 		}
 		sawText = true
 		systemOnly = systemOnly && system
+		task = task || notice
 		kept = append(kept, Block{Type: BlockText, Text: text})
 	}
-	return kept, sawText && systemOnly
+	return kept, sawText && systemOnly, task
 }
 
 var (
@@ -122,8 +124,9 @@ func claudeTag(text, name string) string {
 }
 
 // claudeUserText 把一段用户文本还原成用户看到的样子。返回空串表示整段都是注入内容；
-// 第二个返回值为 true 表示这是系统消息（本地命令输出、后台任务通知、中断提示）。
-func claudeUserText(text string) (string, bool) {
+// 第二个返回值为 true 表示这是系统消息（本地命令输出、后台任务通知、中断提示），
+// 第三个只在后台任务通知时为 true。
+func claudeUserText(text string) (string, bool, bool) {
 	if strings.Contains(text, "<") {
 		// 多数普通提问没有任何标签，不必跑正则。
 		text = claudeContextTag.ReplaceAllString(claudePastedTag.ReplaceAllString(text, ""), "")
@@ -137,24 +140,24 @@ func claudeUserText(text string) (string, bool) {
 			name = claudeTag(text, "command-message")
 		}
 		if name == "" {
-			return "", false
+			return "", false, false
 		}
 		if !strings.HasPrefix(name, "/") {
 			name = "/" + name
 		}
-		return strings.TrimSpace(name + " " + claudeTag(text, "command-args")), false
+		return strings.TrimSpace(name + " " + claudeTag(text, "command-args")), false, false
 	case strings.HasPrefix(text, "<local-command-stdout>") || strings.HasPrefix(text, "<local-command-stderr>"):
 		output := strings.TrimSpace(claudeTag(text, "local-command-stdout") + "\n" + claudeTag(text, "local-command-stderr"))
-		return strings.TrimSpace(claudeAnsi.ReplaceAllString(output, "")), true
+		return strings.TrimSpace(claudeAnsi.ReplaceAllString(output, "")), true, false
 	case strings.HasPrefix(text, "<task-notification>"):
 		if summary := claudeTag(text, "summary"); summary != "" {
-			return "后台任务：" + summary, true
+			return "后台任务：" + summary, true, true
 		}
-		return "后台任务有更新", true
+		return "后台任务有更新", true, true
 	case text == "[Request interrupted by user]" || text == "[Request interrupted by user for tool use]":
-		return InterruptedNotice, true
+		return InterruptedNotice, true, false
 	}
-	return text, false
+	return text, false, false
 }
 
 // claudeQueuedPrompt 处理 Agent 工作中用户插入的消息：Claude 把它「中途吸收」进当前轮，
@@ -174,7 +177,7 @@ func claudeQueuedPrompt(attachment map[string]any, id, at string) *Record {
 			text = append(text, block)
 		}
 	}
-	blocks, system := claudeUserBlocks(text)
+	blocks, system, _ := claudeUserBlocks(text)
 	if len(blocks) == 0 || system {
 		return nil
 	}
@@ -216,7 +219,7 @@ func claudeSystemLine(record map[string]any, id, at string) *Record {
 		}
 		return emit(RoleSystem, "离开期间回顾："+recap)
 	case "local_command":
-		text, isSystem := claudeUserText(rawString(record["content"]))
+		text, isSystem, _ := claudeUserText(rawString(record["content"]))
 		if isSystem {
 			return emit(RoleSystem, text)
 		}

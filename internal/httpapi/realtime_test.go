@@ -154,6 +154,9 @@ type realtimePool struct{ endpoint *realtimeEndpoint }
 func (p realtimePool) Open(context.Context, store.Host) (herdr.Endpoint, error) {
 	return p.endpoint, nil
 }
+func (p realtimePool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
+}
 func (realtimePool) CloseHost(string) {}
 func (realtimePool) Close()           {}
 
@@ -320,6 +323,83 @@ func TestSnapshotPollsWhenHerdrRejectsEvents(t *testing.T) {
 	// An unknown method waits the long backoff instead of retrying.
 	if got := endpoint.attempts.Load(); got != 1 {
 		t.Fatalf("subscribe attempts = %d", got)
+	}
+}
+
+func TestSnapshotCarriesTheUsersSeenRoundsOfThisHost(t *testing.T) {
+	a, db, srv, client, admin := authFixture(t)
+	endpoint := newRealtimeEndpoint()
+	a.hosts.Close()
+	a.hosts = realtimePool{endpoint}
+	owner := admin["user"].(map[string]any)["id"].(string)
+	for _, id := range []string{"hst_fixture", "hst_other"} {
+		if err := db.CreateHost(t.Context(), store.Host{ID: id, OwnerID: owner, Name: id, Transport: "ssh", Port: 22}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark := func(hostID, paneID string, seq int64) {
+		t.Helper()
+		if err := db.MarkAgentSeen(t.Context(), owner, hostID, paneID, seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark("hst_fixture", "w1:p2", 7)
+	mark("hst_other", "w1:p3", 4)
+	seenOf := func(message realtimeMessage) map[string]any {
+		t.Helper()
+		seen, ok := message.text["seen"].(map[string]any)
+		if !ok {
+			t.Fatalf("snapshot without seen rounds: %v", message.text)
+		}
+		return seen
+	}
+
+	browser := newRealtimeBrowser(t, srv, client, "realtime-browser-seen")
+	receive(t, endpoint.subscriptions, "the event subscription")
+	if seen := seenOf(browser.must("snapshot", time.Second)); len(seen) != 1 || seen["w1:p2"] != float64(7) {
+		t.Fatalf("seen = %v, want only this host's marker", seen)
+	}
+	// A marker saved from another page shows up with the next snapshot.
+	mark("hst_fixture", "w1:p2", 9)
+	endpoint.push <- herdr.Event{Event: "layout_updated"}
+	if seen := seenOf(browser.must("snapshot", time.Second)); seen["w1:p2"] != float64(9) {
+		t.Fatalf("seen after a new marker = %v", seen)
+	}
+	if endpoint.mutations.Load() != 0 {
+		t.Fatal("seen rounds called a Herdr mutation")
+	}
+}
+
+func TestSnapshotShowsAFocusedFinishAsDone(t *testing.T) {
+	endpoint, srv, client := realtimeFixture(t)
+	setAgent := func(status string, seq int64) {
+		endpoint.mu.Lock()
+		endpoint.agents = []herdr.Agent{{PaneID: "p_fixture", Agent: "claude", AgentStatus: status, StateChangeSeq: seq}}
+		endpoint.mu.Unlock()
+	}
+	statusOf := func(message realtimeMessage) (string, string) {
+		t.Helper()
+		snapshot := message.text["snapshot"].(map[string]any)
+		agent := snapshot["agents"].([]any)[0].(map[string]any)
+		pane := snapshot["panes"].([]any)[0].(map[string]any)
+		return agent["agent_status"].(string), pane["agent_status"].(string)
+	}
+	setAgent("working", 4)
+	browser := newRealtimeBrowser(t, srv, client, "realtime-browser-finish")
+	receive(t, endpoint.subscriptions, "the event subscription")
+	message := browser.must("snapshot", time.Second)
+	if agent, _ := statusOf(message); agent != "working" || len(message.text["finished_in_idle"].(map[string]any)) != 0 {
+		t.Fatalf("agent_status = %q, finished_in_idle = %v", agent, message.text["finished_in_idle"])
+	}
+	// Herdr reports idle for the pane it has focused; the page shows a finished round but must not notify it.
+	setAgent("idle", 5)
+	endpoint.push <- herdr.Event{Event: "pane_agent_status_changed"}
+	message = browser.must("snapshot", time.Second)
+	if agent, pane := statusOf(message); agent != "done" || pane != "done" {
+		t.Fatalf("agent_status = %q, pane agent_status = %q", agent, pane)
+	}
+	if finished := message.text["finished_in_idle"].(map[string]any); finished["p_fixture"] != true || len(finished) != 1 {
+		t.Fatalf("finished_in_idle = %v", finished)
 	}
 }
 

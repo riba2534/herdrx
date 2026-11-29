@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import type { Layout, Snapshot } from '../types'
+import type { HibernationStatus, Layout, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
@@ -14,7 +14,7 @@ const { call, connection, retryNow, snapshotListeners, paneInput } = vi.hoisted(
   call: vi.fn().mockResolvedValue({}),
   connection: { state: 'ready' as string, message: '', retryAt: 0 },
   retryNow: vi.fn(),
-  snapshotListeners: [] as Array<(value: Snapshot) => void>,
+  snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus, finishedInIdle?: Record<string, boolean>) => void>,
   // 辅助键栏把字节交给终端面板注册进来的发送函数；这里替身记录收到的原始字节。
   paneInput: [] as string[],
 }))
@@ -39,9 +39,9 @@ const snapshot: Snapshot = {
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot) => void) {
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus, finishedInIdle?: Record<string, boolean>) => void) {
       snapshotListeners.push(handler)
-      handler(snapshot)
+      handler(snapshot, {})
       return () => {
         const index = snapshotListeners.indexOf(handler)
         if (index >= 0) snapshotListeners.splice(index, 1)
@@ -65,6 +65,8 @@ vi.mock('../lib/api', () => ({
     saveWorkbenchSession: vi.fn().mockResolvedValue({ session: { host_id: 'host' } }),
     panePrompt: vi.fn().mockResolvedValue({ delivered: 'sent' }),
     paneDialog: vi.fn().mockResolvedValue({ dialog: null }),
+    agents: vi.fn(),
+    markAgentSeen: vi.fn(),
   },
   APIError: class APIError extends Error {},
   currentSessionID: () => 'workbench-session',
@@ -73,9 +75,11 @@ vi.mock('../lib/api', () => ({
 // 用可观察的替身替代真实 xterm 面板：暴露收到的 viewMode / connected，
 // 并提供和真实工具栏一致的“终端 / 对话”切换入口。
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: { pane_id: string }; viewMode: string; connected: boolean; active: boolean; directInput?: boolean; sourceCols?: number; sourceRows?: number; onViewModeChange: (mode: string) => void; onFocus: () => void; onDirectInput?: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
+  TerminalPane: (props: { pane: { pane_id: string }; viewMode: string; connected: boolean; active: boolean; directInput?: boolean; sourceCols?: number; sourceRows?: number; hibernation?: string; hibernationMode?: string | null; onViewModeChange: (mode: string) => void; onFocus: () => void; onDirectInput?: () => void; onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void; onControlReady?: (send: ((data: string) => void) | null, sendKey?: (key: string) => void) => void; transformInput?: (data: string) => string }) => <div
     data-testid={`terminal-pane-${props.pane.pane_id}`}
     data-view-mode={props.viewMode}
+    data-hibernation={props.hibernation}
+    data-hibernation-mode={props.hibernationMode ?? undefined}
     data-connected={props.connected ? 'true' : 'false'}
     data-active={props.active ? 'true' : 'false'}
     data-direct-input={props.directInput ? 'true' : 'false'}
@@ -142,8 +146,8 @@ async function waitForRestoredWorkbench() {
   })
 }
 
-function emitSnapshot(value: Snapshot = snapshot) {
-  for (const handler of snapshotListeners) handler(value)
+function emitSnapshot(value: Snapshot = snapshot, hibernation?: HibernationStatus) {
+  for (const handler of snapshotListeners) handler(value, {}, hibernation)
 }
 
 const savedW2 = { host_id: 'host', workspace_id: 'w2', tab_id: 'w2:t1', pane_id: 'w2:p1', device_id: 'phone-1', client_class: 'mobile' as const }
@@ -152,9 +156,10 @@ describe('workbench page notifications', () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, 'serviceWorker')
     Reflect.deleteProperty(document, 'visibilityState')
+    vi.restoreAllMocks()
   })
 
-  async function blockAgentInBackground(subscription: object | null, status?: { subscribed: boolean } | Error) {
+  async function renderWithPageNotifications(subscription: object | null, status?: { subscribed: boolean } | Error) {
     vi.mocked(api.pushSubscriptionStatus).mockReset()
     if (status instanceof Error) vi.mocked(api.pushSubscriptionStatus).mockRejectedValue(status)
     else vi.mocked(api.pushSubscriptionStatus).mockResolvedValue(status ?? { subscribed: false })
@@ -164,12 +169,74 @@ describe('workbench page notifications', () => {
     vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission: 'granted' }))
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
+    return registration
+  }
+
+  function emitAgent(status: 'working' | 'blocked' | 'done', seq: number, seen: SeenRounds = {}, finishedInIdle: Record<string, boolean> = {}) {
+    const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
+    act(() => { for (const handler of snapshotListeners) handler(value, seen, undefined, finishedInIdle) })
+  }
+
+  async function blockAgentInBackground(subscription: object | null, status?: { subscribed: boolean } | Error) {
+    const registration = await renderWithPageNotifications(subscription, status)
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
     act(() => emitSnapshot({ ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: 'blocked' as const } : agent) }))
     await act(async () => { await registration.pushManager.getSubscription.mock.results[0]?.value })
     await waitFor(() => expect(registration.pushManager.getSubscription).toHaveBeenCalled())
-    return showNotification
+    return registration.showNotification
   }
+
+  // 窗口被别的窗口挡住时页面仍算可见，但人不在看，和已读标记用同一个判断。
+  it('notifies a window that is visible but not focused', async () => {
+    const { showNotification } = await renderWithPageNotifications(null)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    emitAgent('blocked', 1)
+    await waitFor(() => expect(showNotification).toHaveBeenCalledWith('agent1 需要你', expect.anything()))
+  })
+
+  it('waits a minute before saying a round is done, like the push, and skips it once seen', async () => {
+    const registration = await renderWithPageNotifications(null)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    vi.useFakeTimers()
+    emitAgent('working', 1)
+    emitAgent('done', 2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+    // 另一台设备上看过这一轮：到时间也不再提醒。
+    emitAgent('done', 2, { 'w1:p1': 2 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+
+    // 一分钟内又开始工作，这一轮的提醒作废，下一轮重新计时。
+    emitAgent('working', 3)
+    emitAgent('done', 4)
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    emitAgent('working', 5)
+    emitAgent('done', 6)
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+    vi.useRealTimers()
+    await waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1))
+    expect(registration.showNotification).toHaveBeenCalledWith('agent1 已完成', expect.anything())
+  })
+
+  // Herdr 给聚焦的 pane 报 idle，服务端认作完成：只显示，用户正在 Herdr 里看着，不提醒。
+  it('does not notify a round the server only saw finish in idle', async () => {
+    const registration = await renderWithPageNotifications(null)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    vi.useFakeTimers()
+    emitAgent('working', 1)
+    emitAgent('done', 2, {}, { 'w1:p1': true })
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(registration.pushManager.getSubscription).not.toHaveBeenCalled()
+
+    emitAgent('working', 3)
+    emitAgent('done', 4)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    vi.useRealTimers()
+    await waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1))
+  })
 
   it('leaves background notifications to the debounced server push when the server confirms the subscription', async () => {
     const showNotification = await blockAgentInBackground({ endpoint: 'https://push.example.test/sub' }, { subscribed: true })
@@ -177,7 +244,8 @@ describe('workbench page notifications', () => {
     await act(async () => { await Promise.resolve() })
     expect(showNotification).not.toHaveBeenCalled()
     // 60 秒内的下一次变化复用结果，不再请求。
-    act(() => emitSnapshot({ ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === 'w1:p1' ? { ...agent, agent_status: 'done' as const } : agent) }))
+    emitAgent('working', 1)
+    emitAgent('blocked', 2)
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(api.pushSubscriptionStatus).toHaveBeenCalledTimes(1)
     expect(showNotification).not.toHaveBeenCalled()
@@ -196,7 +264,63 @@ describe('workbench page notifications', () => {
   it('falls back to a page notification with the pane deep link when not subscribed', async () => {
     const showNotification = await blockAgentInBackground(null)
     await waitFor(() => expect(showNotification).toHaveBeenCalledTimes(1))
-    expect(showNotification).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ data: { url: '/h/host?pane=w1%3Ap1' } }))
+    expect(showNotification).toHaveBeenCalledWith('agent1 需要你', expect.objectContaining({ data: { url: '/h/host?pane=w1%3Ap1' } }))
+  })
+})
+
+describe('workbench task count', () => {
+  afterEach(() => {
+    vi.mocked(api.agents).mockReset()
+    vi.mocked(api.markAgentSeen).mockReset()
+    vi.restoreAllMocks()
+  })
+
+  const overview = (count: number) => ({ agents: [], terminals: [], hosts: [], attention_count: count, closed: [] })
+
+  function emitAgent(paneID: string, status: 'working' | 'blocked' | 'done', seq: number) {
+    const value = { ...snapshot, agents: snapshot.agents.map((agent) => agent.pane_id === paneID ? { ...agent, agent_status: status, state_change_seq: seq } : agent) }
+    act(() => { for (const handler of snapshotListeners) handler(value, {}, undefined, {}) })
+  }
+
+  // 计数每 30 秒才轮询一次；在这里看完一轮，入口上的数字要马上跟着变。
+  it('reads the task count again as soon as a finished round is marked seen', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.mocked(api.markAgentSeen).mockResolvedValue({ ok: true })
+    vi.mocked(api.agents).mockImplementation(async () => overview(vi.mocked(api.markAgentSeen).mock.calls.some(([, , seq]) => seq === 2) ? 0 : 1))
+    snapshot.layouts = [{
+      workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false,
+      area: { x: 0, y: 0, width: 80, height: 40 },
+      panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 80, height: 40 } }],
+    }]
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    await screen.findByRole('link', { name: '任务，1 个需要你处理' })
+    emitAgent('w1:p1', 'done', 2)
+    await waitFor(() => expect(api.markAgentSeen).toHaveBeenCalledWith('host', 'w1:p1', 2), { timeout: 3000 })
+    await screen.findByRole('link', { name: '任务' })
+  })
+
+  it('reads the task count again when an agent here starts needing the user', async () => {
+    // 窗口没有焦点就不会记已读，只剩状态变化这一条路。
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    vi.mocked(api.agents).mockResolvedValueOnce(overview(0)).mockResolvedValue(overview(1))
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    await waitFor(() => expect(api.agents).toHaveBeenCalledTimes(1))
+    emitAgent('w2:p1', 'blocked', 3)
+    await screen.findByRole('link', { name: '任务，1 个需要你处理' })
+  })
+})
+
+describe('workbench shell sidebar', () => {
+  it('names a hibernated agent by its hibernation state, like the Web UI rows', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const agentRow = () => document.querySelector('.agent-row[aria-current="true"]') as HTMLElement
+    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
+    act(() => emitSnapshot(snapshot, { panes: { 'w1:p1': 'hibernated' }, modes: {}, closed: [] }))
+    expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
+    expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · alpha · 已休眠')
   })
 })
 
@@ -301,12 +425,22 @@ describe('workbench session restore', () => {
     let finish!: (value: { session: typeof savedW2 }) => void
     vi.mocked(api.workbenchSession).mockReturnValue(new Promise((resolve) => { finish = resolve }))
     render(<WorkbenchPage hostID="host"/>)
-    await screen.findByRole('button', { name: /agent1/ })
+    await waitFor(() => expect(document.querySelector('.workspace-row')).toBeTruthy())
     expect(document.querySelector('.workspace-row[aria-current="true"]')).toBeNull()
     expect(api.saveWorkbenchSession).not.toHaveBeenCalled()
     finish({ session: savedW2 })
     await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('beta'))
     expect(vi.mocked(api.saveWorkbenchSession).mock.calls.every(([payload]) => payload.workspace_id !== 'w1')).toBe(true)
+  })
+
+  it('falls back to the first workspace when Herdr focuses one that is gone', async () => {
+    snapshot.focused_workspace_id = 'w-gone'
+    snapshot.focused_tab_id = 'w-gone:t1'
+    snapshot.focused_pane_id = 'w-gone:p1'
+    render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(document.querySelector('.workspace-row.sidebar-row-active')?.textContent).toContain('alpha'))
+    expect(screen.getByRole('button', { name: /agent1/ })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('button', { name: /agent2/ })).not.toHaveAttribute('aria-current')
   })
 })
 
@@ -352,6 +486,7 @@ describe('workbench sidebar context menus', () => {
   })
 
   it('targets the right-clicked Agent pane, not the previously selected pane', async () => {
+    snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
     render(<WorkbenchPage hostID="host"/>)
     const agent = await screen.findByRole('button', { name: /agent2/ })
     expect(fireEvent.contextMenu(agent.querySelector('strong')!)).toBe(false)
@@ -360,7 +495,53 @@ describe('workbench sidebar context menus', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名终端' }))
     fireEvent.change(screen.getByRole('textbox', { name: '名称' }), { target: { value: 'renamed-agent' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w2:p1', label: 'renamed-agent' }))
+    await waitFor(() => expect(call).toHaveBeenCalledWith('pane.rename', { pane_id: 'w1:p2', label: 'renamed-agent' }))
+  })
+
+  it('lists the Agents of every workspace, labelled by workspace, whichever workspace is open', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
+    const agentRows = () => [...sidebar.querySelectorAll('.agent-row')].map((row) => row.querySelector('.agent-meta')?.textContent)
+    expect(agentRows()).toEqual(['agent1alpha', 'agent2beta'])
+    fireEvent.click(within(sidebar).getAllByRole('button', { name: /beta/ }).find((row) => row.classList.contains('workspace-row'))!)
+    await waitFor(() => expect(within(sidebar).getByRole('button', { name: /agent2/ })).toHaveAttribute('aria-current', 'true'))
+    expect(agentRows()).toEqual(['agent1alpha', 'agent2beta'])
+  })
+
+  it('shows a finished round the user has seen as idle, up through its tab and workspace', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await waitForRestoredWorkbench()
+    const finished: Snapshot = {
+      ...snapshot,
+      workspaces: snapshot.workspaces.map((workspace) => workspace.workspace_id === 'w1' ? { ...workspace, agent_status: 'done' } : workspace),
+      tabs: snapshot.tabs.map((tab) => tab.tab_id === 'w1:t2' ? { ...tab, agent_status: 'done' } : tab),
+      panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p2' ? { ...pane, agent_status: 'done' } : pane),
+      agents: [...snapshot.agents, { name: 'agent3', agent: 'claude', agent_status: 'done', pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2', focused: false, state_change_seq: 6 }],
+    }
+    const sidebar = document.querySelector('.workbench-sidebar') as HTMLElement
+    const dots = () => [
+      within(sidebar).getByRole('button', { name: /agent3/ }),
+      within(sidebar).getAllByRole('button', { name: /alpha/ }).find((row) => row.classList.contains('workspace-row'))!,
+      document.querySelectorAll('.tab-select')[1] as HTMLElement,
+    ].map((row) => row.querySelector('.status-dot')?.getAttribute('aria-label'))
+    // The marker is for an earlier round: Herdr's status stays.
+    act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 5 }) })
+    expect(dots()).toEqual(['已完成', '已完成', '已完成'])
+    act(() => { for (const handler of snapshotListeners) handler(finished, { 'w1:p2': 6 }) })
+    expect(dots()).toEqual(['空闲', '空闲', '空闲'])
+    expect(call).not.toHaveBeenCalledWith('pane.focus', expect.anything())
+  })
+
+  it('orders the switcher from workspace down to Agent', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    fireEvent.click(await screen.findByRole('button', { name: '切换工作区或终端' }))
+    const switcher = screen.getByRole('dialog', { name: '切换工作区或终端' })
+    const titles = within(switcher).getAllByRole('heading', { level: 3 }).map((item) => item.textContent)
+    expect(titles.slice(0, 4)).toEqual(['工作区', '标签页', '终端', 'Agent'])
+    // Agent 组和侧栏一样列出所有工作区的 Agent，标出所在工作区。
+    const agentGroup = within(switcher).getByRole('heading', { name: 'Agent', level: 3 }).parentElement as HTMLElement
+    expect(within(agentGroup).getByRole('button', { name: /agent2/ })).toHaveTextContent(/beta/)
   })
 })
 
@@ -389,11 +570,40 @@ describe('workbench composer', () => {
     await screen.findByRole('button', { name: /agent1/ })
     // 别的 pane 在等选择时不在当前 pane 上出卡片。
     expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument()
-    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent_status: 'blocked' } : pane) })))
+    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent_status: 'blocked' } : pane) }, {})))
     expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
     expect(api.paneDialog).toHaveBeenCalledWith('host', 'w1:p1', expect.anything())
-    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, agent_status: 'working' })) })))
+    act(() => snapshotListeners.forEach((listener) => listener({ ...snapshot, panes: snapshot.panes.map((pane) => ({ ...pane, agent_status: 'working' })) }, {})))
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Do you want to proceed?' })).not.toBeInTheDocument())
+  })
+
+  const singlePaneLayout = { workspace_id: 'w1', tab_id: 'w1:t1', focused_pane_id: 'w1:p1', splits: [], zoomed: false, area: { x: 0, y: 0, width: 80, height: 40 }, panes: [{ pane_id: 'w1:p1', focused: true, rect: { x: 0, y: 0, width: 80, height: 40 } }] }
+
+  it('leaves the dialog card of a Claude pane in chat view to the chat view', async () => {
+    const dialog = { fingerprint: '0123456789abcdef', title: 'Do you want to proceed?', lines: [], options: [{ index: 1, label: 'Yes', selected: true }, { index: 2, label: 'No', selected: false }] }
+    vi.mocked(api.paneDialog).mockResolvedValue({ dialog })
+    snapshot.panes = snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'claude', agent_status: 'blocked' } : pane)
+    snapshot.layouts = [singlePaneLayout]
+    render(<WorkbenchPage hostID="host"/>)
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
+    await waitFor(() => expect(document.querySelector('.workbench-dialog-card')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切回终端视图' }))
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+    // 对话视图只给 Claude 出卡片，其他 Agent 在对话视图里仍用浮层卡片。
+    act(() => emitSnapshot({ ...snapshot, panes: snapshot.panes.map((pane) => pane.pane_id === 'w1:p1' ? { ...pane, agent: 'codex' } : pane) }))
+    fireEvent.click(screen.getByRole('button', { name: 'w1:p1 切到对话视图' }))
+    expect(await screen.findByRole('group', { name: 'Do you want to proceed?' })).toBeInTheDocument()
+  })
+
+  it('hands each pane its hibernation state and the mode recorded before it', async () => {
+    snapshot.layouts = [singlePaneLayout]
+    render(<WorkbenchPage hostID="host"/>)
+    const pane = await screen.findByTestId('terminal-pane-w1:p1')
+    expect(pane).not.toHaveAttribute('data-hibernation')
+    act(() => emitSnapshot(snapshot, { panes: { 'w1:p1': 'hibernated' }, modes: { 'w1:p1': 'bypassPermissions' }, closed: [] }))
+    expect(pane).toHaveAttribute('data-hibernation', 'hibernated')
+    expect(pane).toHaveAttribute('data-hibernation-mode', 'bypass')
   })
 
   it('shows the local composer by default on a compact workbench', async () => {
@@ -504,16 +714,17 @@ describe('workbench tab and mobile status', () => {
     ]
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
-    const logTab = screen.getByText('日志').closest('.tab')!
+    const tabbar = document.querySelector('.tabbar') as HTMLElement
+    const logTab = within(tabbar).getByText('日志').closest('.tab')!
     const logSelect = logTab.querySelector('.tab-select')!
     expect(logSelect).toHaveAttribute('aria-pressed', 'false')
     expect(fireEvent.contextMenu(logTab)).toBe(false)
     expect(screen.getByRole('menu', { name: '标签页右键菜单' })).toBeInTheDocument()
     expect(logSelect).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
+    expect(within(tabbar).getByText('开发').closest('.tab')!.querySelector('.tab-select')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows mobile connection and pane chips when multiple panes exist', async () => {
+  it('shows mobile pane chips when multiple panes exist', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     snapshot.panes = [
       { pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', terminal_id: 'term1', agent_status: 'working', focused: true, revision: 1, label: '前端' },
@@ -529,7 +740,8 @@ describe('workbench tab and mobile status', () => {
     }]
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('navigation', { name: '切换终端' })).toBeInTheDocument()
-    expect(screen.getByLabelText('已连接')).toBeInTheDocument()
+    // 连上是常态，手机顶栏不显示连接指示。
+    expect(screen.queryByLabelText('已连接')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /审查/ }))
     expect(screen.getByRole('button', { name: /审查/ })).toHaveAttribute('aria-pressed', 'true')
   })
@@ -590,6 +802,7 @@ describe('workbench prefix keymap and focus', () => {
   })
 
   it('keeps the Agent row as the selected pane after a sidebar click', async () => {
+    snapshot.agents[1] = { ...snapshot.agents[1], pane_id: 'w1:p2', workspace_id: 'w1', tab_id: 'w1:t2' }
     render(<WorkbenchPage hostID="host"/>)
     await waitForRestoredWorkbench()
     const agent2 = await screen.findByRole('button', { name: /agent2/ })
@@ -615,7 +828,7 @@ describe('workbench workspace groups', () => {
       { workspace_id: 'w4', label: 'herdrx', number: 4, active_tab_id: 'w4:t1', agent_status: 'idle', focused: false, pane_count: 1, tab_count: 1, worktree: { repo_key: '/workspace/herdrx/.git', repo_name: 'herdrx', repo_root: '/workspace/herdrx', checkout_path: '/workspace/herdrx', is_linked_worktree: false } },
     ]
     snapshot.tabs = snapshot.workspaces.map((workspace) => ({ tab_id: workspace.active_tab_id, workspace_id: workspace.workspace_id, label: '1', number: 1, pane_count: 1, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1' }))
-    snapshot.panes = snapshot.workspaces.map((workspace) => ({ pane_id: `${workspace.workspace_id}:p1`, workspace_id: workspace.workspace_id, tab_id: workspace.active_tab_id, terminal_id: `term-${workspace.workspace_id}`, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1', revision: 1 }))
+    snapshot.panes = snapshot.workspaces.map((workspace) => ({ pane_id: `${workspace.workspace_id}:p1`, workspace_id: workspace.workspace_id, tab_id: workspace.active_tab_id, terminal_id: `term-${workspace.workspace_id}`, cwd: workspace.worktree?.checkout_path, agent_status: 'idle' as const, focused: workspace.workspace_id === 'w1', revision: 1 }))
     snapshot.agents = [{ name: 'agent1', agent: 'codex', agent_status: 'idle', pane_id: 'w1:p1', workspace_id: 'w1', tab_id: 'w1:t1', focused: true }]
     call.mockImplementation(async (method: string) => {
       if (method === 'worktree.list') {
@@ -685,6 +898,20 @@ describe('workbench workspace groups', () => {
     call.mockClear()
     fireEvent.contextMenu(screen.getByText('astergate').closest('button')!)
     await waitFor(() => expect(call).toHaveBeenCalledWith('worktree.list', { workspace_id: 'w2' }))
+  })
+
+  it('looks up a snapshot branch from the workspace menu', async () => {
+    // 没有 repo_key 的工作区不在轮询里，快照里的分支可能早已过期。
+    snapshot.workspaces[0] = { ...snapshot.workspaces[0], branch: 'stale' }
+    snapshot.panes[0] = { ...snapshot.panes[0], cwd: '/workspace/scratch' }
+    call.mockImplementation(async (method: string, params?: { workspace_id?: string }) => {
+      if (method === 'worktree.list' && params?.workspace_id === 'w1') return { type: 'worktree_list', worktrees: [{ path: '/workspace/scratch', open_workspace_id: 'w1', branch: 'main' }] }
+      return {}
+    })
+    const { container } = render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('stale'))
+    fireEvent.contextMenu(screen.getByText('stale').closest('button')!)
+    await waitFor(() => expect(container.querySelector('.workspace-branch')).toHaveTextContent('main'))
   })
 
   it('selects an indented child workspace', async () => {

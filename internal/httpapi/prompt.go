@@ -11,11 +11,15 @@ import (
 
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/screenparse"
+	"github.com/riba2534/herdrx/internal/store"
 )
 
 // 带防护的发送：把 Composer / 对话视图的一段文字送进 pane 之前先读一屏。
 //   - 底部弹着选择对话框（权限、计划确认、提问、信任目录）时拒绝：文字会被当成选项。
 //   - Claude 输入框里有电脑上打了没发的字时拒绝，除非用户确认 force：两段会拼在一起发出。
+//
+// now 用 Ctrl+Enter 提交：Claude 忙时这条连同已排队的消息立即发出，不等下一个工具回合；
+// 正文可以为空，只把已排队的发出去。
 //
 // client_msg_id 在 10 分钟内（每用户 + 主机 + pane）只发一次：已送达的重复请求直接确认，
 // 已开始打字但结果不确定的重复请求如实告知，绝不自动重放。读屏失败、被拒绝或确定没送进去
@@ -140,6 +144,7 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 		Submit      bool   `json:"submit"`
 		ClientMsgID string `json:"client_msg_id"`
 		Force       bool   `json:"force"`
+		Now         bool   `json:"now"`
 	}
 	if err := decodeJSON(request, &input); err != nil {
 		writeError(writer, http.StatusBadRequest, "invalid_request", "发送内容无效，请检查后重试")
@@ -187,13 +192,48 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 
 	ctx, cancel := context.WithTimeout(request.Context(), promptCheckTimeout)
 	defer cancel()
+	// 和手动休眠共用 pane 锁：读屏到发完之间，这个 Claude 不会被 /exit。
+	unlock, err := a.prompts.answers.lock(ctx, host.ID+"\x00"+paneID)
+	if err != nil {
+		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，什么都没有发送，请稍后重试")
+		return
+	}
+	defer unlock()
+	row, err := a.store.AgentHibernation(ctx, host.ID, paneID)
+	if err == nil && hibernationBlocksInput(row.State) {
+		writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(writer, http.StatusInternalServerError, "database_error", "无法确认会话状态，什么都没有发送，请重试")
+		return
+	}
 	endpoint, text, ok := a.openPaneScreen(ctx, writer, host, paneID)
 	if !ok {
 		return
 	}
 	defer endpoint.Close()
-	// 光标停在“Type something”之类的自由输入项上时，文字正是要进对话框自己的输入框，照常发送。
-	if dialog := screenparse.ParseDialog(text); dialog != nil && !dialog.FreeText {
+	if err == nil && exitUnconfirmed(row) {
+		process, err := readPaneProcess(ctx, endpoint, paneID)
+		if err != nil {
+			writeError(writer, http.StatusBadGateway, "check_failed", "没能确认终端里还是 Claude，什么都没有发送，请重试")
+			return
+		}
+		if !process.claudeRunning() {
+			previous := row
+			row.State, row.ErrorCode = store.HibernationHibernated, ""
+			if err := a.store.PutAgentHibernation(ctx, row); err != nil {
+				a.logger.Warn("update hibernation", "error", err, "host_id", host.ID, "pane_id", paneID)
+			} else {
+				a.auditReconciledHibernation(ctx, host.OwnerID, previous)
+			}
+			writeError(writer, http.StatusConflict, "pane_hibernated", hibernatedInputMessage)
+			return
+		}
+	}
+	// 光标停在“Type something”之类的自由输入项上时，文字正是要进对话框自己的输入框，照常发送；
+	// 只为把排队的消息发出去（now 不带正文）时不按，免得空着回答对话框。
+	dialog := screenparse.ParseDialog(text)
+	if dialog != nil && (!dialog.FreeText || (input.Now && input.Text == "")) {
 		payload := map[string]any{"code": "pane_dialog", "error": "终端正弹着一个选择对话框，这段文字没有发出去，免得被当成选项。请先回答对话框再发送"}
 		if dialog.Multiple {
 			payload["error"] = "终端正弹着一个多选对话框，这段文字没有发出去。请在终端里操作"
@@ -235,14 +275,21 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 			time.Sleep(promptSubmitSettle)
 		}
 	}
+	// 回答对话框的自由输入项不排队，照常回车。
+	ctrlEnter := input.Now && dialog == nil
 	if input.Submit {
-		if _, err := endpoint.Call(sendCtx, "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}); err != nil {
+		method, params := "pane.send_input", map[string]any{"pane_id": paneID, "text": "", "keys": []string{"Enter"}}
+		if ctrlEnter {
+			// 带修饰键的回车走 send_keys，由 Herdr 按 pane 协商的键盘协议编码。
+			method, params = "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"ctrl+enter"}}
+		}
+		if _, err := endpoint.Call(sendCtx, method, params); err != nil {
 			outcome = promptUnknown
 			writeError(writer, http.StatusBadGateway, "delivery_unknown", "正文已送入终端，但提交回车未确认。请先查看终端再决定是否重发")
 			return
 		}
 	}
 	outcome = promptSent
-	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force})
+	a.audit(request.WithContext(sendCtx), "pane.prompt", "host", host.ID, map[string]any{"pane_id": paneID, "chars": utf8.RuneCountInString(input.Text), "submit": input.Submit, "force": input.Force, "now": ctrlEnter})
 	writeJSON(writer, http.StatusOK, map[string]any{"delivered": "sent"})
 }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Snapshot } from '../types'
+import type { SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { clearPaneViewModes, readPaneViewMode } from '../lib/paneViewMode'
@@ -22,13 +22,14 @@ const snapshot: Snapshot = {
     { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term2', agent_status: 'idle', focused: false, revision: 1 },
   ],
   layouts: [],
-  agents: [1, 2].map((i) => ({ name: `agent${i}`, agent: 'codex', agent_status: 'idle', pane_id: `w${i}:p1`, workspace_id: `w${i}`, tab_id: `w${i}:t1`, focused: i === 1 })),
+  // 两个 Agent 放在同一工作区：侧栏只列当前工作区的 Agent。
+  agents: [1, 2].map((i) => ({ name: `agent${i}`, agent: 'codex', agent_status: 'idle', pane_id: `w1:p${i}`, workspace_id: 'w1', tab_id: `w1:t${i}`, focused: i === 1 })),
 }
 
 vi.mock('../lib/workbench', () => ({
   WorkbenchClient: class {
     call = call
-    onSnapshot(handler: (value: Snapshot) => void) { handler(snapshot); return () => {} }
+    onSnapshot(handler: (value: Snapshot, seen: SeenRounds) => void) { handler(snapshot, {}); return () => {} }
     onState(handler: (state: string, message?: string, retryAt?: number) => void) { handler(connection.state, connection.message, connection.retryAt); return () => {} }
     onEpoch() { return () => {} }
     connect() {}
@@ -125,7 +126,7 @@ describe('workbench pane chat mode', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /agent2/ }))
     await waitFor(() => expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument())
-    expect(readPaneViewMode('host', 'w2:p1')).toBe('terminal')
+    expect(readPaneViewMode('host', 'w1:p2')).toBe('terminal')
 
     fireEvent.click(screen.getByRole('button', { name: /agent1/ }))
     await waitFor(() => expect(screen.getByRole('region', { name: '对话视图' })).toHaveTextContent('w1:p1'))
@@ -135,13 +136,13 @@ describe('workbench pane chat mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     const agent = await screen.findByRole('button', { name: /agent2/ })
     expect(fireEvent.contextMenu(agent.querySelector('strong')!)).toBe(false)
-    fireEvent.click(screen.getByRole('menuitem', { name: '显示对话视图' }))
-    await waitFor(() => expect(screen.getByRole('region', { name: '对话视图' })).toHaveTextContent('w2:p1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: '切换到对话视图' }))
+    await waitFor(() => expect(screen.getByRole('region', { name: '对话视图' })).toHaveTextContent('w1:p2'))
     expect(readPaneViewMode('host', 'w1:p1')).toBe('terminal')
 
     const again = await screen.findByRole('button', { name: /agent2/ })
     expect(fireEvent.contextMenu(again.querySelector('strong')!)).toBe(false)
-    fireEvent.click(screen.getByRole('menuitem', { name: '显示终端视图' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '切换到终端视图' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument())
   })
 })

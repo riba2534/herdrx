@@ -919,7 +919,7 @@ func (s *PermanentTailcatServer) handleSession(ctx context.Context, newChan ssh.
 			}
 			// 其余任何终端命令在 prepared 认证时刻均被严格拒绝（exit 126）
 			_ = req.Reply(false, nil)
-			_, _ = io.WriteString(ch.Stderr(), "command prohibited before binding is active\n")
+			_, _ = io.WriteString(ch.Stderr(), agent.UnboundNotice+"\n")
 			sendExitStatus(ch, 126)
 			return
 		}
@@ -928,7 +928,7 @@ func (s *PermanentTailcatServer) handleSession(ctx context.Context, newChan ssh.
 		curSnap, _ := s.state.Snapshot()
 		if curSnap.Status != "active" || !curSnap.Paired || curSnap.Revoked || fmt.Sprintf("%d", curSnap.Epoch) != authEpoch {
 			_ = req.Reply(false, nil)
-			_, _ = io.WriteString(ch.Stderr(), "connection epoch expired or agent revoked\n")
+			_, _ = io.WriteString(ch.Stderr(), agent.RevokedNotice+"\n")
 			sendExitStatus(ch, 126)
 			return
 		}
@@ -995,6 +995,9 @@ func (s *PermanentTailcatServer) handleSession(ctx context.Context, newChan ssh.
 			}
 		case "launchers":
 			status = agent.ServeLaunchers(ctx, ch)
+		case "agents", "dirs", "file":
+			// 有时限和并发上限，与旧版监听共用名额，见 agent/remoteread.go。
+			status = agent.ServeRemoteRead(ctx, spec.Internal, ch, ch, ch.Stderr())
 		default:
 			// 真实执行配置中指定的 HerdrBin 绝对路径！
 			base, bErr := agent.ExecutableCommand(spec, s.herdrBin)

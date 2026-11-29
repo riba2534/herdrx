@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -85,25 +86,24 @@ func workbenchRegionAt(origin string, stunPort int, address string) (*tailcfg.DE
 	return region, nil
 }
 
+// syntheticDNSPrefix (198.18.0.0/15, reserved for benchmarking) is what
+// fake-IP DNS proxies hand out. It is never a relay's real address.
+var syntheticDNSPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
 func publicWorkbenchIP(ip netip.Addr) bool {
 	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() &&
-		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(ip) && !syntheticDNSPrefix.Contains(ip)
 }
 
-// RegisterWorkbenchRelay pins DNS for the HTTPS request as well as the DERP
-// dial, and never follows redirects or forwards the ticket to another origin.
-func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes []key.NodePublic, probeKey key.NodePrivate) (*tailcfg.DERPRegion, error) {
-	if ProxyEnvSet() {
-		return nil, errors.New("workbench relay discovery does not support proxy environment variables")
-	}
-	if len(bootstrap.Token) < 32 || len(bootstrap.Token) > 128 {
-		return nil, errors.New("workbench relay ticket is missing or expired; copy a new command from the website")
-	}
-	candidate, err := workbenchRegionAt(bootstrap.Workbench, -1, bootstrap.Address)
-	if err != nil {
-		return nil, err
-	}
-	n := candidate.Nodes[0]
+// relayNetwork is the network RegisterWorkbenchRelay uses. The zero value is
+// the real one; tests replace the registration round trip and the probe.
+type relayNetwork struct {
+	transport func(pinned *tailcfg.DERPNode) http.RoundTripper
+	probe     func(context.Context, *tailcfg.DERPRegion, key.NodePrivate) []DERPProbe
+}
+
+// pinnedTransport sends the registration only to the command's verified IPs.
+func pinnedTransport(n *tailcfg.DERPNode) http.RoundTripper {
 	transport := &http.Transport{ForceAttemptHTTP2: false}
 	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		var last error
@@ -119,7 +119,37 @@ func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes
 		}
 		return nil, last
 	}
-	defer transport.CloseIdleConnections()
+	return transport
+}
+
+// RegisterWorkbenchRelay pins DNS for the HTTPS request and the handshake
+// probe, and never follows redirects or forwards the ticket to another origin.
+func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes []key.NodePublic, probeKey key.NodePrivate) (*tailcfg.DERPRegion, error) {
+	return relayNetwork{}.register(ctx, bootstrap, nodes, probeKey)
+}
+
+func (rn relayNetwork) register(ctx context.Context, bootstrap RelayBootstrap, nodes []key.NodePublic, probeKey key.NodePrivate) (*tailcfg.DERPRegion, error) {
+	if rn.transport == nil {
+		rn.transport = pinnedTransport
+	}
+	if rn.probe == nil {
+		rn.probe = ProbeDERPRegionWithKey
+	}
+	if ProxyEnvSet() {
+		return nil, errors.New("workbench relay discovery does not support proxy environment variables")
+	}
+	if len(bootstrap.Token) < 32 || len(bootstrap.Token) > 128 {
+		return nil, errors.New("workbench relay ticket is missing or expired; copy a new command from the website")
+	}
+	candidate, err := workbenchRegionAt(bootstrap.Workbench, -1, bootstrap.Address)
+	if err != nil {
+		return nil, err
+	}
+	n := candidate.Nodes[0]
+	transport := rn.transport(n)
+	if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
+		defer closer.CloseIdleConnections()
+	}
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	encoded, _ := json.Marshal(RelayRegistration{Nodes: append(append([]key.NodePublic{}, nodes...), probeKey.Public())})
 	req, err := http.NewRequestWithContext(ctx, "POST", bootstrap.Workbench+"/api/relay/register", bytes.NewReader(encoded))
@@ -149,10 +179,32 @@ func RegisterWorkbenchRelay(ctx context.Context, bootstrap RelayBootstrap, nodes
 	if len(region.Nodes) != 1 || region.Nodes[0].HostName != n.HostName || region.Nodes[0].DERPPort != n.DERPPort || region.Nodes[0].InsecureForTests || region.Nodes[0].CertName != "" {
 		return nil, errors.New("workbench advertised a different relay origin")
 	}
-	for _, probe := range ProbeDERPRegionWithKey(ctx, region, probeKey) {
+	for _, probe := range rn.probe(ctx, region, probeKey) {
 		if probe.Reachable {
+			publishByName(region)
 			return region, nil
 		}
 	}
 	return nil, errors.New("workbench DERP handshake failed; check its HTTPS reverse proxy")
+}
+
+// publishByName lets both ends follow the workbench's DNS after an IP change,
+// but only where that agrees with what the handshake just verified. An
+// address family is published by name when this host's resolver (the one
+// derphttp uses for an empty address) returns the verified IP and only public
+// addresses. Otherwise the verified IP stays pinned,
+// as --relay-address intends: a local fake-IP proxy or stale DNS would send
+// the real connection somewhere the probe never went.
+func publishByName(region *tailcfg.DERPRegion) {
+	for _, node := range region.Nodes {
+		resolved, err := DefaultSSRFValidator.resolveTarget(node.HostName, DERPNodePort(node))
+		if err != nil || slices.ContainsFunc(resolved, func(ip netip.Addr) bool { return !publicWorkbenchIP(ip) }) {
+			continue
+		}
+		for _, family := range []*string{&node.IPv4, &node.IPv6} {
+			if verified, err := netip.ParseAddr(*family); err == nil && slices.Contains(resolved, verified.Unmap()) {
+				*family = ""
+			}
+		}
+	}
 }

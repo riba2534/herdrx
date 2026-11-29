@@ -23,12 +23,15 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 
 ## 两种工作台模式
 
-**工作台有两种模式，默认 Web UI 模式。** 两者看的是同一份 Herdr workspace/tab/pane，切换只改变网页视图，不调用 Herdr 接口、不改 Herdr 状态。
+**工作台有两种模式，默认 Web UI 模式。** 两者看的是同一份 Herdr workspace/tab/pane，切换只改变网页视图，不调用 Herdr 接口、不改 Herdr 状态。模式按设备记住，`?mode=shell|ui` 只覆盖本次打开。
 
-- **Web UI 模式**：结构化控制台。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框；其他 pane 显示只读画面和一行命令输入。第一版只为 Claude Code 做对话视图，其他 Agent 在 Web Shell 里使用。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
-- **Web Shell 模式**：完整的 xterm 终端工作台（分屏、Herdr 快捷键、尺寸控制、滚动、图片粘贴），能力不得因 Web UI 回退。
-- 新建 Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。
-- 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键；结果不确定不重按。Herdr 对计划审批报 idle，判断“需要你”不能只看 Herdr 状态。
+- **Web UI 模式**：以会话为中心的控制台，一次显示一个会话。Claude pane 显示对话（来自 Claude 自己写的会话记录）、运行状态栏、提问/计划/信任目录等交互卡片和输入框，会话菜单可改看只读画面；其他 pane 显示只读画面和一行命令输入。每个会话都能在标题栏原地打开 xterm 终端，会话菜单「在 Shell 中打开」切到 Web Shell 并选中同一个 pane。第一版只为 Claude Code 做对话视图，其他 Agent 的对话视图在 Web Shell 里。对话界面的展示与交互借鉴 Cindy（Apache-2.0），移植的代码在文件头注明来源，许可见 THIRD_PARTY_NOTICES。
+  - 电脑：侧栏按工作区分组列出会话，组沿用 Herdr 的工作区顺序（拖动组头或菜单上移/下移，经 `workspace.move` 改 Herdr 本身，只在用户操作时调用），组内会话按最后活跃排序（Herdr 的 `state_change_seq`），普通终端归入「终端」组，Ctrl+B Tab 按侧栏顺序轮换会话；底部有「Shell 工作台」入口。
+  - 任务列表：`/agents` 是手机和电脑共用的跨主机任务列表，会话按工作区分组；「待处理」分「需要你处理」和「工作中」。手机在 Web UI 模式下从任务列表进入会话。
+- **Web Shell 模式**：完整的 xterm 终端工作台（标签栏、BSP 分屏、缩放、Herdr 快捷键、尺寸控制、滚动、图片粘贴，以及每个 pane 的终端/对话/画面切换），能力不得因 Web UI 回退。
+- 新建 Claude 会话按远程主机 `~/.zshrc` 里的 alias（启动器）启动：在新 pane 的交互 shell 输入 `<alias> --session-id <uuid>`；勾选「免授权」时追加 `--dangerously-skip-permissions`，勾选「之后允许切到免授权」时追加 `--allow-dangerously-skip-permissions`，两者默认都不勾。Codex 在新 pane 输入用户填写的命令名。**alias 正文常含网关地址和密钥，只能在远程主机本地解析**，只有名字和免授权/全屏/队友三个开关离开远程主机，不进数据库、日志、审计、错误信息、界面和测试夹具。用户主动点开的文件预览按主机归属，能读到的和终端一样，内容不进数据库、日志、审计和离线副本；离线副本只存对话文本，不存工具输入和输出。
+- 不注入 Claude hooks、不改远程 `~/.claude/settings.json`。交互卡片内容取会话记录里待处理的 tool_use，作答一律走读屏校验后的按键，每一步核对画面；结果不确定不重按。Herdr 对计划审批的状态因版本而异，判断“需要你”不能只看 Herdr 状态。
+- **休眠只由用户显式触发**：用户在会话菜单或任务列表点「休眠此会话」并确认后，工作台核对画面和进程，才向这个 Claude 输入 `/exit`；恢复只在用户点「恢复」或在这个会话里发消息时进行。不做后台自动休眠，不以浏览器是否在场、页面空闲时长作为结束远程进程的依据，不在 shell 里预填命令。
 
 ## PWA 客户端要求
 
@@ -64,14 +67,14 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 | `internal/screenparse`、`internal/agentlog`、`internal/launchers` | 读屏识别对话框、Agent 会话记录解析、远程启动器发现 |
 | `internal/agent`、`internal/agentcli`、`internal/tunnel` | 受控端、IPC、服务管理、Tailcat 与绑定状态机 |
 | `internal/updater` | CLI 签名更新及回滚 |
-| `web/src` | React/TypeScript 前端：`pages/WorkbenchPage` 双模式工作台、`components/workbench-ui` 控制台框架、`components/chat` 与 `ChatView` 对话流、`components/console` 状态栏与交互卡片、`TerminalPane` xterm 终端 |
+| `web/src` | React/TypeScript 前端：`pages/WorkbenchPage` 双模式工作台、`pages/TaskListPage` 任务列表、`components/workbench-ui` 控制台框架、`components/chat` 与 `ChatView` 对话流、`components/console` 状态栏与交互卡片、`TerminalPane` xterm 终端 |
 | `internal/webassets/dist` | Go embed 前端资源，由 `make web-build` 更新；仅 `.gitkeep` 进入 Git |
 | `deploy/`、`.github/workflows/`、`scripts/` | Docker、发布及部署验收 |
 | `docs/` | 安装、运维、设计决策与发版验收 |
 
 ## 开发与验证
 
-工具链：Go `go.mod` 声明的版本（当前 1.27.3）、Node.js 26.4.0、pnpm 11.25.0。前端版本以 `web/package.json` 和锁文件为准。
+工具链：Go `go.mod` 声明的版本（当前 1.27.4）、Node.js 26.4.0、pnpm 11.25.0。前端版本以 `web/package.json` 和锁文件为准。
 
 ```bash
 pnpm --dir web install --frozen-lockfile
@@ -103,6 +106,8 @@ HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-terminal-themes.mj
 HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-workbench-display.mjs
 HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-screen-view.mjs
 HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-web-ui-mode.mjs
+HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-chat-offline-copy.mjs
+HERDRX_TEST_ENGINES=chromium,firefox,webkit node scripts/test-skill-complete.mjs
 ```
 
 Docker 变更需构建候选镜像并运行 `python3 scripts/smoke-image.py <镜像> [预期版本]`。脚本需要当前用户能使用 Docker 和无交互 sudo，仅操作隔离临时目录和测试容器。
@@ -116,7 +121,7 @@ Docker 变更需构建候选镜像并运行 `python3 scripts/smoke-image.py <镜
 - 身份、PSK、binding、epoch 的持久化和撤销是核心数据。迁移失败不能悄悄生成新身份，回滚不能复活已撤销授权。
 - 慢网络请求不持全局锁；终端输入结果不确定时不自动重放；共享连接变更必须考虑并发、重启及失效恢复。
 - 保留 Herdr 的 workspace/tab/pane/BSP 心智模型；原版 TUI 嵌套入口已退役。
-- 本机、SSH、Tailcat 的终端操作、中文、Shift+Enter、滚动、分屏和图片粘贴需保持一致（Web Shell 模式）；Web UI 模式的会话读取、启动器发现、新建会话与卡片作答同样需三种接入方式一致，旧 Tailcat 受控端不支持时如实降级并提示升级。
+- 本机、SSH、Tailcat 的终端操作、中文、Shift+Enter、滚动、分屏和图片粘贴需保持一致（Web Shell 模式）；Web UI 模式的会话读取、启动器发现、新建会话、文件预览、目录补全与卡片作答同样需三种接入方式一致，旧 Tailcat 受控端不支持时如实降级并提示升级。
 - 用户界面及项目文档优先简体中文；错误应说明用户下一步可执行的动作，不能推荐未实现的命令。
 
 ## 协作与文档

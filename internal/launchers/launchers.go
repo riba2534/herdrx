@@ -36,6 +36,10 @@ const (
 	ReasonShellUnavailable = "shell_unavailable"
 	ReasonTimeout          = "timeout"
 	ReasonReadFailed       = "read_failed"
+	// ReasonRevoked: the Tailcat daemon no longer accepts this connection
+	// (access revoked, an earlier pairing, pairing unfinished); reconnecting
+	// the host helps, upgrading does not.
+	ReasonRevoked = "revoked"
 )
 
 // Exit statuses shared by the Tailcat daemon command and the SSH wrapper.
@@ -255,15 +259,18 @@ const Loader = `"builtin" setopt no_aliases; "builtin" eval "$` + ScriptVariable
 // without either falls back to zsh alone). A watchdog kills zsh after five
 // seconds and the wrapper then exits 124. Either way, once zsh is gone,
 // whatever is left in its group is killed.
-const sshWrapper = `PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/usr/local/bin"; export PATH
-command -v zsh >/dev/null 2>&1 || exit 127
-TERM=dumb; export TERM
+//
+// check is the line that exits 127 when the shell is missing, shell the word
+// that runs it: zsh here, the login shell for AgentsSSHCommand.
+func sshWrapper(check, shell string) string {
+	return `PATH="${PATH:-/usr/bin:/bin}:$HOME/.local/bin:/usr/local/bin"; export PATH
+` + check + `TERM=dumb; export TERM
 ` + ScriptVariable + `=$2; export ` + ScriptVariable + `
 if command -v setsid >/dev/null 2>&1; then
-  setsid zsh -ic "$1" 3>&1 </dev/null >/dev/null 2>&1 &
+  setsid ` + shell + ` -ic "$1" 3>&1 </dev/null >/dev/null 2>&1 &
 else
   set -m 2>/dev/null
-  zsh -ic "$1" 3>&1 </dev/null >/dev/null 2>&1 &
+  ` + shell + ` -ic "$1" 3>&1 </dev/null >/dev/null 2>&1 &
 fi
 child=$!
 set +m 2>/dev/null
@@ -276,7 +283,8 @@ kill -s KILL -- -"$child" 2>/dev/null
 if [ "$code" -eq 137 ]; then code=124; fi
 exit "$code"
 `
+}
 
 // SSHCommand is the exec command for a basic SSH host. The login shell there
 // may be bash, zsh, dash or fish; each receives four single-quoted words.
-var SSHCommand = "sh -c '" + sshWrapper + "' herdrx-launchers '" + Loader + "' '" + Script + "'"
+var SSHCommand = "sh -c '" + sshWrapper("command -v zsh >/dev/null 2>&1 || exit 127\n", "zsh") + "' herdrx-launchers '" + Loader + "' '" + Script + "'"

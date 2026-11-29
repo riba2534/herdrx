@@ -53,3 +53,4 @@ __pycache__/
 coverage/
 playwright-report/
 test-results/
+.playwright-cli/

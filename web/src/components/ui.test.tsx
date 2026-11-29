@@ -5,7 +5,8 @@ import { Button, Field, StatusDot } from './ui'
 describe('UI primitives', () => {
   it('exposes status text to assistive technology', () => {
     render(<StatusDot status="blocked" />)
-    expect(screen.getByRole('img', { name: '等待确认' })).toBeInTheDocument()
+    // 等待确认不是出错：问号，不用叉。
+    expect(screen.getByRole('img', { name: '等待确认' })).toHaveTextContent('?')
   })
 
   it('disables a pending action', () => {

@@ -67,6 +67,19 @@ func DescribeError(err error) *ConnectionError {
 	return &ConnectionError{Code: "host_unavailable", Err: err}
 }
 
+// describeDialError is DescribeError for a dial's own outcome. Only there does
+// a deadline mean the host did not answer in time; a caller's deadline, such
+// as a short explicit Open or a slow RPC, says nothing about the host.
+func describeDialError(err error) *ConnectionError {
+	detail := DescribeError(err)
+	var known *ConnectionError
+	// After offlineCauses: a dial "i/o timeout" also matches DeadlineExceeded.
+	if detail.Code == "host_unavailable" && !errors.As(err, &known) && errors.Is(err, context.DeadlineExceeded) {
+		return &ConnectionError{Code: "host_unavailable", Err: fmt.Errorf("连接远程主机超时，请确认远程主机已开机、网络可达且受控端或 SSH 服务在运行后重新连接：%w", err)}
+	}
+	return detail
+}
+
 const hostKeyChangedNext = "远程主机指纹已变化，可能存在中间人攻击。请先通过其他可信渠道核对远程主机身份，确认无误后再更新指纹并重新连接"
 
 // offlineCauses match lowercase SSH and dial errors, including the stderr
@@ -104,6 +117,12 @@ func capacityError() error {
 	return &ConnectionError{Code: "host_capacity", RetryAfter: 5 * time.Second, Err: errors.New("主机连接已达到实例上限，请关闭暂不用的工作台后重试，或联系管理员调整连接上限")}
 }
 
+// connectingError answers a poller that will not wait on a dial another
+// observer already gave up on.
+func connectingError() error {
+	return &ConnectionError{Code: "host_unavailable", Err: errors.New("仍在连接这台主机，请稍后刷新，或打开主机查看连接状态")}
+}
+
 type dialFlight struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
@@ -111,6 +130,8 @@ type dialFlight struct {
 	finished bool
 	entry    *sharedEndpoint
 	err      error
+	polled   bool // A poller observed it, so it finishes and records its outcome even unobserved.
+	overdue  bool // A poller's deadline passed first; later pollers no longer wait on it.
 }
 type dialFailure struct {
 	err      *ConnectionError
@@ -119,9 +140,17 @@ type dialFailure struct {
 	touched  time.Time
 }
 
+func (failure dialFailure) result() error {
+	result := *failure.err
+	result.RetryAfter = max(0, time.Until(failure.until))
+	return &result
+}
+
 // openSharedLocked always releases mu. A flight owns one dial independent of
-// individual observers; only the last departing observer cancels that dial.
-func (f *Factory) openSharedLocked(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+// individual observers; only the last departing observer cancels that dial,
+// unless a poller observed it. A poller never waits on a failing host: it gets
+// the last error at once, and the redial after the backoff runs unobserved.
+func (f *Factory) openSharedLocked(ctx context.Context, host store.Host, poll bool) (herdr.Endpoint, error) {
 	if f.endpoints == nil {
 		f.endpoints = make(map[string]*sharedEndpoint)
 	}
@@ -147,20 +176,27 @@ func (f *Factory) openSharedLocked(ctx context.Context, host store.Host) (herdr.
 		f.mu.Unlock()
 		return &sharedHandle{factory: f, hostID: host.ID, entry: entry}, nil
 	}
-	if failure, ok := f.failures[host.ID]; ok && (failure.err.Permanent || time.Now().Before(failure.until)) {
-		result := *failure.err
-		result.RetryAfter = max(0, time.Until(failure.until))
+	failure, failed := f.failures[host.ID]
+	if failed && (failure.err.Permanent || time.Now().Before(failure.until)) {
 		f.mu.Unlock()
-		return nil, &result
+		return nil, failure.result()
 	}
 	if flight := f.flights[host.ID]; flight != nil {
+		if poll && (failed || flight.overdue) {
+			f.mu.Unlock()
+			if failed {
+				return nil, failure.result()
+			}
+			return nil, connectingError()
+		}
 		if flight.waiters >= 128 {
 			f.mu.Unlock()
 			return nil, capacityError()
 		}
 		flight.waiters++
+		flight.polled = flight.polled || poll
 		f.mu.Unlock()
-		return f.awaitFlight(ctx, host.ID, flight)
+		return f.awaitFlight(ctx, host.ID, flight, poll)
 	}
 	limit := f.Config.MaxHostConnections
 	if limit <= 0 {
@@ -190,14 +226,21 @@ func (f *Factory) openSharedLocked(ctx context.Context, host store.Host) (herdr.
 		timeout = 30 * time.Second
 	}
 	dialCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	flight := &dialFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
+	background := poll && failed
+	flight := &dialFlight{done: make(chan struct{}), cancel: cancel, waiters: 1, polled: poll}
+	if background {
+		flight.waiters = 0
+	}
 	f.flights[host.ID] = flight
 	f.mu.Unlock()
 	go f.runDial(dialCtx, host, flight, evicted)
-	return f.awaitFlight(ctx, host.ID, flight)
+	if background {
+		return nil, failure.result()
+	}
+	return f.awaitFlight(ctx, host.ID, flight, poll)
 }
 
-func (f *Factory) awaitFlight(ctx context.Context, hostID string, flight *dialFlight) (herdr.Endpoint, error) {
+func (f *Factory) awaitFlight(ctx context.Context, hostID string, flight *dialFlight, poll bool) (herdr.Endpoint, error) {
 	select {
 	case <-ctx.Done():
 	case <-flight.done:
@@ -208,8 +251,13 @@ func (f *Factory) awaitFlight(ctx context.Context, hostID string, flight *dialFl
 		var handle *sharedHandle
 		if flight.finished && flight.entry != nil {
 			handle = &sharedHandle{factory: f, hostID: hostID, entry: flight.entry}
-		} else if !flight.finished && flight.waiters == 0 {
-			f.cancelFlightLocked(hostID, flight, context.Canceled)
+		} else if !flight.finished {
+			// Only a poller's own budget marks the dial overdue; a short
+			// explicit Open says nothing about how long a poller should wait.
+			flight.overdue = flight.overdue || (poll && errors.Is(err, context.DeadlineExceeded))
+			if flight.waiters == 0 && !flight.polled {
+				f.cancelFlightLocked(hostID, flight, context.Canceled)
+			}
 		}
 		f.mu.Unlock()
 		if handle != nil {
@@ -276,7 +324,7 @@ func (f *Factory) runDial(ctx context.Context, host store.Host, flight *dialFlig
 		return
 	}
 	if err != nil {
-		detail := DescribeError(err)
+		detail := describeDialError(err)
 		failure := f.failures[host.ID]
 		failure.attempts = min(failure.attempts+1, 5)
 		failure.touched = time.Now()
@@ -309,6 +357,9 @@ func (f *Factory) runDial(ctx context.Context, host store.Host, flight *dialFlig
 		// canceled concurrently with completion. awaitFlight releases those refs.
 		flight.entry = &sharedEndpoint{endpoint: endpoint, refs: flight.waiters}
 		f.endpoints[host.ID] = flight.entry
+		if flight.waiters == 0 {
+			f.startIdleLocked(host.ID, flight.entry) // A polled dial can finish with nobody waiting.
+		}
 	}
 	flight.finished = true
 	delete(f.flights, host.ID)

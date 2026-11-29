@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { api, currentSessionID } from './api'
-import { cacheWorkbenchSession, peekWorkbenchSession, workbenchSessionPayload, type WorkbenchLocation, type WorkbenchSession } from './workbenchSession'
+import { cacheWorkbenchSession, peekWorkbenchSession, rememberHostLocation, workbenchSessionPayload, type WorkbenchLocation, type WorkbenchSession } from './workbenchSession'
 
 // One page writer spans workbench mounts; the server rejects its old sequence
 // numbers even if an aborted request reaches the database after a newer one.
@@ -63,6 +63,7 @@ function startWrites() {
 function saveWorkbenchSession(payload: WorkbenchSession, sessionID: string, exiting: boolean) {
   if (!sessionID || currentSessionID() !== sessionID) return
   cacheWorkbenchSession(payload)
+  rememberHostLocation(payload)
   pendingWrite = { payload: { ...payload, writer_id: writerID, sequence: ++sequence }, sessionID }
   if (exiting) {
     // Start keepalive fetch inside the exit event: a queued JS continuation may

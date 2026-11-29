@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -87,24 +88,26 @@ func (a *API) paneDialog(writer http.ResponseWriter, request *http.Request) {
 	}
 	defer endpoint.Close()
 	writer.Header().Set("Cache-Control", "no-store")
-	// 多选题不能一键作答，不出卡片。
+	// 只有认出了 Claude 多选页（有动作行）的多选题出卡片，走 /dialog/multi 作答。looks_like_dialog
+	// 让前端在出不了卡片时也提示去终端、不按 Esc。
 	dialog := screenparse.ParseDialog(text)
-	if dialog != nil && dialog.Multiple {
+	if dialog != nil && dialog.Multiple && dialog.Action == nil {
 		dialog = nil
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog})
+	writeJSON(writer, http.StatusOK, map[string]any{"dialog": dialog, "input_ready": screenparse.HasInputBox(text), "looks_like_dialog": screenparse.LooksLikeDialog(text)})
 }
 
 // dialogKeys 是选中编号为 index 的选项要按的键：编号对话框直接按数字；否则从当前光标
-// 位置按若干次上/下再回车。编号超过一位数时同样走方向键。没有这个选项时返回 nil。
+// 位置按若干次上/下再回车。编号超过一位数时同样走方向键。没有这个选项时返回 nil。带预览的
+// 提问框不一次发完这些键，而是逐格核对（见 answerPreview），这里只用来确认有这个选项。
 func dialogKeys(dialog *screenparse.Dialog, index int) []string {
 	target, current := dialog.Find(index), dialog.Selected()
 	if target < 0 {
 		return nil
 	}
 	// 超过 9 个选项时数字键有歧义，一律走方向键。光标停在自由输入项上时数字会被打进输入框，
-	// 同样走方向键。
-	if dialog.Numbered && len(dialog.Options) <= 9 && !dialog.FreeText {
+	// 带预览的提问框里数字只移动光标，同样走方向键。
+	if dialog.Numbered && !dialog.Preview && len(dialog.Options) <= 9 && !dialog.FreeText {
 		return []string{strconv.Itoa(index)}
 	}
 	if current < 0 {
@@ -205,17 +208,80 @@ func (a *API) answerPaneDialog(writer http.ResponseWriter, request *http.Request
 		writeError(writer, http.StatusBadRequest, "invalid_option", "没有这个选项，请刷新卡片后重新选择")
 		return
 	}
-	// 按键序列不随浏览器断开截断，但随访问授权撤销停止。
-	keysCtx, releaseKeys, err := a.inputContext(request, host.ID, paneDialogTimeout)
+	// 按键序列不随浏览器断开截断，但随访问授权撤销停止。带预览的提问框逐格读屏核对，预算按多选题算。
+	timeout := paneDialogTimeout
+	if dialog.Preview {
+		timeout = paneMultiTimeout
+	}
+	keysCtx, releaseKeys, err := a.inputContext(request, host.ID, timeout)
 	if err != nil {
 		a.authenticationError(writer, err)
 		return
 	}
 	defer releaseKeys()
 	a.audit(request.WithContext(keysCtx), "pane.dialog_answer", "host", host.ID, map[string]any{"pane_id": paneID, "option_index": input.OptionIndex})
+	if dialog.Preview {
+		answerPreview(keysCtx, writer, endpoint, paneID, dialog, input.OptionIndex)
+		return
+	}
 	if _, err := endpoint.Call(keysCtx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": keys}); err != nil {
 		writeError(writer, http.StatusBadGateway, "answer_unknown", "按键结果不确定，不会自动重试。请先查看终端再决定下一步")
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"ok": true})
+}
+
+// answerPreview 回答带预览的提问框：数字键在这里只移动光标，光标停在哪一项靠读屏才知道，所以不一次
+// 发完方向键和回车，而是一格一格移过去、每格都核对，光标确认落在 index 上以后才按回车。对不上就停在
+// 半路，不回车，也不重按。
+func answerPreview(ctx context.Context, writer http.ResponseWriter, endpoint herdr.Endpoint, paneID string, dialog *screenparse.Dialog, index int) {
+	steps := &stepAnswer{ctx: ctx, endpoint: endpoint, paneID: paneID, dialog: dialog}
+	err := steps.previewTo(index)
+	if err == nil {
+		_, err = endpoint.Call(ctx, "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"Enter"}})
+	}
+	var mismatch *stepMismatch
+	switch {
+	case err == nil:
+		writeJSON(writer, http.StatusOK, map[string]any{"ok": true})
+	case errors.As(err, &mismatch):
+		writeError(writer, http.StatusConflict, "answer_partial", "移动光标后终端画面和预期不一致，没有按回车，这一题还没有选。请打开终端查看光标位置后再选")
+	default:
+		writeError(writer, http.StatusBadGateway, "answer_unknown", "按键结果不确定，不会自动重试。请先查看终端再决定下一步")
+	}
+}
+
+// previewTo 在带预览的提问框里用 ↑/↓ 一格一格把光标移到编号 index，每格都读屏核对：还是这一题
+// （指纹不变）、光标正好落在下一格。开头最后一项和“Chat about this”同时带 ❯ 时（见 CursorUnsure）
+// 分不清光标在哪：按在 Chat 上算先往上移一格，核对光标落在最后一项上，确定了位置再接着移；光标其实
+// 在最后一项时这一格会落到倒数第二项，核对不上就停。
+func (m *stepAnswer) previewTo(index int) error {
+	fingerprint := m.dialog.Fingerprint
+	at := func(index int) func(*screenparse.Dialog) bool {
+		return func(dialog *screenparse.Dialog) bool {
+			if dialog == nil || !dialog.Preview || dialog.Fingerprint != fingerprint {
+				return false
+			}
+			cursor := dialog.Selected()
+			return cursor >= 0 && dialog.Options[cursor].Index == index
+		}
+	}
+	cursor := m.dialog.Options[m.dialog.Selected()].Index
+	if m.dialog.CursorUnsure {
+		if err := m.press("移动光标", []string{"Up"}, "", at(cursor-1)); err != nil {
+			return err
+		}
+		cursor--
+	}
+	for cursor != index {
+		key, next := "Down", cursor+1
+		if cursor > index {
+			key, next = "Up", cursor-1
+		}
+		if err := m.press("移动光标", []string{key}, "", at(next)); err != nil {
+			return err
+		}
+		cursor = next
+	}
+	return nil
 }

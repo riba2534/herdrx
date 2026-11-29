@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/riba2534/herdrx/internal/dirlist"
+	"github.com/riba2534/herdrx/internal/fileview"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/launchers"
 	"github.com/riba2534/herdrx/internal/store"
@@ -25,12 +28,15 @@ type sessionTestEndpoint struct {
 	snapshot     herdr.Snapshot
 	snapshotErr  error
 	discovered   launchers.Result
+	agents       launchers.AgentsResult
+	agentsErr    error
 	discoveries  atomic.Int32
 	discoverGate chan struct{}
 	createErr    error
 	createRaw    string
 	createGate   chan struct{}
 	emptyReads   int
+	renameErr    error
 	sendErr      error
 	// processInfo is the pane.process_info result; processErr fails the call.
 	// processSequence, when set, answers the calls in order and then repeats its last entry.
@@ -38,6 +44,11 @@ type sessionTestEndpoint struct {
 	processErr      error
 	processSequence []string
 	beforeSend      func()
+	listed          []dirlist.Request
+	listErr         error
+	previewed       []fileview.Request
+	preview         fileview.Result
+	previewErr      error
 }
 
 // newSessionTestEndpoint answers like a fresh pane whose zsh opened in the
@@ -52,6 +63,7 @@ func newSessionTestEndpoint() *sessionTestEndpoint {
 			},
 		},
 		discovered:  launchers.Found([]launchers.Launcher{{Name: "xcc", Bypass: true, Fullscreen: true, Teammate: true}, {Name: "plain"}}),
+		agents:      launchers.AgentsFound(map[string]bool{"claude": true, "opencode": true}),
 		emptyReads:  2,
 		processInfo: foregroundInfo(41, "zsh"),
 	}
@@ -85,6 +97,11 @@ func (e *sessionTestEndpoint) Launchers(context.Context) (launchers.Result, erro
 	return e.discovered, nil
 }
 
+func (e *sessionTestEndpoint) Agents(context.Context) (launchers.AgentsResult, error) {
+	e.discoveries.Add(1)
+	return e.agents, e.agentsErr
+}
+
 func (e *sessionTestEndpoint) Snapshot(context.Context) (herdr.Snapshot, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -111,7 +128,7 @@ func (e *sessionTestEndpoint) Call(ctx context.Context, method string, params an
 		if e.createRaw != "" {
 			return json.RawMessage(e.createRaw), nil
 		}
-		return json.RawMessage(`{"type":"workspace_created","workspace":{"workspace_id":"w9"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1"}}`), nil
+		return json.RawMessage(`{"type":"workspace_created","workspace":{"workspace_id":"w9"},"tab":{"tab_id":"w9:t1","workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1","workspace_id":"w9","tab_id":"w9:t1","terminal_id":"term_9"}}`), nil
 	case "tab.create":
 		if e.createErr != nil {
 			return nil, e.createErr
@@ -124,6 +141,11 @@ func (e *sessionTestEndpoint) Call(ctx context.Context, method string, params an
 			text = "\n\n"
 		}
 		return json.Marshal(map[string]any{"type": "pane_read", "read": map[string]any{"text": text}})
+	case "pane.rename":
+		if e.renameErr != nil {
+			return nil, e.renameErr
+		}
+		return json.RawMessage(`{}`), nil
 	case "pane.send_input":
 		if e.sendErr != nil {
 			return nil, e.sendErr
@@ -189,6 +211,9 @@ func (p *sessionTestPool) Open(context.Context, store.Host) (herdr.Endpoint, err
 		return nil, p.openErr
 	}
 	return p.endpoint, nil
+}
+func (p *sessionTestPool) OpenUnlessFailing(ctx context.Context, host store.Host) (herdr.Endpoint, error) {
+	return p.Open(ctx, host)
 }
 func (*sessionTestPool) CloseHost(string) {}
 func (*sessionTestPool) Close()           {}
@@ -408,5 +433,42 @@ func TestLaunchersHostConnectionFailure(t *testing.T) {
 	f.pool.openErr = errors.New("dial tcp: connection refused")
 	if result := f.launchers(t, 502); result["code"] != "host_unreachable" {
 		t.Fatalf("result = %v", result)
+	}
+}
+
+func TestAgentsListsWhatTheHostCanStart(t *testing.T) {
+	f := newSessionFixture(t)
+	result := requestJSON(t, f.client, "GET", f.url("session-host", "/agents"), f.csrf, nil, 200)
+	agents, _ := result["agents"].([]any)
+	if result["supported"] != true || len(agents) != len(launchers.KnownAgents) {
+		t.Fatalf("result = %v", result)
+	}
+	for index, want := range map[int]map[string]any{
+		0: {"kind": "claude", "name": "Claude Code", "command": "claude", "installed": true},
+		1: {"kind": "codex", "name": "Codex", "command": "codex", "installed": false},
+		3: {"kind": "opencode", "name": "OpenCode", "command": "opencode", "installed": true},
+	} {
+		if !reflect.DeepEqual(agents[index], want) {
+			t.Fatalf("agents[%d] = %v", index, agents[index])
+		}
+	}
+	// A failed probe is a result, not an HTTP error.
+	f.endpoint.agentsErr = errors.New("broken pipe")
+	if failed := requestJSON(t, f.client, "GET", f.url("session-host", "/agents"), f.csrf, nil, 200); failed["supported"] != false || failed["reason"] != launchers.ReasonReadFailed {
+		t.Fatalf("failed = %v", failed)
+	}
+}
+
+func TestAgentsRequiresTheCSRFHeaderAndTheOwner(t *testing.T) {
+	f := newSessionFixture(t)
+	if response, _ := getRaw(t, f.client, f.url("session-host", "/agents"), ""); response.StatusCode != http.StatusForbidden {
+		t.Fatalf("status %d", response.StatusCode)
+	}
+	other := f.addMemberHost(t)
+	if result := requestJSON(t, f.client, "GET", f.url(other, "/agents"), f.csrf, nil, 404); result["code"] != "host_not_found" {
+		t.Fatalf("result = %v", result)
+	}
+	if f.pool.opened.Load() != 0 || f.endpoint.discoveries.Load() != 0 {
+		t.Fatal("a refused request reached the host")
 	}
 }

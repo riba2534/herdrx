@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, LaunchersResult, StartSessionInput, StartSessionResult } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, PaneMultiAnswer, PaneSkillsResult, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, FileContent, HibernationEvent, HibernateResult, WakeResult } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -142,17 +142,48 @@ export const api = {
   panePrompt: (hostID: string, paneID: string, input: PanePromptInput) =>
     request<PanePromptResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/prompt`, { method: 'POST', body: JSON.stringify(input) }),
   paneDialog: (hostID: string, paneID: string, init?: RequestInit) =>
-    request<{ dialog: PaneDialog | null }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog`, init),
+    request<{ dialog: PaneDialog | null; input_ready?: boolean; looks_like_dialog?: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog`, init),
   answerPaneDialog: (hostID: string, paneID: string, fingerprint: string, option_index: number) =>
     request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog/answer`, { method: 'POST', body: JSON.stringify({ fingerprint, option_index }) }),
+  answerPaneMultiDialog: (hostID: string, paneID: string, input: PaneMultiAnswer) =>
+    request<{ ok: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/dialog/multi`, { method: 'POST', body: JSON.stringify(input) }),
+  // session 是对话视图已经拿着的会话令牌。读技能会在远程主机上列目录：和读启动器一样要求 CSRF 头。
+  paneSkills: (hostID: string, paneID: string, session: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    headers.set('X-CSRF-Token', csrfToken)
+    return request<PaneSkillsResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/skills?${new URLSearchParams({ session })}`, { ...init, headers })
+  },
   // 读启动器会在远程主机上跑一段 zsh：服务端和写接口一样要求 CSRF 头。
   launchers: (hostID: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers)
     headers.set('X-CSRF-Token', csrfToken)
     return request<LaunchersResult>(`/api/hosts/${encodeURIComponent(hostID)}/launchers`, { ...init, headers })
   },
+  // 同样在远程主机上跑一段 shell。
+  hostAgents: (hostID: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    headers.set('X-CSRF-Token', csrfToken)
+    return request<HostAgentsResult>(`/api/hosts/${encodeURIComponent(hostID)}/agents`, { ...init, headers })
+  },
   startSession: (hostID: string, input: StartSessionInput) =>
     request<StartSessionResult>(`/api/hosts/${encodeURIComponent(hostID)}/sessions`, { method: 'POST', body: JSON.stringify(input) }),
+  // 只在用户确认「休眠此会话」后调用；不能休眠时 409，error 是给用户看的中文说明。
+  // sessionID 是用户确认时看到的会话；服务端发现换了会话就回 409 session_changed，什么都不输入。
+  hibernate: (hostID: string, paneID: string, sessionID?: string) =>
+    request<HibernateResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernate`, { method: 'POST', body: JSON.stringify(sessionID ? { session_id: sessionID } : {}) }),
+  wake: (hostID: string, paneID: string, input: { new_tab?: boolean; retry?: boolean }) =>
+    request<WakeResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/wake`, { method: 'POST', body: JSON.stringify(input) }),
+  sessionHibernations: (hostID: string, sessionID: string) =>
+    request<{ events: HibernationEvent[] }>(`/api/hosts/${encodeURIComponent(hostID)}/sessions/${encodeURIComponent(sessionID)}/hibernations`),
+  // 只忽略终端已关闭的休眠会话；会话记录文件不动。
+  dismissHibernation: (hostID: string, paneID: string) =>
+    request<{ pane_id: string }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernation`, { method: 'DELETE' }),
+  // 路径放在请求体里，不进 URL 和访问日志。
+  directories: (hostID: string, input: { path: string; hidden?: boolean }, init: RequestInit = {}) =>
+    request<DirectoryListing>(`/api/hosts/${encodeURIComponent(hostID)}/directories`, { ...init, method: 'POST', body: JSON.stringify(input) }),
+  // 同上：路径放在请求体里。
+  previewFile: (hostID: string, path: string, init: RequestInit = {}) =>
+    request<FileContent>(`/api/hosts/${encodeURIComponent(hostID)}/file`, { ...init, method: 'POST', body: JSON.stringify({ path }) }),
   pasteImage: (hostID: string, paneID: string, file: File | Blob, inject = true) => {
     const formData = new FormData()
     formData.append('file', file)

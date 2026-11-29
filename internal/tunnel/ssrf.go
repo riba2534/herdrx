@@ -30,6 +30,13 @@ func NewSSRFValidator() *SSRFValidator {
 	}
 }
 
+// NewSSRFValidatorWithLookup 用指定的解析函数代替系统 DNS，供其他包的测试注入解析结果。
+func NewSSRFValidatorWithLookup(lookup func(context.Context, string) ([]netip.Addr, error)) *SSRFValidator {
+	v := NewSSRFValidator()
+	v.lookupIP = lookup
+	return v
+}
+
 // AllowPrivateEndpoint 在受限测试或私有网络部署中显式放行受信任的端点（如测试自建本地 DERP）
 func (v *SSRFValidator) AllowPrivateEndpoint(ap netip.AddrPort) {
 	v.mu.Lock()
@@ -180,11 +187,16 @@ func (v *SSRFValidator) ValidateDialAddr(raw string) (string, error) {
 	return string(ci.Addr()), nil
 }
 
-func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
-	derpPort := node.DERPPort
-	if derpPort == 0 {
-		derpPort = 443
+// DERPNodePort is the port a DERP node serves on; zero means the HTTPS default.
+func DERPNodePort(node *tailcfg.DERPNode) int {
+	if node.DERPPort == 0 {
+		return 443
 	}
+	return node.DERPPort
+}
+
+func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
+	derpPort := DERPNodePort(node)
 	ips, err := v.resolveTarget(node.HostName, derpPort)
 	if err != nil {
 		return fmt.Errorf("DERP host: %w", err)
@@ -199,11 +211,13 @@ func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
 		target *string
 		ipv4   bool
 	}{{&node.IPv4, true}, {&node.IPv6, false}} {
+		resolved := false
 		if *family.target == "" {
 			*family.target = "none"
 			for _, ip := range ips {
 				if ip.Is4() == family.ipv4 {
 					*family.target = ip.String()
+					resolved = true
 					break
 				}
 			}
@@ -214,6 +228,15 @@ func (v *SSRFValidator) validateDERPNode(node *tailcfg.DERPNode) error {
 		ip, err := netip.ParseAddr(*family.target)
 		if err != nil || ip.Is4() != family.ipv4 || ip.Zone() != "" {
 			return errors.New("DERP address family must contain a literal matching IP or none")
+		}
+		// Same rule on both ends and in the workbench relay offer: only the
+		// address this node will dial counts, so a pinned real IP still works
+		// next to a fake-IP DNS answer.
+		if syntheticDNSPrefix.Contains(ip.Unmap()) {
+			if resolved {
+				return fmt.Errorf("this machine's local DNS resolved DERP host %s to %s; 198.18.0.0/15 is what a fake-IP DNS proxy hands out, not the relay's real address. Exclude %s from the fake-IP mode of the proxy on this machine, then retry", node.HostName, ip, node.HostName)
+			}
+			return fmt.Errorf("DERP host %s is pinned to %s; 198.18.0.0/15 is what a fake-IP DNS proxy hands out, not a relay's real address. Use the relay's real IP", node.HostName, ip)
 		}
 		if err := v.validateIP(ip.Unmap(), uint16(derpPort)); err != nil {
 			return err

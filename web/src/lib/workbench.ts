@@ -1,7 +1,8 @@
-import type { Snapshot } from '../types'
+import type { HibernationStatus, SeenRounds, Snapshot } from '../types'
 import { APIError, api, authenticationGeneration, invalidateAuthentication } from './api'
 import type { ScreenFrame } from './ansiScreen'
 import { installForegroundResume } from './foregroundResume'
+import { noHibernation } from './hibernation'
 
 const KIND = 0x74
 const VERSION = 1
@@ -83,7 +84,7 @@ export class WorkbenchClient {
   private retryBlocked = false
   private retryGeneration = 0
   private nextRetryAt = 0
-  private snapshotHandlers = new Set<(snapshot: Snapshot) => void>()
+  private snapshotHandlers = new Set<(snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus, finishedInIdle: Record<string, boolean>) => void>()
   private stateHandlers = new Set<StateHandler>()
   private epochHandlers = new Set<(epoch: number) => void>()
   private terminalHandlers = new Map<number, TerminalHandler>()
@@ -221,7 +222,7 @@ export class WorkbenchClient {
     this.resetControls()
   }
 
-  onSnapshot(handler: (snapshot: Snapshot) => void) {
+  onSnapshot(handler: (snapshot: Snapshot, seen: SeenRounds, hibernation: HibernationStatus, finishedInIdle: Record<string, boolean>) => void) {
     this.snapshotHandlers.add(handler)
     return () => this.snapshotHandlers.delete(handler)
   }
@@ -500,7 +501,18 @@ export class WorkbenchClient {
       }
     } else if (message.t === 'error' && !message.id && typeof message.stream_id === 'number') {
       const metadata = this.streamMetadata.get(message.stream_id), lease = this.controlLeases.get(message.stream_id)
-      if (!metadata || metadata.epoch !== message.stream_epoch || !lease || lease.control_generation !== message.control_generation) return
+      if (!metadata || metadata.epoch !== message.stream_epoch) return
+      // 休眠或恢复进行中，服务端拦下了这条流的按键：尺寸控制不变，只把原因挂到这个终端上，几秒后撤掉。
+      if (message.code === 'pane_hibernated') {
+        const paneID = metadata.paneID, reason = String(message.message || '这个会话正在休眠或恢复，输入没有发出去，请几秒后再试')
+        this.emitControl({ ...(this.controlStates.get(paneID) || { pane_id: paneID, state: 'available' }), reason })
+        setTimeout(() => {
+          const state = this.controlStates.get(paneID)
+          if (state?.reason === reason) this.emitControl({ ...state, reason: undefined })
+        }, 5000)
+        return
+      }
+      if (!lease || lease.control_generation !== message.control_generation) return
       this.releaseControl(message.stream_id)
       this.emitControl({ pane_id: metadata.paneID, state: 'blocked', stream_id: message.stream_id, stream_epoch: metadata.epoch, reason: String(message.message || '尺寸控制已结束，请重新选择。') })
     } else if (message.t === 'error' && !message.id) {
@@ -514,7 +526,7 @@ export class WorkbenchClient {
       this.connectionError = ''
       this.connectionErrorCode = ''
       this.emitState('ready')
-      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot)
+      for (const handler of this.snapshotHandlers) handler(message.snapshot as Snapshot, (message.seen || {}) as SeenRounds, (message.hibernation || noHibernation) as HibernationStatus, (message.finished_in_idle || {}) as Record<string, boolean>)
     } else if (message.t === 'conn') {
       this.emitState(message.state as ConnectionState, message.message as string | undefined)
     } else if (message.t === 'server_info') {

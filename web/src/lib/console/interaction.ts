@@ -94,38 +94,66 @@ export function planShownOnScreen(plan: string, dialog: PaneDialog, preview: rea
 }
 
 const normalize = (value: string) => value.replace(/\s+/g, ' ').trim()
+// 提问框的页签行（`☐ 测试框架`、多题时的 `← ☐ … ✔ Submit →`），不属于题干。
+const TAB_LINE = /^\s*(?:←\s*)?[☐☒✔]/
 
 /**
- * 对话框当前页对应第几题；对不上时返回 -1。题干要完全一致（只规范化空白），题目选项的标签
- * 也要按顺序与屏幕上的前几项完全一致——差一点都不拿对话记录去套，卡片只用屏幕上的文字。
+ * 对话框当前页对应第几题；对不上时返回 -1。题目选项的标签要按顺序与屏幕上的前几项一致；读屏会把
+ * 长题干拆成标题和说明行，所以屏幕上页签行以外的每一行（去掉空白和 Markdown 符号）都要出现在
+ * 题干里。满足的必须恰好一题，否则卡片只用屏幕上的文字。
  */
 export function matchQuestion(dialog: PaneDialog, questions: readonly AskQuestion[]) {
-  const title = normalize(dialog.title || '')
-  return questions.findIndex((question) => normalize(question.question) === title
-    && question.options.length > 0
-    && question.options.every((option, position) => normalize(dialog.options[position]?.label || '') === normalize(option.label)))
+  const shown = [dialog.title || '', ...dialog.lines].filter((line) => !TAB_LINE.test(line)).map(squash).filter(Boolean)
+  if (!shown.length) return -1
+  const matches = questions.flatMap((question, position) => question.options.length > 0
+    && question.options.every((option, index) => normalize(dialog.options[index]?.label || '') === normalize(option.label))
+    && shown.every((line) => squash(question.question).includes(line)) ? [position] : [])
+  return matches.length === 1 ? matches[0] : -1
 }
 
 export type OptionRole = 'answer' | 'free' | 'chat'
 export type OptionView = { index: number; label: string; description?: string; role: OptionRole }
 
-const FREE_TEXT = /^type something/i
-const CHAT = /^chat about this/i
+/** 提问框的自由填写项和 `Chat about this` 由服务端读屏认出，按编号对上。 */
+export function optionRole(dialog: PaneDialog, index: number): OptionRole {
+  if (index === dialog.chat_index) return 'chat'
+  if (index === dialog.free_index) return 'free'
+  return 'answer'
+}
 
 /**
- * 题目的选项：标签、编号取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目
- * 选项逐一相同，补上对话记录里的说明；紧随其后的是自由填写（`Type something.`，用户在电脑上
- * 打过字时会原地变成那段文字）和 `Chat about this`。对不上时只认得出这两个固定项。
+ * 题目的选项：标签、编号取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目选项逐一
+ * 相同，一律是普通选项，补上对话记录里的说明；紧随其后、不是 `Chat about this` 的一项是自由填写
+ * （电脑上打过字时标签原地变成那段文字，服务端不给它编号）。对不上时自由填写项和 `Chat about this`
+ * 按服务端读屏认出的编号。
  */
 export function questionOptions(dialog: PaneDialog, question?: AskQuestion): OptionView[] {
   return dialog.options.map((option, position) => {
     const known = question?.options[position]
     let role: OptionRole = 'answer'
-    if (CHAT.test(option.label)) role = 'chat'
-    else if (!known && (FREE_TEXT.test(option.label) || position === question?.options.length)) role = 'free'
+    if (!known) role = question && position === question.options.length && option.index !== dialog.chat_index ? 'free' : optionRole(dialog, option.index)
     const description = known?.description || option.description
     return { index: option.index, label: option.label, ...(description ? { description } : {}), role }
   })
+}
+
+export type QuestionView = { position: number; question?: AskQuestion; header?: string; title: string; lines: string[]; options: OptionView[] }
+
+/** 两张提问卡片共用：对上对话记录里的题就用它完整的题干和选项说明，否则用屏幕上的文字；作答编号始终取屏幕。 */
+export function questionView(dialog: PaneDialog, questions: readonly AskQuestion[] = []): QuestionView {
+  const position = matchQuestion(dialog, questions)
+  const question = position >= 0 ? questions[position] : undefined
+  const header = question?.header || dialog.header
+  // 单题的页签行只有 header 本身，已经显示成小标签。
+  const repeatsHeader = (line: string) => Boolean(header) && TAB_LINE.test(line) && squash(line.replace(TAB_LINE, '')) === squash(header || '')
+  return {
+    position,
+    question,
+    header,
+    title: question?.question || dialog.title || '',
+    lines: question ? [] : dialog.lines.filter((line) => !repeatsHeader(line)),
+    options: questionOptions(dialog, question),
+  }
 }
 
 /** 多题确认页上每题的回答：`● 问题` 下面跟 `→ 回答`。 */
@@ -137,6 +165,37 @@ export function reviewAnswers(dialog: PaneDialog) {
     else if (value.startsWith('→') && pairs.length) pairs[pairs.length - 1].answer = value.replace(/^→\s*/, '')
   }
   return pairs
+}
+
+// 确认页的固定文案：标题（2.1.331 之前末尾还有一句问句）和有题没答时的提示。
+const REVIEW_CHROME = /^(?:review your answers|ready to submit your answers\?)$/i
+const UNANSWERED = /\bsome questions are unanswered\b/i
+
+export type ReviewNotes = {
+  /** 问答对以外的行，按屏幕原文，含 `⚠ Some questions are unanswered` 这类提示。 */
+  notes: string[]
+  /** 页签行里还没答的题（`☐ 颜色` 里的「颜色」）。 */
+  missing: string[]
+  /** 有题没答：Claude 给了提示，或页签行里还有没打勾的题。 */
+  unanswered: boolean
+}
+
+/** 多题确认页上问答对之外的内容：屏幕上的提示行，以及页签行里哪几题还没答。 */
+export function reviewNotes(dialog: PaneDialog): ReviewNotes {
+  const notes: string[] = []
+  const missing: string[] = []
+  for (const line of [dialog.title || '', ...dialog.lines]) {
+    const value = line.trim()
+    if (!value || REVIEW_CHROME.test(value) || /^[●•→]/.test(value)) continue
+    if (TAB_LINE.test(value)) {
+      for (const tab of value.replace(/^←\s*/, '').replace(/\s*→$/, '').split(/\s{2,}/)) {
+        if (tab.startsWith('☐')) missing.push(tab.slice(1).trim())
+      }
+      continue
+    }
+    notes.push(value)
+  }
+  return { notes, missing, unanswered: missing.length > 0 || notes.some((note) => UNANSWERED.test(note)) }
 }
 
 export function findOption(dialog: PaneDialog, pattern: RegExp): PaneDialogOption | undefined {

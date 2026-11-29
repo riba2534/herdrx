@@ -3,7 +3,7 @@ import type { ChatRecord } from '../structuredChatTypes'
 import type { PaneDialog } from '../../types'
 import { plainScreenLine } from '../ansiScreen'
 import { parseClaudeScreen } from './claudeScreen'
-import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, reviewAnswers } from './interaction'
+import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, questionView, reviewAnswers, reviewNotes } from './interaction'
 import planDialogScreen from './__fixtures__/plan-dialog.text.txt?raw'
 
 const questions = [
@@ -63,11 +63,56 @@ describe('matchQuestion', () => {
     // 题干只是开头相同也不算。
     expect(matchQuestion(dialog('测试框架用哪个？', ['pytest', 'unittest']), questions)).toBe(-1)
   })
+
+  it('takes a question the screen split over several lines', () => {
+    const report = { header: '报告格式', multiSelect: false, question: '报告生成后会交给后续的脚本读取。\n\n这次的报告要保存成哪种格式？', options: [{ label: 'json' }, { label: 'csv' }] }
+    // 读屏的标题只是最后一个带问号的行，其余行和页签行在 lines 里。
+    const split = { ...dialog('这次的报告要保存成哪种格式？', ['json', 'csv', 'Type something.']), lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] }
+    expect(matchQuestion(split, [report])).toBe(0)
+    // 屏幕上多出题干里没有的文字就不算。
+    expect(matchQuestion({ ...split, lines: ['☐ 报告格式', '另一段说明'] }, [report])).toBe(-1)
+  })
+
+  it('picks the question on screen among questions with the same options, and gives up when it cannot tell', () => {
+    const yesNo = [{ label: '是' }, { label: '否' }]
+    const same = [
+      { multiSelect: false, question: '要先备份数据吗？', options: yesNo },
+      { multiSelect: false, question: '完成后要发通知吗？', options: yesNo },
+    ]
+    expect(matchQuestion(dialog('完成后要发通知吗？', ['是', '否']), same)).toBe(1)
+    expect(matchQuestion(dialog('要删除临时文件吗？', ['是', '否']), same)).toBe(-1)
+    expect(matchQuestion(dialog('要先备份数据吗？', ['是', '否']), [same[0], same[0]])).toBe(-1)
+  })
+})
+
+describe('questionView', () => {
+  const report = { header: '报告格式', multiSelect: false, question: '报告生成后会交给后续的脚本读取。这次的报告要保存成哪种格式？', options: [{ label: 'json', description: '结构化，脚本直接读' }, { label: 'csv', description: '表格软件能打开' }] }
+  const split: PaneDialog = { ...dialog('这次的报告要保存成哪种格式？', ['json', 'csv', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4, lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] }
+
+  it('shows the whole question and its descriptions from the transcript once they match the screen', () => {
+    const view = questionView(split, [report])
+    expect(view).toMatchObject({ position: 0, question: report, header: '报告格式', title: report.question, lines: [] })
+    expect(view.options.map((option) => [option.index, option.description, option.role])).toEqual([[1, '结构化，脚本直接读', 'answer'], [2, '表格软件能打开', 'answer'], [3, undefined, 'free'], [4, undefined, 'chat']])
+  })
+
+  it('keeps the screen text and its lines when nothing matches', () => {
+    const view = questionView(split)
+    expect(view).toMatchObject({ position: -1, title: '这次的报告要保存成哪种格式？', lines: ['☐ 报告格式', '报告生成后会交给后续的脚本读取。'] })
+    expect(view.question).toBeUndefined()
+    expect(view.header).toBeUndefined()
+  })
+
+  it('takes the header from the tab the screen highlights, and drops the tab line it repeats', () => {
+    expect(questionView({ ...split, header: '报告格式' })).toMatchObject({ header: '报告格式', lines: ['报告生成后会交给后续的脚本读取。'] })
+    // 多题的页签行还说明了一共几题，留着。
+    const tabs = '←  ☐ 测试框架  ☐ 类型注解  ✔ Submit  →'
+    expect(questionView({ ...split, header: '类型注解', lines: [tabs] })).toMatchObject({ header: '类型注解', lines: [tabs] })
+  })
 })
 
 describe('questionOptions', () => {
   it('takes labels and descriptions from the transcript and indexes from the screen', () => {
-    const options = questionOptions(dialog('测试框架用 pytest 还是 unittest？', ['pytest', 'unittest', 'Type something.', 'Chat about this']), questions[0])
+    const options = questionOptions({ ...dialog('测试框架用 pytest 还是 unittest？', ['pytest', 'unittest', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }, questions[0])
     expect(options).toEqual([
       { index: 1, label: 'pytest', description: '使用 pytest 作为测试框架', role: 'answer' },
       { index: 2, label: 'unittest', description: '使用 unittest 作为测试框架', role: 'answer' },
@@ -76,17 +121,28 @@ describe('questionOptions', () => {
     ])
   })
 
-  it('recognizes the free-text item after the user typed into it on the computer', () => {
-    const options = questionOptions(dialog('输出格式', ['json', 'yaml', ['toml', true], 'Chat about this']), { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] })
-    expect(options.map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
-    // 打的字恰好和某个选项一样时，按位置仍是自由填写。
-    expect(questionOptions(dialog('输出格式', ['json', 'yaml', ['json', true], 'Chat about this']), { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] })[2].role).toBe('free')
-    // 不知道题目时只认 Type something。
-    expect(questionOptions(dialog('?', ['a', 'toml', 'Type something.'])).map((option) => option.role)).toEqual(['answer', 'answer', 'free'])
+  it('takes the free-text and chat items from the server indexes, not the labels', () => {
+    // 打的字恰好和某个选项一样时，仍按编号算自由填写。
+    const typed = { ...dialog('输出格式', ['json', 'yaml', ['json', true], 'Chat about this']), free_index: 3, chat_index: 4 }
+    expect(questionOptions(typed, { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] }).map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
+    // 服务端没认出提问框时，同样的文字也只是普通选项。
+    expect(questionOptions(dialog('?', ['a', 'Type something.', 'Chat about this'])).map((option) => option.role)).toEqual(['answer', 'answer', 'answer'])
+  })
+
+  it('keeps every option of the matched question an answer, and finds the typed free item after them', () => {
+    const question = { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] }
+    // 服务端把没有说明的最后一个真实选项当成了自由项：对上会话记录时它仍是普通选项。
+    const misread = { ...dialog('输出格式', ['json', 'yaml', 'Chat about this']), free_index: 2, chat_index: 3 }
+    expect(questionOptions(misread, question).map((option) => option.role)).toEqual(['answer', 'answer', 'chat'])
+    // 电脑上打过字，服务端不给自由项编号：紧跟在题目选项后面的那一项就是它。
+    const typed = { ...dialog('输出格式', ['json', 'yaml', ['toml', true], 'Chat about this']), chat_index: 4 }
+    expect(questionOptions(typed, question).map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
+    // 对不上会话记录时只按编号。
+    expect(questionOptions(typed).map((option) => option.role)).toEqual(['answer', 'answer', 'answer', 'chat'])
   })
 
   it('uses only the screen text when the question does not match', () => {
-    const screen: PaneDialog = { ...dialog('q', ['pytest', 'Type something.', 'Chat about this']), options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, { index: 2, label: 'Type something.', selected: false }, { index: 3, label: 'Chat about this', selected: false }] }
+    const screen: PaneDialog = { ...dialog('q', ['pytest', 'Type something.', 'Chat about this']), free_index: 2, chat_index: 3, options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, { index: 2, label: 'Type something.', selected: false }, { index: 3, label: 'Chat about this', selected: false }] }
     expect(questionOptions(screen)).toEqual([
       { index: 1, label: 'pytest', description: '屏幕上的说明', role: 'answer' },
       { index: 2, label: 'Type something.', role: 'free' },
@@ -117,6 +173,24 @@ describe('reviewAnswers', () => {
   it('pairs every question with its answer', () => {
     const review: PaneDialog = { ...dialog('Ready to submit your answers?', ['Submit answers', 'Cancel']), kind: 'review', lines: ['Review your answers', ' ● 测试框架用 pytest 还是 unittest？', '   → pytest', ' ● 要不要加类型注解？', 'Ready to submit your answers?'] }
     expect(reviewAnswers(review)).toEqual([{ question: '测试框架用 pytest 还是 unittest？', answer: 'pytest' }, { question: '要不要加类型注解？', answer: '' }])
+  })
+})
+
+describe('reviewNotes', () => {
+  // 与服务端读 question-multi-submit-v331-unanswered 夹具得到的一样：没答的题不出现在问答对里。
+  const unanswered: PaneDialog = { ...dialog('Review your answers', ['Submit answers', 'Cancel']), kind: 'review', lines: ['←  ☐ 颜色  ☒ 尺寸  ✔ Submit  →', '⚠ Some questions are unanswered', '● 选哪个尺寸？', '→ L'] }
+
+  it('keeps the lines besides the answers and lists the unanswered tabs', () => {
+    expect(reviewNotes(unanswered)).toEqual({ notes: ['⚠ Some questions are unanswered'], missing: ['颜色'], unanswered: true })
+    expect(reviewAnswers(unanswered)).toEqual([{ question: '选哪个尺寸？', answer: 'L' }])
+  })
+
+  it('counts either the warning or an unticked tab as unanswered', () => {
+    expect(reviewNotes({ ...unanswered, lines: unanswered.lines.slice(1) })).toMatchObject({ missing: [], unanswered: true })
+    expect(reviewNotes({ ...unanswered, lines: [unanswered.lines[0], ...unanswered.lines.slice(2)] })).toEqual({ notes: [], missing: ['颜色'], unanswered: true })
+    // 都答过了（2.1.316 的确认页还带着标题问句）：没有提示。
+    const answered: PaneDialog = { ...dialog('Ready to submit your answers?', ['Submit answers', 'Cancel']), kind: 'review', lines: ['←  ☒ 测试框架  ☒ 类型注解  ✔ Submit  →', 'Review your answers', '● 测试框架用 pytest 还是 unittest？', '→ pytest'] }
+    expect(reviewNotes(answered)).toEqual({ notes: [], missing: [], unanswered: false })
   })
 })
 

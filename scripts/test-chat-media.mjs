@@ -2,6 +2,8 @@
 // 对话视图「图片附件 + 语音输入」浏览器回归：真实 web/dist 和网站 CSP，媒体/Herdr 使用假后端。
 // 用法：node scripts/test-chat-media.mjs /absolute/path/to/herdrx-server
 // 网站二进制仅在临时目录启动以读取安全响应头，不连接任何真实主机。
+// 两种工作台模式都覆盖：Web UI 的 Claude 会话页，以及 Web Shell 里 pane 的对话视图
+// （两个 pane 并排时附件按 pane 隔离，切回终端视图时释放麦克风）。
 //
 // 全部是假的后端，任何一步都不碰真实 Herdr 主机 / pane / PTY / 用户会话：
 // - 假工作台 WebSocket（`**/api/hosts/*/ws`）：终端观察流，与
@@ -22,7 +24,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { servePanePrompt } from './browser-controls.mjs'
+import { enterShellMode, servePanePrompt } from './browser-controls.mjs'
 import { websiteSecurityPolicy } from './browser-security-policy.mjs'
 
 const security = await websiteSecurityPolicy(process.argv[2] || 'bin/herdrx-server')
@@ -124,7 +126,8 @@ function pngBytes() {
   return Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAH0lEQVR4nGP4sM+NKohh1KBRg0YNGjVo1KBRgwbeIAADDGU9xCnH9wAAAABJRU5ErkJggg==', 'base64'))
 }
 
-async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDelayMs = 200 } = {}) {
+// shell: true 进 Web Shell 模式（pane 先显示终端，用 openChat 切到对话视图）；否则是默认的 Web UI，直接打开 p1 的会话页。
+async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDelayMs = 200, shell = false } = {}) {
   imageMode = mode
   slowReleased = false
   pendingUpload = null
@@ -134,8 +137,7 @@ async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDela
   voiceLog.sessions = 0
 
   const context = await browser.newContext(options)
-  // 默认模式是 Web UI；本脚本验收的是 Shell 模式里 pane 上的对话视图。
-  await context.addInitScript(() => localStorage.setItem('herdrx.workbench-mode.v1', 'shell'))
+  if (shell) await enterShellMode(context)
   await context.grantPermissions(['microphone', 'clipboard-read', 'clipboard-write'], { origin: base }).catch(() => {})
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
@@ -207,12 +209,17 @@ async function fixture(browser, options, { mode = 'ok', voiceOn = true, sendDela
   })
 
   const api = {
-    context, page, messages, errors, prompts, imageLog, voice: relay,
+    context, page, messages, errors, prompts, imageLog, voice: relay, shell,
     async push(frame) { relay.socket?.send(JSON.stringify(frame)) },
     async mic() { return page.evaluate(() => window.__herdrxMic) },
   }
-  await page.goto(base + '/h/media-test')
-  await expect(page.locator('.xterm-rows').first()).toContainText('Media terminal')
+  if (shell) {
+    await page.goto(base + '/h/media-test')
+    await expect(page.locator('.xterm-rows').first()).toContainText('Media terminal')
+  } else {
+    await page.goto(base + '/h/media-test?pane=p1')
+    await expect(chatRegion(page)).toBeVisible()
+  }
   return api
 }
 
@@ -244,9 +251,16 @@ const pickButton = (chat) => chat.getByRole('button', { name: '添加图片' })
 const tray = (chat) => chat.locator('.chat-media-tray')
 const input = (chat) => chat.getByRole('textbox', { name: '对话输入内容' })
 const sendButton = (chat) => chat.getByRole('button', { name: '发送', exact: true })
+// Web UI 电脑上的侧栏会话行。
+const sessionRow = (page, title) => page.getByRole('navigation', { name: '会话' }).locator('.session-row-main', { hasText: title })
 
-/** 进对话视图：pane header 的开关优先，其次窄屏的移动端入口，最后是面板右键菜单。 */
-async function enterChatView(page, index = 0) {
+/**
+ * 进 pane 的对话视图。Web UI 的 Claude 会话页本来就是对话视图；Shell 里 pane header 的开关优先，
+ * 其次窄屏的移动端入口，最后是面板右键菜单。
+ */
+async function openChat(f, index = 0) {
+  if (!f.shell) return
+  const page = f.page
   const toggle = page.getByRole('switch', { name: '对话视图' })
   if (await toggle.count() > index && await toggle.nth(index).isVisible()) { await toggle.nth(index).click(); return }
   const switcher = page.getByRole('button', { name: '切换工作区或终端', exact: true })
@@ -256,7 +270,7 @@ async function enterChatView(page, index = 0) {
     return
   }
   await page.locator('.pane-position').nth(index).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: '显示对话视图' }).click()
+  await page.getByRole('menuitem', { name: '切换到对话视图' }).click()
 }
 
 /** 选图入口（真实文件选择器），走「添加图片」按钮。 */
@@ -337,114 +351,137 @@ try {
     if (!voiceEngine) console.log(`skip voice cases on ${name}: 假麦克风需要 Chromium 的 --use-fake-device-for-media-stream`)
     const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: true, args: launchArgs })
     try {
-      // 1. 选图 / 拖拽 / 粘贴：只落占位 + `inject=false` 上传，绝不向终端打字。
+      // 1、2 两种模式都跑：Shell 的对话视图挂在终端 pane 里，pane 自己的粘贴、拖拽图片入口不能抢走这些事件。
+      for (const shell of [false, true]) {
+        const modeLabel = shell ? 'shell' : 'ui'
+        // 1. 选图 / 拖拽 / 粘贴：只落占位 + `inject=false` 上传，绝不向终端打字。
+        await withFixture(browser, desktop, { shell }, async (f) => {
+          await openChat(f)
+          const chat = chatRegion(f.page)
+          // 接线前置检查：ChatView 必须把 Composer 换成 ChatMediaComposer（契约 §8.4），
+          // 否则整份回归没有任何意义，这里给出比超时更明确的原因。
+          assert.ok(await pickButton(chat).count() > 0, '对话视图里没有图片附件入口：ChatView 尚未接上 ChatMediaComposer（契约 §8.4）')
+          const before = f.messages.length
+
+          // 选图
+          await pickImage(f.page, chat, 'picked.png')
+          await expect(tray(chat).locator('.chat-media-item')).toHaveCount(1)
+          // 拖拽：先出现拖拽态与提示，drop 后再落一个占位。
+          const dataTransfer = await dragOver(f.page, chat.locator('.chat-media-composer'), imageFiles('dropped.png'))
+          await expect(chat.locator('.chat-media-composer')).toHaveAttribute('data-drag', 'true')
+          await expect(chat.getByText('松开以添加图片')).toBeVisible()
+          await drop(f.page, chat.locator('.chat-media-composer'), dataTransfer)
+          await expect(chat.locator('.chat-media-composer')).not.toHaveAttribute('data-drag')
+          // 粘贴
+          const paste = await pasteImages(input(chat), imageFiles('pasted.png'))
+          assert.equal(paste.prevented, true, '粘贴图片没有被媒体层接管（默认粘贴会同时把内容塞进输入框）')
+
+          await waitStaged(chat, 3)
+          await expect.poll(() => tray(chat).locator('img').evaluateAll((images) => images.length === 3 && images.every((image) => image.complete && image.naturalWidth === 24))).toBe(true)
+          assert.deepEqual(imageLog.map((item) => ({ pane: item.pane, inject: item.inject, name: item.name })), [
+            { pane: 'p1', inject: 'false', name: 'picked.png' },
+            { pane: 'p1', inject: 'false', name: 'dropped.png' },
+            { pane: 'p1', inject: 'false', name: 'pasted.png' },
+          ], '图片上传没有固定 inject=false 或打到了别的 pane')
+          for (const item of imageLog) assert.ok(item.bytes > 0, '图片上传没有带上文件内容')
+          // 三条入口都不向终端打字：没有 send_input、没有 send_keys、没有原始输入帧。
+          assert.equal(submitted(f), 0, '加图片时向终端发送了输入')
+          assert.equal(calls(f.messages, 'pane.send_keys').length, 0, '加图片时向终端注入了按键')
+          assert.equal(binaryFrames(f.messages.slice(before)).length, 0, '加图片时向终端写了原始输入帧')
+          assert.equal(await input(chat).inputValue(), '', '加图片时改动了草稿')
+          await screenshot(f.page, `${name}-${modeLabel}-media-placeholders`)
+
+          // 删除缩略图：占位消失，不补发上传，也不发送。
+          await chat.getByRole('button', { name: '移除图片 dropped.png' }).click()
+          await expect(tray(chat).locator('.chat-media-item')).toHaveCount(2)
+          await expect(chat.getByText('dropped.png')).toHaveCount(0)
+          assert.equal(imageLog.length, 3, '删除占位触发了重新上传')
+          assert.equal(submitted(f), 0, '删除占位触发了发送')
+
+          // 图片 + 文本：Enter 只提交一次，文本与引用合成同一段，附件随后清空。
+          await input(chat).fill('看这两张图')
+          await input(chat).press('Enter')
+          const sentLegs = await waitSubmits(f, 1)
+          assert.deepEqual(sentLegs, { pane: 'p1', text: '看这两张图\n/remote/staged/picked.png\n/remote/staged/pasted.png' }, '文本与图片引用没有合成一次提交')
+          await expect(tray(chat)).toHaveCount(0)
+          await expect(input(chat)).toHaveValue('')
+
+          // 仅图片：空正文也必须能发，提交文本就是引用行本身。
+          await pickImage(f.page, chat, 'only.png')
+          await waitStaged(chat, 1)
+          await expect(sendButton(chat)).toBeEnabled()
+          await sendButton(chat).click()
+          assert.deepEqual(await waitSubmits(f, 2), { pane: 'p1', text: '/remote/staged/only.png' }, '仅图片（空正文）没有发送提交文本')
+          await expect(tray(chat)).toHaveCount(0)
+          await screenshot(f.page, `${name}-${modeLabel}-media-sent`)
+          assert.deepEqual(f.errors, [])
+        })
+
+        // 2. 上传中禁用发送；上传失败阻止发送，失败占位必须保留。
+        await withFixture(browser, desktop, { mode: 'slow', shell }, async (f) => {
+          await openChat(f)
+          const chat = chatRegion(f.page)
+          await input(chat).fill('上传中不能发')
+          const dataTransfer = await dragOver(f.page, chat.locator('.chat-media-composer'), imageFiles('slow.png'))
+          await drop(f.page, chat.locator('.chat-media-composer'), dataTransfer)
+          await expect(tray(chat).locator('.chat-media-item')).toHaveCount(1)
+          await expect(tray(chat).locator('.chat-media-item-staging')).toHaveCount(1)
+          // 图片还在飞：按钮禁用，Enter 也不发。
+          await expect(sendButton(chat)).toBeDisabled()
+          await input(chat).press('Enter')
+          await f.page.waitForTimeout(150)
+          assert.equal(submitted(f), 0, '上传中仍然把消息发出去了')
+          releaseUpload()
+          await waitStaged(chat, 1)
+          await expect(sendButton(chat)).toBeEnabled()
+          // 清掉这张已就绪的图：下一段只面对失败占位，空正文是否可发才能单独判定。
+          await chat.getByRole('button', { name: '移除图片 slow.png' }).click()
+          await expect(tray(chat)).toHaveCount(0)
+
+          // 失败：占位变成 failed + 中文原因，空正文时发送仍然被阻止。
+          imageMode = 'fail'
+          await pickImage(f.page, chat, 'broken.png')
+          await expect(tray(chat).locator('.chat-media-item-failed')).toHaveCount(1)
+          await expect(chat.getByRole('alert')).toContainText('图片上传失败')
+          assert.equal(submitted(f), 0, '上传失败后仍然发送了消息')
+          await input(chat).fill('')
+          await expect(sendButton(chat)).toBeDisabled()
+          await input(chat).press('Enter')
+          await f.page.waitForTimeout(150)
+          assert.equal(submitted(f), 0, '空正文 + 上传失败仍然发送了消息')
+          // 手动补文字后发送：只发文本，失败的图片绝不作为路径混进去，也不会自动重放。
+          await input(chat).fill('失败的图不算')
+          await input(chat).press('Enter')
+          assert.deepEqual(await waitSubmits(f, 1), { pane: 'p1', text: '失败的图不算' }, '失败的图片被当成引用发进了终端')
+          assert.equal(imageLog.length, 2, '上传失败后自动重放了上传')
+          await expect(tray(chat).locator('.chat-media-item-failed')).toHaveCount(1)
+          assert.deepEqual(f.errors, [])
+        })
+      }
+
+      // 3. 作用域隔离（Web UI）：一个会话的附件不会出现、也不会被提交到另一个会话。
       await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
-        // 接线前置检查：ChatView 必须把 Composer 换成 ChatMediaComposer（契约 §8.4），
-        // 否则整份回归没有任何意义，这里给出比超时更明确的原因。
-        assert.ok(await pickButton(chat).count() > 0, '对话视图里没有图片附件入口：ChatView 尚未接上 ChatMediaComposer（契约 §8.4）')
-        const before = f.messages.length
-
-        // 选图
-        await pickImage(f.page, chat, 'picked.png')
-        await expect(tray(chat).locator('.chat-media-item')).toHaveCount(1)
-        // 拖拽：先出现拖拽态与提示，drop 后再落一个占位。
-        const dataTransfer = await dragOver(f.page, chat.locator('.chat-media-composer'), imageFiles('dropped.png'))
-        await expect(chat.locator('.chat-media-composer')).toHaveAttribute('data-drag', 'true')
-        await expect(chat.getByText('松开以添加图片')).toBeVisible()
-        await drop(f.page, chat.locator('.chat-media-composer'), dataTransfer)
-        await expect(chat.locator('.chat-media-composer')).not.toHaveAttribute('data-drag')
-        // 粘贴
-        const paste = await pasteImages(input(chat), imageFiles('pasted.png'))
-        assert.equal(paste.prevented, true, '粘贴图片没有被媒体层接管（默认粘贴会同时把内容塞进输入框）')
-
-        await waitStaged(chat, 3)
-        await expect.poll(() => tray(chat).locator('img').evaluateAll((images) => images.length === 3 && images.every((image) => image.complete && image.naturalWidth === 24))).toBe(true)
-        assert.deepEqual(imageLog.map((item) => ({ pane: item.pane, inject: item.inject, name: item.name })), [
-          { pane: 'p1', inject: 'false', name: 'picked.png' },
-          { pane: 'p1', inject: 'false', name: 'dropped.png' },
-          { pane: 'p1', inject: 'false', name: 'pasted.png' },
-        ], '图片上传没有固定 inject=false 或打到了别的 pane')
-        for (const item of imageLog) assert.ok(item.bytes > 0, '图片上传没有带上文件内容')
-        // 三条入口都不向终端打字：没有 send_input、没有 send_keys、没有原始输入帧。
-        assert.equal(submitted(f), 0, '加图片时向终端发送了输入')
-        assert.equal(calls(f.messages, 'pane.send_keys').length, 0, '加图片时向终端注入了按键')
-        assert.equal(binaryFrames(f.messages.slice(before)).length, 0, '加图片时向终端写了原始输入帧')
-        assert.equal(await input(chat).inputValue(), '', '加图片时改动了草稿')
-        await screenshot(f.page, `${name}-media-placeholders`)
-
-        // 删除缩略图：占位消失，不补发上传，也不发送。
-        await chat.getByRole('button', { name: '移除图片 dropped.png' }).click()
-        await expect(tray(chat).locator('.chat-media-item')).toHaveCount(2)
-        await expect(chat.getByText('dropped.png')).toHaveCount(0)
-        assert.equal(imageLog.length, 3, '删除占位触发了重新上传')
-        assert.equal(submitted(f), 0, '删除占位触发了发送')
-
-        // 图片 + 文本：Enter 只提交一次，文本与引用合成同一段，附件随后清空。
-        await input(chat).fill('看这两张图')
-        await input(chat).press('Enter')
-        const sentLegs = await waitSubmits(f, 1)
-        assert.deepEqual(sentLegs, { pane: 'p1', text: '看这两张图\n/remote/staged/picked.png\n/remote/staged/pasted.png' }, '文本与图片引用没有合成一次提交')
-        await expect(tray(chat)).toHaveCount(0)
-        await expect(input(chat)).toHaveValue('')
-
-        // 仅图片：空正文也必须能发，提交文本就是引用行本身。
-        await pickImage(f.page, chat, 'only.png')
+        await pickImage(f.page, chat, 'iso.png')
         await waitStaged(chat, 1)
-        await expect(sendButton(chat)).toBeEnabled()
-        await sendButton(chat).click()
-        assert.deepEqual(await waitSubmits(f, 2), { pane: 'p1', text: '/remote/staged/only.png' }, '仅图片（空正文）没有发送提交文本')
+        assert.deepEqual(imageLog.map((item) => item.pane), ['p1'], '附件上传没有落在它所属的 pane')
+
+        // 从侧栏切到第二个会话：看不到第一个会话的附件。离开会话会丢弃没发出的附件，这里不再回头查第一个会话。
+        await sessionRow(f.page, '终端 2').click()
+        await expect(f.page.locator('.session-header')).toContainText('终端 2')
         await expect(tray(chat)).toHaveCount(0)
-        await screenshot(f.page, `${name}-media-sent`)
+        await expect(chat.getByText('iso.png')).toHaveCount(0)
+        await input(chat).fill('第二个 pane 的消息')
+        await input(chat).press('Enter')
+        assert.deepEqual(await waitSubmits(f, 1), { pane: 'p2', text: '第二个 pane 的消息' }, '另一个 pane 的图片引用串进了提交文本')
         assert.deepEqual(f.errors, [])
       })
 
-      // 2. 上传中禁用发送；上传失败阻止发送，失败占位必须保留。
-      await withFixture(browser, desktop, { mode: 'slow' }, async (f) => {
-        await enterChatView(f.page)
-        const chat = chatRegion(f.page)
-        await input(chat).fill('上传中不能发')
-        const dataTransfer = await dragOver(f.page, chat.locator('.chat-media-composer'), imageFiles('slow.png'))
-        await drop(f.page, chat.locator('.chat-media-composer'), dataTransfer)
-        await expect(tray(chat).locator('.chat-media-item')).toHaveCount(1)
-        await expect(tray(chat).locator('.chat-media-item-staging')).toHaveCount(1)
-        // 图片还在飞：按钮禁用，Enter 也不发。
-        await expect(sendButton(chat)).toBeDisabled()
-        await input(chat).press('Enter')
-        await f.page.waitForTimeout(150)
-        assert.equal(submitted(f), 0, '上传中仍然把消息发出去了')
-        releaseUpload()
-        await waitStaged(chat, 1)
-        await expect(sendButton(chat)).toBeEnabled()
-        // 清掉这张已就绪的图：下一段只面对失败占位，空正文是否可发才能单独判定。
-        await chat.getByRole('button', { name: '移除图片 slow.png' }).click()
-        await expect(tray(chat)).toHaveCount(0)
-
-        // 失败：占位变成 failed + 中文原因，空正文时发送仍然被阻止。
-        imageMode = 'fail'
-        await pickImage(f.page, chat, 'broken.png')
-        await expect(tray(chat).locator('.chat-media-item-failed')).toHaveCount(1)
-        await expect(chat.getByRole('alert')).toContainText('图片上传失败')
-        assert.equal(submitted(f), 0, '上传失败后仍然发送了消息')
-        await input(chat).fill('')
-        await expect(sendButton(chat)).toBeDisabled()
-        await input(chat).press('Enter')
-        await f.page.waitForTimeout(150)
-        assert.equal(submitted(f), 0, '空正文 + 上传失败仍然发送了消息')
-        // 手动补文字后发送：只发文本，失败的图片绝不作为路径混进去，也不会自动重放。
-        await input(chat).fill('失败的图不算')
-        await input(chat).press('Enter')
-        assert.deepEqual(await waitSubmits(f, 1), { pane: 'p1', text: '失败的图不算' }, '失败的图片被当成引用发进了终端')
-        assert.equal(imageLog.length, 2, '上传失败后自动重放了上传')
-        await expect(tray(chat).locator('.chat-media-item-failed')).toHaveCount(1)
-        assert.deepEqual(f.errors, [])
-      })
-
-      // 3. 作用域隔离：一个 pane 的附件不会出现、也不会被提交到另一个 pane。
-      await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page, 0)
-        await enterChatView(f.page, 1)
+      // 3. 作用域隔离（Shell）：两个 pane 的对话视图并排，一个 pane 的附件不会出现、也不会被提交到另一个 pane；
+      //    在另一个 pane 里发送、再切回来，第一个 pane 的附件仍然完好。
+      await withFixture(browser, desktop, { shell: true }, async (f) => {
+        await openChat(f, 0)
+        await openChat(f, 1)
         const first = chatRegion(f.page, 0)
         const second = chatRegion(f.page, 1)
         await pickImage(f.page, first, 'iso.png')
@@ -457,15 +494,19 @@ try {
         await input(second).fill('第二个 pane 的消息')
         await input(second).press('Enter')
         assert.deepEqual(await waitSubmits(f, 1), { pane: 'p2', text: '第二个 pane 的消息' }, '另一个 pane 的图片引用串进了提交文本')
-        // 第一个 pane 的附件仍然完好，且没有被这次发送清掉。
+        // 第一个 pane 的附件仍然完好，且没有被这次发送清掉；切回第一个 pane 后照样能带着它发送。
         await expect(tray(first).locator('.chat-media-item')).toHaveCount(1)
         await expect(tray(first).locator('.chat-media-item-staged')).toHaveCount(1)
+        await input(first).fill('第一个 pane 的消息')
+        await input(first).press('Enter')
+        assert.deepEqual(await waitSubmits(f, 2), { pane: 'p1', text: '第一个 pane 的消息\n/remote/staged/iso.png' }, '切回第一个 pane 后附件丢了或发错了 pane')
+        await expect(tray(first)).toHaveCount(0)
+        assert.equal(imageLog.length, 1, '切换 pane 触发了重新上传')
         assert.deepEqual(f.errors, [])
       })
 
       // 4. 语音：能力探测 → 假麦克风 → ready/partial/transcript 写草稿但不发送。
       if (voiceEngine) await withFixture(browser, desktop, {}, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         const micButton = chat.getByRole('button', { name: '开始语音输入' })
         await expect(micButton).toBeVisible()
@@ -504,22 +545,41 @@ try {
         assert.ok((await f.mic()).stops >= 1, '停止语音后麦克风音轨没有被释放')
         assert.equal(await input(chat).inputValue(), '帮我看一下这张图', '停止语音时改动了草稿')
 
-        // 再开一次，然后切回终端视图：连接与麦克风同样必须释放。
+        // 再开一次，然后打开终端：连接与麦克风同样必须释放。
         await chat.getByRole('button', { name: '开始语音输入' }).click()
         await expect.poll(() => f.voice.frames.filter((frame) => frame === 'start').length).toBe(2)
         await expect(chat.getByText('正在聆听，识别结果会写入草稿')).toBeVisible()
         const stopsBefore = (await f.mic()).stops
-        f.page.getByRole('switch', { name: '对话视图' }).first().click()
-        await expect(f.page.getByRole('region', { name: '对话视图' })).toHaveCount(0)
+        await f.page.getByRole('main').getByRole('button', { name: '终端', exact: true }).click()
+        await expect(chat).toHaveCount(0)
         await expect.poll(() => f.voice.frames.filter((frame) => frame === 'stop').length).toBe(2)
         await expect.poll(() => f.voice.closed.length).toBe(2)
         await expect.poll(async () => (await f.mic()).stops).toBeGreaterThan(stopsBefore)
         assert.deepEqual(f.errors, [])
       })
 
+      // 4. Shell：聆听中用 pane header 的开关切回终端视图，连接与麦克风同样必须释放。
+      if (voiceEngine) await withFixture(browser, desktop, { shell: true }, async (f) => {
+        await openChat(f)
+        const chat = chatRegion(f.page)
+        await chat.getByRole('button', { name: '开始语音输入' }).click()
+        await expect.poll(() => f.voice.frames.includes('start')).toBe(true)
+        await expect(chat.getByText('正在聆听，识别结果会写入草稿')).toBeVisible()
+        assert.equal((await f.mic()).getUserMedia, 1, '点击麦克风后没有取用麦克风')
+        const stopsBefore = (await f.mic()).stops
+        const toggle = f.page.getByRole('switch', { name: '对话视图' }).first()
+        await toggle.click()
+        await expect(toggle).toHaveAttribute('aria-checked', 'false')
+        await expect(f.page.getByRole('region', { name: '对话视图' })).toHaveCount(0)
+        await expect.poll(() => f.voice.frames.includes('stop')).toBe(true)
+        await expect.poll(() => f.voice.closed.length).toBe(1)
+        await expect.poll(async () => (await f.mic()).stops).toBeGreaterThan(stopsBefore)
+        assert.equal(submitted(f), 0, '切回终端时把语音草稿发了出去')
+        assert.deepEqual(f.errors, [])
+      })
+
       // 5. 未启用语音：隐藏入口，绝不触碰麦克风（不弹授权）。
       if (voiceEngine) await withFixture(browser, desktop, { voiceOn: false }, async (f) => {
-        await enterChatView(f.page)
         const chat = chatRegion(f.page)
         await expect(pickButton(chat)).toBeVisible()
         assert.ok(voiceLog.capabilities > 0, '未启用语音时也应该探测一次能力')
@@ -529,10 +589,10 @@ try {
         assert.deepEqual(f.errors, [])
       })
 
-      // 6. 窄宽度：占位区、工具栏、输入框与发送按钮互不重叠，也不横向溢出。
-      for (const [label, options] of [['390', mobile], ['320', narrow]]) {
-        await withFixture(browser, options, {}, async (f) => {
-          await enterChatView(f.page)
+      // 6. 窄宽度：占位区、工具栏、输入框与发送按钮互不重叠，也不横向溢出。两种模式的手机布局都量。
+      for (const shell of [false, true]) for (const [label, options] of [['390', mobile], ['320', narrow]]) {
+        await withFixture(browser, options, { shell }, async (f) => {
+          await openChat(f)
           const chat = chatRegion(f.page)
           await pickImage(f.page, chat, `wide${label}.png`)
           await waitStaged(chat, 1)
@@ -552,7 +612,7 @@ try {
           })
           assert.ok(geometry.input && geometry.send && geometry.pick, `${label}px：媒体工具栏或输入框没有渲染`)
           assert.ok(geometry.pick.width >= 44 && geometry.pick.height >= 44, `${label}px：图片按钮小于 44px 触控目标`)
-          assertNoOverlap(geometry, `${name} ${label}px`)
+          assertNoOverlap(geometry, `${name} ${shell ? 'shell' : 'ui'} ${label}px`)
           assert.ok(geometry.scroll <= geometry.client + 1, `${label}px：页面横向溢出 ${geometry.scroll} > ${geometry.client}`)
           if (voiceEngine) {
             await chat.getByRole('button', { name: '开始语音输入' }).click()
@@ -563,11 +623,11 @@ try {
               const box = (selector) => { const element = root.querySelector(selector); if (!element || !element.getClientRects().length) return null; const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } }
               return { region: box('.chat-compose'), pick: box('.chat-media-pick'), voice: box('.voice-input'), tray: box('.chat-media-tray'), input: box('.composer-input'), send: box('.composer-send'), scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }
             })
-            assertNoOverlap(withVoice, `${name} ${label}px（聆听中）`)
+            assertNoOverlap(withVoice, `${name} ${shell ? 'shell' : 'ui'} ${label}px（聆听中）`)
             assert.ok(withVoice.scroll <= withVoice.client + 1, `${label}px：聆听时页面横向溢出`)
             await chat.getByRole('button', { name: '停止语音输入' }).click()
           }
-          await screenshot(f.page, `${name}-media-${label}`)
+          await screenshot(f.page, `${name}-${shell ? 'shell' : 'ui'}-media-${label}`)
           assert.deepEqual(f.errors, [])
         })
       }

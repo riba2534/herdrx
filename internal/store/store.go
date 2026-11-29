@@ -128,6 +128,8 @@ func migrate(pool *sql.DB) error {
 	if version > 3 {
 		return fmt.Errorf("database schema %d is newer than supported schema 3", version)
 	}
+	// user_version 只在改动会让旧版本读错数据时才升。只加表、加索引、加带默认值的列是加法，旧版本照常可用，
+	// 版本号不变。已发布过的表补列用 ensureColumn；从没发布过的表和列直接写进下面的 CREATE TABLE。
 	const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -285,6 +287,40 @@ CREATE TABLE IF NOT EXISTS agent_seen (
   seen_at TEXT NOT NULL,
   PRIMARY KEY(user_id, host_id, pane_id)
 );
+CREATE TABLE IF NOT EXISTS agent_launches (
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  pane_id TEXT NOT NULL,
+  terminal_id TEXT NOT NULL DEFAULT '',
+  launcher TEXT NOT NULL,
+  bypass INTEGER NOT NULL DEFAULT 0,
+  allow_bypass INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(host_id, session_id)
+);
+CREATE TABLE IF NOT EXISTS agent_hibernations (
+  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  pane_id TEXT NOT NULL,
+  terminal_id TEXT NOT NULL DEFAULT '',
+  workspace_id TEXT NOT NULL DEFAULT '',
+  tab_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL,
+  cwd TEXT NOT NULL DEFAULT '',
+  launcher TEXT NOT NULL DEFAULT '',
+  allow_bypass INTEGER NOT NULL DEFAULT 0,
+  permission_mode TEXT NOT NULL DEFAULT '',
+  shell_prompt TEXT NOT NULL DEFAULT '',
+  pane_label TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  agent_status TEXT NOT NULL DEFAULT '',
+  state_change_seq INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK(state IN ('hibernating','hibernated','failed','waking','wake_failed')),
+  error_code TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(host_id, pane_id)
+);
 CREATE TABLE IF NOT EXISTS user_workbench_writers (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   writer_id TEXT NOT NULL,
@@ -318,6 +354,7 @@ CREATE TABLE IF NOT EXISTS user_workbench_writers (
 	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS invites_created ON invites(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(user_id, id);
+CREATE INDEX IF NOT EXISTS audit_target_action ON audit_log(target_type, target_id, action, id);
 PRAGMA user_version=3;`)
 	if err != nil {
 		return err

@@ -26,6 +26,11 @@ describe('collectUnreadKeys', () => {
     expect(collectUnreadKeys({ messages, appended: appended('q1', 'a2'), nearBottom: false })).toEqual(['turn:u1'])
   })
 
+  it('opens a new key at a background task notice that starts its own turn', () => {
+    const messages = [record('u1', 'user'), record('a1', 'assistant'), record('s1', 'system', { starts_turn: true }), record('a2', 'assistant')]
+    expect(collectUnreadKeys({ messages, appended: appended('a1', 's1', 'a2'), nearBottom: false })).toEqual(['turn:u1', 'turn:s1'])
+  })
+
   it('counts nothing without appended records or while following the tail', () => {
     const messages = [record('u1', 'user'), record('a1', 'assistant'), record('a2', 'assistant')]
     expect(collectUnreadKeys({ messages, appended: appended(), nearBottom: false })).toEqual([])

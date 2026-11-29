@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,12 +28,12 @@ func claudeScreen(t *testing.T, name string) string {
 	return string(data)
 }
 
-// 卡片接口原样带出对话框种类与选项说明。
+// 卡片接口原样带出对话框种类、选项说明，以及自由填写项和“Chat about this”的编号。
 func TestPaneDialogCarriesKindAndDescriptions(t *testing.T) {
 	f := newPromptFixture(t, claudeScreen(t, "question-multi"))
 	dialog := f.dialog(t)
 	options, _ := dialog["options"].([]any)
-	if dialog["kind"] != "question" || dialog["title"] != "测试框架用 pytest 还是 unittest？" || len(options) != 4 {
+	if dialog["kind"] != "question" || dialog["title"] != "测试框架用 pytest 还是 unittest？" || len(options) != 4 || dialog["free_index"] != 3.0 || dialog["chat_index"] != 4.0 {
 		t.Fatalf("dialog=%v", dialog)
 	}
 	if first := options[0].(map[string]any); first["label"] != "pytest" || first["description"] != "使用 pytest 作为测试框架" {
@@ -43,8 +45,28 @@ func TestPaneDialogCarriesKindAndDescriptions(t *testing.T) {
 		t.Fatalf("an option without a description must omit the field: %v", last)
 	}
 	f.endpoint.setScreen(dialogScreen)
-	if _, present := f.dialog(t)["kind"]; present {
-		t.Fatal("a dialog Claude did not draw must omit kind")
+	plain := f.dialog(t)
+	for _, key := range []string{"kind", "free_index", "chat_index"} {
+		if _, present := plain[key]; present {
+			t.Fatalf("a dialog Claude did not draw must omit %s: %v", key, plain)
+		}
+	}
+}
+
+// 认不出的对话框（带预览的提问框正在写备注）不出卡片，但告诉前端画面像对话框：前端据此提示去终端，
+// 并锁住 Esc 和 Shift+Tab。
+func TestPaneDialogSaysTheScreenLooksLikeADialog(t *testing.T) {
+	f := newPromptFixture(t, claudeScreen(t, "question-preview-notes"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] != nil || result["looks_like_dialog"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.endpoint.setScreen(claudeScreen(t, "question-preview"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] == nil || result["looks_like_dialog"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.endpoint.setScreen(claudeScreen(t, "idle"))
+	if result := requestJSON(t, f.client, "GET", f.url("/dialog"), "", nil, 200); result["dialog"] != nil || result["looks_like_dialog"] != false {
+		t.Fatalf("result=%v", result)
 	}
 }
 
@@ -79,6 +101,205 @@ func TestDialogAnswerPressesTheRightKeysForClaudeDialogs(t *testing.T) {
 	}
 }
 
+// previewTUI 按 Claude Code 2.1.311 带预览的提问框模拟按键，画面取自真实夹具（纯文本），只挪光标：
+// ↑/↓ 在选项和不编号的“Chat about this”之间移动（第 1 项上 ↑、Chat 上 ↓ 不动），数字键只移动光标，
+// 回车选中光标所在的一项，画面换成 after。光标在 Chat 上时最后一项的 ❯ 还留着；ghost 让光标停在
+// 最后一项时也画成这样，模拟单看画面分不清光标在哪的情形。
+type previewTUI struct {
+	lines  []string
+	rows   map[int]int // 选项编号 → 行号
+	chat   int         // “Chat about this”所在行
+	count  int         // 选项个数，Chat 是 count+1
+	cursor int
+	ghost  bool
+	chosen int
+	after  string
+}
+
+var (
+	previewRowPattern  = regexp.MustCompile(`^(?:❯ |  )(\d+)\.`)
+	previewChatPattern = regexp.MustCompile(`^(?:❯ |  )Chat about this$`)
+)
+
+func newPreviewTUI(t *testing.T, name string) *previewTUI {
+	t.Helper()
+	tui := &previewTUI{lines: strings.Split(screenparse.Plain(claudeScreen(t, name)), "\n"), rows: map[int]int{}, chat: -1, after: idleScreen}
+	// 选项在“Chat about this”上方那条横线和再往上一条横线之间。
+	rules := 0
+	for i := len(tui.lines) - 1; i >= 0 && rules < 2; i-- {
+		line := strings.TrimRight(tui.lines[i], " ")
+		switch {
+		case previewChatPattern.MatchString(line):
+			tui.chat = i
+		case tui.chat >= 0 && strings.HasPrefix(line, "────"):
+			rules++
+		case tui.chat >= 0 && rules == 1:
+			if match := previewRowPattern.FindStringSubmatch(line); match != nil {
+				index, _ := strconv.Atoi(match[1])
+				tui.rows[index] = i
+				tui.count = max(tui.count, index)
+				if strings.HasPrefix(line, "❯") && tui.cursor == 0 {
+					tui.cursor = index
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(tui.lines[tui.chat], "❯") {
+		tui.cursor = tui.count + 1
+	}
+	if tui.chat < 0 || tui.count < 2 || tui.cursor == 0 {
+		t.Fatalf("%s: chat=%d count=%d cursor=%d", name, tui.chat, tui.count, tui.cursor)
+	}
+	return tui
+}
+
+func (p *previewTUI) press(keys []string, _ string) string {
+	for _, key := range keys {
+		switch {
+		case p.chosen != 0:
+		case key == "Up" && p.cursor > 1:
+			p.cursor--
+		case key == "Down" && p.cursor <= p.count:
+			p.cursor++
+		case key == "Enter":
+			p.chosen = p.cursor
+		default:
+			if index, err := strconv.Atoi(key); err == nil && index >= 1 && index <= p.count {
+				p.cursor = index
+			}
+		}
+	}
+	return p.screen()
+}
+
+func (p *previewTUI) screen() string {
+	if p.chosen != 0 {
+		return p.after
+	}
+	onChat := p.cursor == p.count+1 || (p.ghost && p.cursor == p.count)
+	mark := func(line string, on bool) string {
+		rest := strings.TrimPrefix(strings.TrimPrefix(line, "❯ "), "  ")
+		if on {
+			return "❯ " + rest
+		}
+		return "  " + rest
+	}
+	lines := slices.Clone(p.lines)
+	for index, row := range p.rows {
+		lines[row] = mark(lines[row], index == p.cursor || (index == p.count && onChat))
+	}
+	lines[p.chat] = mark(lines[p.chat], onChat)
+	return strings.Join(lines, "\n")
+}
+
+func newPreviewFixture(t *testing.T, tui *previewTUI) *promptFixture {
+	t.Helper()
+	f := newPromptFixture(t, tui.screen())
+	f.endpoint.tui = tui.press
+	return f
+}
+
+// 带预览的提问框里数字键只移动光标：从光标处一格一格用方向键移过去，每格都读屏核对，到位后才回车。
+// 光标在 Chat 上时最后一项也带 ❯，分不清光标在哪：先往上移一格核对落在最后一项，再接着移。
+func TestPreviewAnswerMovesOneVerifiedStepAtATime(t *testing.T) {
+	cases := []struct {
+		screen string
+		option int
+		keys   string
+	}{
+		{"question-preview", 1, `["Enter"]`},
+		{"question-preview", 2, `["Down"],["Enter"]`},
+		{"question-preview", 4, `["Down"],["Down"],["Down"],["Enter"]`},
+		{"question-preview-chat", 1, `["Up"],["Up"],["Up"],["Enter"]`},
+		{"question-preview-chat", 3, `["Up"],["Enter"]`},
+		{"question-preview-chat", 4, `["Up"],["Down"],["Enter"]`},
+		{"question-preview-last", 4, `["Enter"]`},
+		{"question-preview-last", 1, `["Up"],["Up"],["Up"],["Enter"]`},
+		{"question-preview-single", 5, `["Down"],["Down"],["Down"],["Down"],["Enter"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.screen+"/"+strconv.Itoa(tc.option), func(t *testing.T) {
+			tui := newPreviewTUI(t, tc.screen)
+			f := newPreviewFixture(t, tui)
+			if result := f.answer(t, f.dialog(t)["fingerprint"], tc.option, 200); result["ok"] != true {
+				t.Fatalf("result=%v", result)
+			}
+			if got := strings.Join(keysSent(f), ","); got != tc.keys {
+				t.Fatalf("keys=%s want %s", got, tc.keys)
+			}
+			f.locked(func() {
+				if tui.chosen != tc.option {
+					t.Fatalf("chose %d, want %d", tui.chosen, tc.option)
+				}
+			})
+		})
+	}
+}
+
+// 画面上最后一项和 Chat 同时带 ❯、光标其实在最后一项：往上一格落到了倒数第二项，和预期不符，停下不回车。
+func TestPreviewAnswerStopsWhenTheCursorWasNotWhereItLooked(t *testing.T) {
+	for _, option := range []int{1, 3, 4} {
+		t.Run(strconv.Itoa(option), func(t *testing.T) {
+			tui := newPreviewTUI(t, "question-preview-chat")
+			tui.cursor, tui.ghost = tui.count, true
+			f := newPreviewFixture(t, tui)
+			result := f.answer(t, f.dialog(t)["fingerprint"], option, 409)
+			if result["code"] != "answer_partial" || !strings.Contains(result["error"].(string), "没有按回车") {
+				t.Fatalf("result=%v", result)
+			}
+			if got := strings.Join(keysSent(f), ","); got != `["Up"]` {
+				t.Fatalf("keys=%s", got)
+			}
+			f.locked(func() {
+				if tui.chosen != 0 {
+					t.Fatalf("chose %d", tui.chosen)
+				}
+			})
+		})
+	}
+}
+
+// 移到半路终端里有人也按了方向键、或者换了一题：这一格核对不上就停，剩下的不按，不回车。
+func TestPreviewAnswerStopsWhenTheScreenDisagrees(t *testing.T) {
+	t.Run("cursor", func(t *testing.T) {
+		tui := newPreviewTUI(t, "question-preview")
+		f := newPreviewFixture(t, tui)
+		f.endpoint.tui = func(keys []string, text string) string {
+			tui.press([]string{"Down"}, "")
+			return tui.press(keys, text)
+		}
+		if result := f.answer(t, f.dialog(t)["fingerprint"], 4, 409); result["code"] != "answer_partial" {
+			t.Fatalf("result=%v", result)
+		}
+		if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+			t.Fatalf("keys=%s", got)
+		}
+	})
+	t.Run("question", func(t *testing.T) {
+		f := newPreviewFixture(t, newPreviewTUI(t, "question-preview"))
+		other := newPreviewTUI(t, "question-preview-last")
+		f.endpoint.tui = func(keys []string, text string) string { return other.press(keys, text) }
+		if result := f.answer(t, f.dialog(t)["fingerprint"], 3, 409); result["code"] != "answer_partial" {
+			t.Fatalf("result=%v", result)
+		}
+		if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+			t.Fatalf("keys=%s", got)
+		}
+	})
+}
+
+// 移光标的按键报错：结果不确定，不重按，也不回车。
+func TestPreviewAnswerKeyFailureIsNotRetried(t *testing.T) {
+	f := newPreviewFixture(t, newPreviewTUI(t, "question-preview"))
+	f.endpoint.keysErr = errors.New("timeout")
+	if result := f.answer(t, f.dialog(t)["fingerprint"], 3, 502); result["code"] != "answer_unknown" {
+		t.Fatalf("result=%v", result)
+	}
+	if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+		t.Fatalf("keys=%s", got)
+	}
+}
+
 // 光标停在提问框的自由输入项（含打字后被替换的那一项）或计划的反馈项上时，文字直接送进对话框；
 // 其余 Claude 对话框照常拦截，什么都不打。
 func TestPromptGuardOnClaudeDialogs(t *testing.T) {
@@ -91,7 +312,7 @@ func TestPromptGuardOnClaudeDialogs(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"question-multi", "question-multi-step2", "question-multi-submit", "plan-dialog", "trust"} {
+	for _, name := range []string{"question-multi", "question-multi-step2", "question-multi-submit", "plan-dialog", "trust", "question-preview", "question-preview-last", "question-preview-chat"} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			f := newPromptFixture(t, claudeScreen(t, name))
 			result := f.prompt(t, map[string]any{"text": "1", "submit": true, "client_msg_id": "m1", "force": true}, 409)
@@ -111,6 +332,31 @@ func TestPromptGuardOnClaudeDialogs(t *testing.T) {
 	}
 }
 
+// Claude 多选题（真实画面，光标在自由项上也一样）：发送照样拒绝、不带卡片；卡片接口出多选卡片，
+// 一键作答被拒绝，要走 /dialog/multi。
+func TestPromptAndDialogOnClaudeMultiSelect(t *testing.T) {
+	for _, name := range []string{"question-multiselect", "question-multiselect-typed"} {
+		t.Run(name, func(t *testing.T) {
+			screen := claudeScreen(t, name)
+			f := newPromptFixture(t, screen)
+			result := f.prompt(t, map[string]any{"text": "1", "submit": true, "client_msg_id": "m1", "force": true}, 409)
+			if _, present := result["dialog"]; result["code"] != "pane_dialog" || present || !strings.Contains(result["error"].(string), "多选对话框") {
+				t.Fatalf("result=%v", result)
+			}
+			dialog := f.dialog(t)
+			if action, _ := dialog["action"].(map[string]any); dialog["kind"] != "question" || dialog["multiple"] != true || action["label"] != "Submit" || dialog["free_index"] != 5.0 || dialog["chat_index"] != 6.0 {
+				t.Fatalf("dialog=%v", dialog)
+			}
+			if result := f.answer(t, dialog["fingerprint"], 1, 409); result["code"] != "dialog_unanswerable" {
+				t.Fatalf("answer=%v", result)
+			}
+			if len(f.endpoint.callsOf("pane.send_input")) != 0 || len(keysSent(f)) != 0 {
+				t.Fatal("something was typed into a multi-select dialog")
+			}
+		})
+	}
+}
+
 // 布局变了、“Chat about this”上面是带说明的真实选项：光标停在它上面时照常拦截发送。
 func TestPromptRefusesARealOptionAboveChat(t *testing.T) {
 	lines := strings.Split(screenparse.Plain(claudeScreen(t, "question-multi")), "\n")
@@ -118,7 +364,7 @@ func TestPromptRefusesARealOptionAboveChat(t *testing.T) {
 		lines = slices.Delete(lines, i, i+2) // 去掉“Type something.”和它下面的分隔线
 	}
 	screen := strings.NewReplacer("  4. Chat about this", "  3. Chat about this", "❯ 1. pytest", "  1. pytest", "  2. unittest", "❯ 2. unittest").Replace(strings.Join(lines, "\n"))
-	if dialog := screenparse.ParseDialog(screen); dialog == nil || dialog.Kind != screenparse.KindQuestion || dialog.Selected() != 1 {
+	if dialog := screenparse.ParseDialog(screen); dialog == nil || dialog.Kind != screenparse.KindQuestion || dialog.Selected() != 1 || dialog.FreeIndex != 0 || dialog.ChatIndex != 3 {
 		t.Fatalf("dialog=%+v", dialog)
 	}
 	f := newPromptFixture(t, screen)
