@@ -2,9 +2,8 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,146 +34,11 @@ func hibernationStore(t *testing.T) *Store {
 	return dataStore
 }
 
-func TestHibernationSettingsAreOwnerScopedAndDefaultOff(t *testing.T) {
-	dataStore := hibernationStore(t)
-	ctx := context.Background()
-	settings, err := dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
-	if err != nil || settings.Enabled || settings.IdleMinutes != DefaultHibernateIdleMinutes || settings.CollabHours != DefaultHibernateCollabHours || settings.AllowUnknownLauncher || !settings.UpdatedAt.IsZero() {
-		t.Fatalf("default = %+v, %v", settings, err)
-	}
-	if _, err := dataStore.HibernationSettings(ctx, "usr_b", "hst_a"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("other tenant read settings: %v", err)
-	}
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_b", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 5, CollabHours: 24}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("other tenant changed settings: %v", err)
-	}
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, CollabHours: 24}); err == nil {
-		t.Fatal("zero idle minutes were saved")
-	}
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 90}); err == nil {
-		t.Fatal("zero collaboration hours were saved")
-	}
-	saved, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{Enabled: true, IdleMinutes: 90, CollabHours: 6, AllowUnknownLauncher: true})
-	if err != nil || saved.UpdatedAt.IsZero() {
-		t.Fatalf("saved = %+v, %v", saved, err)
-	}
-	settings, err = dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
-	if err != nil || !settings.Enabled || settings.IdleMinutes != 90 || settings.CollabHours != 6 || !settings.AllowUnknownLauncher {
-		t.Fatalf("settings = %+v, %v", settings, err)
-	}
-	hosts, err := dataStore.HibernationHosts(ctx)
-	if err != nil || len(hosts) != 1 || hosts[0].Host.ID != "hst_a" || hosts[0].Host.OwnerID != "usr_a" || hosts[0].Settings.IdleMinutes != 90 {
-		t.Fatalf("hosts = %+v, %v", hosts, err)
-	}
-	// A host with hibernation off is still visited while it has hibernated sessions.
-	if _, err := dataStore.SetHibernationSettings(ctx, "usr_a", "hst_a", HibernationSettings{IdleMinutes: 90, CollabHours: 24}); err != nil {
-		t.Fatal(err)
-	}
-	if err := dataStore.PutAgentHibernation(ctx, AgentHibernation{HostID: "hst_b", PaneID: "w1:p1", SessionID: "sess", State: HibernationHibernated}); err != nil {
-		t.Fatal(err)
-	}
-	hosts, err = dataStore.HibernationHosts(ctx)
-	if err != nil || len(hosts) != 1 || hosts[0].Host.ID != "hst_b" || hosts[0].Settings.Enabled {
-		t.Fatalf("hosts = %+v, %v", hosts, err)
-	}
-}
-
-func TestHibernationSettingsSavedBeforeCollabHoursKeepTheDefault(t *testing.T) {
-	dir := t.TempDir()
-	dataStore, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if err := dataStore.CreateUser(ctx, User{ID: "usr_a", Email: "a@example.test", PasswordHash: "hash", DisplayName: "A", Role: "user"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := dataStore.CreateHost(ctx, Host{ID: "hst_a", OwnerID: "usr_a", Name: "A", Transport: "ssh", Hostname: "a.example.test", Port: 22}); err != nil {
-		t.Fatal(err)
-	}
-	dataStore.Close()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "herdrx.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{
-		`DROP TABLE host_hibernation`,
-		`CREATE TABLE host_hibernation (
-  host_id TEXT PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
-  enabled INTEGER NOT NULL DEFAULT 0,
-  idle_minutes INTEGER NOT NULL DEFAULT 60 CHECK(idle_minutes > 0),
-  allow_unknown_launcher INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
-)`,
-		`INSERT INTO host_hibernation VALUES('hst_a',1,30,0,'2026-11-20T00:00:00Z')`,
-	} {
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Close()
-	dataStore, err = Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dataStore.Close()
-	settings, err := dataStore.HibernationSettings(ctx, "usr_a", "hst_a")
-	if err != nil || !settings.Enabled || settings.IdleMinutes != 30 || settings.CollabHours != DefaultHibernateCollabHours {
-		t.Fatalf("settings = %+v, %v", settings, err)
-	}
-}
-
-// Rows from before pane_label and prefill_prompt keep working, and so does a binary from then: it names its columns and leaves both to the default.
-func TestAgentHibernationsSavedBeforePaneLabelAndPrefill(t *testing.T) {
-	dir := t.TempDir()
-	dataStore, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if err := dataStore.CreateUser(ctx, User{ID: "usr_a", Email: "a@example.test", PasswordHash: "hash", DisplayName: "A", Role: "user"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := dataStore.CreateHost(ctx, Host{ID: "hst_a", OwnerID: "usr_a", Name: "A", Transport: "ssh", Hostname: "a.example.test", Port: 22}); err != nil {
-		t.Fatal(err)
-	}
-	dataStore.Close()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "herdrx.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, query := range []string{
-		`ALTER TABLE agent_hibernations DROP COLUMN pane_label`,
-		`ALTER TABLE agent_hibernations DROP COLUMN prefill_prompt`,
-		`INSERT INTO agent_hibernations(host_id,pane_id,session_id,state,created_at,updated_at) VALUES('hst_a','w1:p1','sess-1','hibernated','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z')`,
-	} {
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Close()
-	dataStore, err = Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dataStore.Close()
-	if row, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p1"); err != nil || row.SessionID != "sess-1" || row.PaneLabel != "" || row.PrefillPrompt != "" {
-		t.Fatalf("row = %+v, %v", row, err)
-	}
-	if _, err := dataStore.db.ExecContext(ctx, `INSERT INTO agent_hibernations(host_id,pane_id,terminal_id,workspace_id,tab_id,session_id,cwd,launcher,allow_bypass,permission_mode,shell_prompt,name,title,agent_status,state_change_seq,state,error_code,created_at,updated_at)
-VALUES('hst_a','w1:p2','','','','sess-2','','',0,'','','','','',0,'hibernated','','2026-11-21T00:00:00Z','2026-11-21T00:00:00Z')`); err != nil {
-		t.Fatalf("an older binary's insert: %v", err)
-	}
-	if row, err := dataStore.AgentHibernation(ctx, "hst_a", "w1:p2"); err != nil || row.SessionID != "sess-2" || row.PaneLabel != "" || row.PrefillPrompt != "" {
-		t.Fatalf("older binary's row = %+v, %v", row, err)
-	}
-}
-
 func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	dataStore := hibernationStore(t)
 	ctx := context.Background()
 	row := AgentHibernation{HostID: "hst_a", PaneID: "w1:p2", TerminalID: "term_1", WorkspaceID: "w1", TabID: "w1:t2", SessionID: "sess-1", CWD: "/srv/proj",
-		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", ShellPrompt: "c0ffee", PrefillPrompt: "beef", PaneLabel: "Login fix", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, State: HibernationHibernating}
+		Launcher: "xcc", AllowBypass: true, PermissionMode: "acceptEdits", ShellPrompt: "c0ffee", PaneLabel: "Login fix", Name: "claude", Title: "Fix login", AgentStatus: "done", StateChangeSeq: 12, State: HibernationHibernating}
 	if err := dataStore.PutAgentHibernation(ctx, row); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +47,7 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	}
 	rows, err := dataStore.AgentHibernations(ctx, "hst_a")
 	got := rows["w1:p2"]
-	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" || got.ShellPrompt != "c0ffee" || got.PrefillPrompt != "beef" ||
+	if err != nil || len(rows) != 1 || got.TerminalID != "term_1" || got.Launcher != "xcc" || !got.AllowBypass || got.PermissionMode != "acceptEdits" || got.ShellPrompt != "c0ffee" ||
 		got.PaneLabel != "Login fix" || got.Title != "Fix login" || got.StateChangeSeq != 12 || got.State != HibernationHibernating || got.CreatedAt.IsZero() {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}
@@ -219,32 +83,49 @@ func TestAgentHibernationRowsReplaceAndFollowTheHost(t *testing.T) {
 	}
 }
 
-func TestKeepAwakeIsOwnerScopedAndPruned(t *testing.T) {
-	dataStore := hibernationStore(t)
-	ctx := context.Background()
-	if err := dataStore.SetKeepAwake(ctx, "usr_b", "hst_a", "w1:p1", true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("other tenant marked a pane: %v", err)
+// The schema only grows: a database from the previous binary keeps working, and the version number stays.
+func TestHibernationSchemaKeepsTheSchemaVersion(t *testing.T) {
+	dir := t.TempDir()
+	dataStore, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, paneID := range []string{"w1:p1", "w1:p2"} {
-		if err := dataStore.SetKeepAwake(ctx, "usr_a", "hst_a", paneID, true); err != nil {
-			t.Fatal(err)
+	var version int
+	if err := dataStore.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+		t.Fatalf("user_version = %d, %v", version, err)
+	}
+	for _, table := range []string{"host_hibernation", "agent_keep_awake"} {
+		var count int
+		if err := dataStore.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s: %d, %v", table, count, err)
 		}
 	}
-	// Marking twice is the same as once.
-	if err := dataStore.SetKeepAwake(ctx, "usr_a", "hst_a", "w1:p1", true); err != nil {
+	dataStore.Close()
+	if dataStore, err = Open(dir); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	dataStore.Close()
+}
+
+// The hibernation dividers read one session's audit entries of a host; the index keeps that off a full scan.
+func TestSessionAuditUsesTheTargetIndex(t *testing.T) {
+	dataStore := hibernationStore(t)
+	rows, err := dataStore.db.Query(`EXPLAIN QUERY PLAN SELECT id FROM audit_log WHERE target_type='host' AND target_id=? AND action IN (?,?)
+AND json_valid(details) AND json_extract(details,'$.session_id')=? ORDER BY id DESC LIMIT 500`, "hst_a", "agent.hibernate", "agent.wake", "sess-1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	panes, err := dataStore.KeepAwakePanes(ctx, "hst_a")
-	if err != nil || len(panes) != 2 || !panes["w1:p1"] {
-		t.Fatalf("panes = %v, %v", panes, err)
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
 	}
-	if err := dataStore.SetKeepAwake(ctx, "usr_a", "hst_a", "w1:p1", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := dataStore.PruneKeepAwake(ctx, "hst_a", map[string]bool{"w1:p3": true}); err != nil {
-		t.Fatal(err)
-	}
-	if panes, _ = dataStore.KeepAwakePanes(ctx, "hst_a"); len(panes) != 0 {
-		t.Fatalf("panes = %v", panes)
+	if !strings.Contains(plan, "audit_target_action") {
+		t.Fatalf("plan:\n%s", plan)
 	}
 }
