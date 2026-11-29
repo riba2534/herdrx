@@ -1,3 +1,5 @@
+import { expect } from '../web/node_modules/@playwright/test/index.mjs'
+
 // Interact with the same DOM options used by mouse, touch, and keyboard users.
 export async function chooseOption(trigger, choice) {
   await trigger.click()
@@ -56,4 +58,20 @@ export function enterShellMode(context) {
 // 把会话的终端原地打开的深链，和通知、「打开终端」用的是同一个地址。
 export function terminalURL(base, hostID, paneID) {
   return `${base}/h/${encodeURIComponent(hostID)}?pane=${encodeURIComponent(paneID)}&terminal=1`
+}
+
+// 手机 Web UI 没有侧栏和切换面板：退回任务列表，筛出「终端」（给了 host 时先筛主机），用那一行的「打开终端」进去，和用户点的一样。
+export async function openTerminalFromTaskList(page, title, { host } = {}) {
+  await page.getByRole('button', { name: '返回任务列表', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+  const filters = page.getByRole('navigation', { name: '筛选' })
+  if (host) await filters.getByRole('button', { name: host, exact: true }).click()
+  await filters.getByRole('button', { name: '终端', exact: true }).click()
+  // 像手指那样先把这一行滚到视口中间、停稳再点它的 ⋯：横屏时最后几行压在底部的任务导航下面，
+  // 点击时顺带的滚动晚一帧才发出 scroll 事件，而滚动页面会关掉刚打开的菜单。
+  const more = page.getByRole('button', { name: `${title} 的操作`, exact: true })
+  await more.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await more.click()
+  await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '打开终端', exact: true }).click()
 }

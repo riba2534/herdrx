@@ -9,7 +9,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode, terminalURL } from './browser-controls.mjs'
+import { enterShellMode, openTerminalFromTaskList, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_SPACE_ARTIFACTS
@@ -224,22 +224,6 @@ async function switchTo(page, title, name) {
   await expect(dialog).toHaveCount(0)
 }
 
-// 手机 Web UI 没有侧栏和切换面板：退回任务列表，按主机筛出「终端」，用那一行的「打开终端」进去。
-async function openFromTaskList(page, hostName, title) {
-  await page.getByRole('button', { name: '返回任务列表', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
-  const filters = page.getByRole('navigation', { name: '筛选' })
-  await filters.getByRole('button', { name: hostName, exact: true }).click()
-  await filters.getByRole('button', { name: '终端', exact: true }).click()
-  // 像手指那样先把这一行滚到视口中间、停稳再点它的 ⋯：横屏时最后几行压在底部的任务导航下面，
-  // 点击时顺带的滚动晚一帧才发出 scroll 事件，而滚动页面会关掉刚打开的菜单。
-  const more = page.getByRole('button', { name: `${title} 的操作`, exact: true })
-  await more.evaluate((el) => el.scrollIntoView({ block: 'center' }))
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-  await more.click()
-  await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '打开终端' }).click()
-}
-
 async function mobileNavigation(page, mode) {
   if (mode === 'shell') {
     await switchTo(page, '终端', '下方终端')
@@ -259,14 +243,14 @@ async function mobileNavigation(page, mode) {
     return
   }
   for (const [paneID, title] of [['p2', '下方终端'], ['p3', '验证终端'], ['p4', '检查终端'], ['p1', '上方终端']]) {
-    await openFromTaskList(page, '布局测试主机', title)
+    await openTerminalFromTaskList(page, title, { host: '布局测试主机' })
     await expect(page.locator('.session-header')).toContainText(title)
     await expect(page.locator('.xterm-rows')).toContainText(`Space ${paneID}`)
   }
-  await openFromTaskList(page, '另一台布局主机', '上方终端')
+  await openTerminalFromTaskList(page, '上方终端', { host: '另一台布局主机' })
   await expect.poll(() => new URL(page.url()).pathname).toBe('/h/space-other')
   await expect(page.locator('.session-header')).toContainText('另一台布局主机')
-  await openFromTaskList(page, '布局测试主机', '上方终端')
+  await openTerminalFromTaskList(page, '上方终端', { host: '布局测试主机' })
   await expect.poll(() => new URL(page.url()).pathname).toBe('/h/space-test')
   await expect(page.locator('.session-header')).toContainText('布局测试主机')
   await expect(page.locator('.xterm-rows')).toContainText('Space p1')

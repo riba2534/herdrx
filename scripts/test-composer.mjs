@@ -8,7 +8,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { enterShellMode, terminalURL } from './browser-controls.mjs'
+import { enterShellMode, openTerminalFromTaskList, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 const artifacts = process.env.HERDRX_COMPOSER_ARTIFACTS
@@ -132,21 +132,12 @@ async function screenshot(page, name) {
   await page.screenshot({ path: join(artifacts, name + '.png'), fullPage: true })
 }
 
-// Web UI 的手机没有切换面板：退回任务列表，从那一行的「打开终端」进去，和用户点的一样。
-async function openFromTaskList(page, title) {
-  await page.getByRole('button', { name: '返回任务列表', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
-  await page.getByRole('navigation', { name: '筛选' }).getByRole('button', { name: '终端', exact: true }).click()
-  await page.getByRole('button', { name: `${title} 的操作`, exact: true }).click()
-  await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '打开终端', exact: true }).click()
-}
-
 // 换到同一台主机的另一个终端。
 async function selectMobilePane(page, title) {
   if (mode === 'shell') {
     await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
     await page.locator('.switcher button').filter({ hasText: title }).click()
-  } else await openFromTaskList(page, title)
+  } else await openTerminalFromTaskList(page, title)
   await expect(page.locator(mode === 'shell' ? '.mobile-location' : '.session-header')).toContainText(title)
 }
 
@@ -155,7 +146,7 @@ async function selectMobileHost(page, name, title) {
   if (mode === 'shell') {
     await page.getByRole('button', { name: '切换工作区或终端', exact: true }).click()
     await page.locator('.switcher').getByRole('link', { name, exact: true }).click()
-  } else await openFromTaskList(page, title)
+  } else await openTerminalFromTaskList(page, title)
   await expect(page.locator(mode === 'shell' ? '.mobile-location' : '.session-header')).toContainText(name)
 }
 

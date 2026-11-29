@@ -9,7 +9,7 @@ import { readFile, mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { chromium, firefox, webkit, expect } from '../web/node_modules/@playwright/test/index.mjs'
-import { chooseOption, enterShellMode, terminalURL } from './browser-controls.mjs'
+import { chooseOption, enterShellMode, openTerminalFromTaskList, terminalURL } from './browser-controls.mjs'
 
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url))
 // A busy machine can take longer than expect's default 5s to show the first frame.
@@ -375,18 +375,8 @@ async function assertNoReservedHeaders(page) {
   }
 }
 
-// 手机 Web UI 没有侧栏和切换面板：退回任务列表，在「终端」筛选里用那一行的「打开终端」进去。
-async function openTerminalFromTaskList(page, title) {
-  await page.getByRole('button', { name: '返回任务列表', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
-  await page.getByRole('navigation', { name: '筛选' }).getByRole('button', { name: '终端', exact: true }).click()
-  // 像手指那样先把这一行滚到视口中间、停稳再点它的 ⋯：横屏时最后几行压在底部的任务导航下面，
-  // 点击时顺带的滚动晚一帧才发出 scroll 事件，而滚动页面会关掉刚打开的菜单。
-  const more = page.getByRole('button', { name: `${title} 的操作`, exact: true })
-  await more.evaluate((el) => el.scrollIntoView({ block: 'center' }))
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-  await more.click()
-  await page.getByRole('menu', { name: '会话操作' }).getByRole('menuitem', { name: '打开终端' }).click()
+async function openTerminalReady(page, title) {
+  await openTerminalFromTaskList(page, title)
   await expect(page.locator('.terminal-pane')).toHaveAttribute('data-terminal-status', '可输入', { timeout: FIRST_FRAME_TIMEOUT_MS })
 }
 
@@ -956,7 +946,7 @@ try {
               await f.page.locator('.switcher button[aria-pressed]').filter({ hasText: '终端 2' }).click()
               await expect(f.page.locator('.terminal-title')).toContainText('终端 2')
             } else {
-              await openTerminalFromTaskList(f.page, '终端 2')
+              await openTerminalReady(f.page, '终端 2')
               await expect(f.page.locator('.session-header')).toContainText('终端 2')
             }
             await clickPaneTool(f.page, '终端操作')
