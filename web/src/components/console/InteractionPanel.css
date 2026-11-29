@@ -240,6 +240,22 @@
 .console-choice-row .console-button { min-height: 36px; }
 .console-choice-row .console-key { min-width: 20px; height: 20px; margin-left: var(--console-space-1); background: transparent; color: inherit; opacity: .7; }
 
+/* 确认页有题没答：放在回答列表上面的提示条。 */
+.console-review-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--console-space-2);
+  padding: var(--console-space-2) var(--console-space-3);
+  border-radius: var(--console-radius-sm);
+  background: var(--console-warning-bg);
+  color: var(--console-warning);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.console-review-warning svg { flex: none; margin-top: 3px; }
+.console-review-warning p { margin: 0; overflow-wrap: anywhere; }
+.console-review-warning strong { display: block; font-weight: 600; }
+
 .console-review { display: grid; gap: var(--console-space-2); margin: 0; }
 .console-review > div { display: grid; gap: 2px; padding: var(--console-space-2) var(--console-space-3); border-radius: var(--console-radius-sm); background: var(--console-surface); }
 .console-review dt { color: var(--console-text-2); font-size: 13px; }

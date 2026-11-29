@@ -167,6 +167,37 @@ export function reviewAnswers(dialog: PaneDialog) {
   return pairs
 }
 
+// 确认页的固定文案：标题（2.1.331 之前末尾还有一句问句）和有题没答时的提示。
+const REVIEW_CHROME = /^(?:review your answers|ready to submit your answers\?)$/i
+const UNANSWERED = /\bsome questions are unanswered\b/i
+
+export type ReviewNotes = {
+  /** 问答对以外的行，按屏幕原文，含 `⚠ Some questions are unanswered` 这类提示。 */
+  notes: string[]
+  /** 页签行里还没答的题（`☐ 颜色` 里的「颜色」）。 */
+  missing: string[]
+  /** 有题没答：Claude 给了提示，或页签行里还有没打勾的题。 */
+  unanswered: boolean
+}
+
+/** 多题确认页上问答对之外的内容：屏幕上的提示行，以及页签行里哪几题还没答。 */
+export function reviewNotes(dialog: PaneDialog): ReviewNotes {
+  const notes: string[] = []
+  const missing: string[] = []
+  for (const line of [dialog.title || '', ...dialog.lines]) {
+    const value = line.trim()
+    if (!value || REVIEW_CHROME.test(value) || /^[●•→]/.test(value)) continue
+    if (TAB_LINE.test(value)) {
+      for (const tab of value.replace(/^←\s*/, '').replace(/\s*→$/, '').split(/\s{2,}/)) {
+        if (tab.startsWith('☐')) missing.push(tab.slice(1).trim())
+      }
+      continue
+    }
+    notes.push(value)
+  }
+  return { notes, missing, unanswered: missing.length > 0 || notes.some((note) => UNANSWERED.test(note)) }
+}
+
 export function findOption(dialog: PaneDialog, pattern: RegExp): PaneDialogOption | undefined {
   return dialog.options.find((option) => pattern.test(option.label.trim()))
 }

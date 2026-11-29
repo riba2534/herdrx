@@ -3,7 +3,7 @@ import type { ChatRecord } from '../structuredChatTypes'
 import type { PaneDialog } from '../../types'
 import { plainScreenLine } from '../ansiScreen'
 import { parseClaudeScreen } from './claudeScreen'
-import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, questionView, reviewAnswers } from './interaction'
+import { findPendingInteraction, matchQuestion, parseQuestions, planActions, planShownOnScreen, questionOptions, questionView, reviewAnswers, reviewNotes } from './interaction'
 import planDialogScreen from './__fixtures__/plan-dialog.text.txt?raw'
 
 const questions = [
@@ -173,6 +173,24 @@ describe('reviewAnswers', () => {
   it('pairs every question with its answer', () => {
     const review: PaneDialog = { ...dialog('Ready to submit your answers?', ['Submit answers', 'Cancel']), kind: 'review', lines: ['Review your answers', ' ● 测试框架用 pytest 还是 unittest？', '   → pytest', ' ● 要不要加类型注解？', 'Ready to submit your answers?'] }
     expect(reviewAnswers(review)).toEqual([{ question: '测试框架用 pytest 还是 unittest？', answer: 'pytest' }, { question: '要不要加类型注解？', answer: '' }])
+  })
+})
+
+describe('reviewNotes', () => {
+  // 与服务端读 question-multi-submit-v331-unanswered 夹具得到的一样：没答的题不出现在问答对里。
+  const unanswered: PaneDialog = { ...dialog('Review your answers', ['Submit answers', 'Cancel']), kind: 'review', lines: ['←  ☐ 颜色  ☒ 尺寸  ✔ Submit  →', '⚠ Some questions are unanswered', '● 选哪个尺寸？', '→ L'] }
+
+  it('keeps the lines besides the answers and lists the unanswered tabs', () => {
+    expect(reviewNotes(unanswered)).toEqual({ notes: ['⚠ Some questions are unanswered'], missing: ['颜色'], unanswered: true })
+    expect(reviewAnswers(unanswered)).toEqual([{ question: '选哪个尺寸？', answer: 'L' }])
+  })
+
+  it('counts either the warning or an unticked tab as unanswered', () => {
+    expect(reviewNotes({ ...unanswered, lines: unanswered.lines.slice(1) })).toMatchObject({ missing: [], unanswered: true })
+    expect(reviewNotes({ ...unanswered, lines: [unanswered.lines[0], ...unanswered.lines.slice(2)] })).toEqual({ notes: [], missing: ['颜色'], unanswered: true })
+    // 都答过了（2.1.316 的确认页还带着标题问句）：没有提示。
+    const answered: PaneDialog = { ...dialog('Ready to submit your answers?', ['Submit answers', 'Cancel']), kind: 'review', lines: ['←  ☒ 测试框架  ☒ 类型注解  ✔ Submit  →', 'Review your answers', '● 测试框架用 pytest 还是 unittest？', '→ pytest'] }
+    expect(reviewNotes(answered)).toEqual({ notes: [], missing: [], unanswered: false })
   })
 })
 
