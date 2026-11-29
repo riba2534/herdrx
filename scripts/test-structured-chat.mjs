@@ -4,10 +4,13 @@
 // 会话记录来自合成 JSONL。不连接任何真实 Herdr、pane、PTY、用户会话或真实用户日志。
 //
 // 与 scripts/test-chat-mode.mjs 的分工：那个脚本在浏览器里伪造 WebSocket 与 pane.read 响应，
-// 验收的是 Web UI 里 Claude 会话页的布局与交互；本脚本不伪造任何前端数据源，走完整链路：
+// 验收的是两种模式下对话视图的布局与交互；本脚本不伪造任何前端数据源，走完整链路：
 //
 //   合成 JSONL（$HOME/.claude/projects/…）→ Go 受限读取器（openat + O_NOFOLLOW）
 //     → GET /api/hosts/{id}/panes/{pane}/transcript（owner 认证）→ ChatView 渲染
+//
+// 主流程在默认的 Web UI 模式（Claude 会话页直接是对话视图）；第 15 段换到 Web Shell 模式，
+// 验收 pane 视图开关不重开终端流、窄 pane 不越界，以及未识别的 DSH 经显式读取源读出真实 zstd 日志。
 //
 // 用法：node scripts/test-structured-chat.mjs [/absolute/path/to/herdrx-server]
 // 环境：HERDRX_TEST_CHROMIUM（浏览器可执行文件）、HERDRX_CHAT_ARTIFACTS（截图目录）、
@@ -22,6 +25,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '../web/node_modules/@playwright/test/index.mjs'
+import { zstdCompressSync, constants as zlibConstants } from 'node:zlib'
+import { enterShellMode } from './browser-controls.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const binary = resolve(process.argv[2] || join(repoRoot, 'bin/herdrx-server'))
@@ -110,8 +115,9 @@ import { createServer } from 'node:net'
 import { appendFileSync, readFileSync } from 'node:fs'
 const [socketPath, callsFile, snapshotPath] = process.argv.slice(2)
 const initialSnapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'))
-// 每次都重读文件：验收脚本会在运行中改写 snapshot（例如给 pane 加上 Herdr 上报的
-// agent_session），启动时读一次会让后续阶段永远看到旧快照。读失败时回退到启动时那一份。
+// 每次都重读文件：验收脚本会在运行中改写 snapshot（例如把 pane 的 agent 换成未识别的
+// DSH、给 pane 加上 Herdr 上报的 agent_session），启动时读一次会让后续阶段永远看到旧快照。
+// 读失败时回退到启动时那一份。
 const snapshotNow = () => {
   try { return JSON.parse(readFileSync(snapshotPath, 'utf8')) } catch { return initialSnapshot }
 }
@@ -562,6 +568,165 @@ async function main() {
   const anonymous = await fetch(`${base}/api/hosts/${host.id}/panes/p1/transcript`)
   assert.equal(anonymous.status, 401, 'an anonymous transcript read must be rejected')
 
+  // 15) Web Shell：pane header 里每个 pane 一个视图开关；切到对话视图、读会话记录、切回终端都不重开终端流；
+  //     窄 pane 里对话视图不越界；未识别的 DSH 经显式读取源读出真实压缩日志。
+  //     Shell 用单独的浏览器上下文（同一登录、按设备记住 Shell 模式）；主页面先离开工作台，
+  //     终端流计数只算 Shell 页面自己开的。
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(base)
+  await expect(page.getByRole('heading', { name: '主机', exact: true })).toBeVisible()
+  const shellContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, storageState: await context.storageState() })
+  resources.contexts.push(shellContext)
+  await enterShellMode(shellContext)
+  const shell = await shellContext.newPage()
+  shell.on('pageerror', (error) => pageErrors.push(error.message))
+  shell.setDefaultTimeout(20_000)
+  // 浏览器发出的工作台帧：终端流靠 terminal.open 打开；Claude 对话视图的状态栏读屏发 screen.watch，
+  // 服务端为它开一条共享的只读观察流（同样是一次 observe），这不算重开终端流。
+  const shellFrames = []
+  shell.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
+    if (typeof payload !== 'string') return
+    try { shellFrames.push(JSON.parse(payload).t) } catch { /* 不是 JSON 的帧不计 */ }
+  }))
+  const sentFrames = (type) => shellFrames.filter((t) => t === type).length
+  const streams = async () => ({ spawns: await settledSpawnCount(), opens: sentFrames('terminal.open'), watches: sentFrames('screen.watch') })
+  /** 终端流没有重开：浏览器没再发 terminal.open，多出来的 observe 只来自状态栏读屏。 */
+  const assertNoReopen = async (before, message) => {
+    const now = await streams()
+    assert.equal(now.opens, before.opens, `${message}: the browser sent terminal.open again`)
+    assert.ok(now.spawns - before.spawns <= now.watches - before.watches, `${message}: ${JSON.stringify({ before, now })}`)
+  }
+  await shell.goto(`${base}/h/${host.id}`)
+  const paneSwitch = shell.getByRole('switch', { name: '对话视图' }).first()
+  await expect(paneSwitch).toBeVisible()
+  // 开关是**单个** role="switch"，不是两个按钮拼出的分段控件。
+  await expect(paneSwitch).toHaveAttribute('aria-checked', 'false')
+  assert.equal(await shell.getByRole('switch', { name: '对话视图' }).count(), 2, 'expected exactly one switch per pane')
+  assert.equal(await shell.locator('.pane-view-toggle').first().getByRole('tab').count(), 0, 'the toggle must not be a segmented control')
+  // 每个 pane 都各自开一条终端流；两条都出画面后再取 spawn 基线，否则较慢的那条会被算到切视图头上。
+  await expect(shell.locator('.xterm-rows').filter({ hasText: TERMINAL_MARKER })).toHaveCount(2)
+  const onTerminal = await streams()
+  assert.equal(onTerminal.opens, 2, `expected one terminal stream per pane: ${JSON.stringify(onTerminal)}`)
+  await screenshot(shell, '14-shell-terminal')
+
+  // 切到对话视图：终端流不重开，终端视图隐藏，换成结构化对话。
+  await paneSwitch.click()
+  await expect(paneSwitch).toHaveAttribute('aria-checked', 'true')
+  const shellChat = shell.getByRole('region', { name: '对话视图' }).first()
+  await expect(shellChat).toBeVisible()
+  await expect(shell.locator('.terminal-viewport').first()).toHaveAttribute('aria-hidden', 'true')
+  await assertNoReopen(onTerminal, 'entering the chat view reopened the terminal stream')
+  // 手选的会话不跨页面保留：两个候选都在，必须显式选回主会话。
+  await expect(shellChat.locator('.chat-candidate')).toHaveCount(2)
+  await expect(shellChat.locator('.chat-message')).toHaveCount(0)
+  await shellChat.locator('.chat-candidate').filter({ hasText: 'aaaaaaaa' }).click()
+  await expect(shellChat.getByText('刷新后追加的新回答。')).toBeVisible()
+  await expect(shellChat.locator('.chat-message-user', { hasText: GOAL_TEXT })).toHaveCount(1)
+  // 思考过程和注入轮不出现；状态栏读屏会调 pane.read，这里只查对话内容不来自屏幕文本。
+  await expect(shellChat.getByText(/THINKING-LEAK-MARKER/)).toHaveCount(0)
+  await expect(shellChat.getByText('META-INJECTED-MARKER')).toHaveCount(0)
+  await expect(shellChat).not.toContainText(TERMINAL_MARKER)
+  // pane 里没有会话标题栏：刷新、重选在对话视图自己的标题行里。
+  await shellChat.getByRole('button', { name: '刷新会话记录' }).click()
+  await expect(shellChat.getByText('刷新后追加的新回答。')).toBeVisible()
+  await shellChat.getByRole('button', { name: '重新选择会话记录' }).click()
+  await expect(shellChat.locator('.chat-candidate')).toHaveCount(2)
+  await shellChat.locator('.chat-candidate').filter({ hasText: 'aaaaaaaa' }).click()
+  await expect(shellChat.locator('.chat-work').first()).toBeVisible()
+  await assertNoReopen(onTerminal, 'reading the transcript in the Shell chat view opened a terminal stream')
+  await screenshot(shell, '15-shell-chat')
+
+  // 切回终端：xterm 仍在，终端流没有被重开。
+  await paneSwitch.click()
+  await expect(paneSwitch).toHaveAttribute('aria-checked', 'false')
+  await expect(shell.getByRole('region', { name: '对话视图' })).toHaveCount(0)
+  await shell.locator('.xterm-rows').first().filter({ hasText: TERMINAL_MARKER }).waitFor()
+  await shell.waitForTimeout(800)
+  await assertNoReopen(onTerminal, 'switching back reopened the terminal stream')
+  await screenshot(shell, '16-shell-terminal-restored')
+
+  // 窄 pane：496 / 320 / 280px，对话视图、视图开关和输入框都不越出 pane。
+  // 重新进入对话视图会新建一个只读会话（pane 视图切换会卸载 ChatView），
+  // 先显式重选一次，让窄宽度量的是**真实消息**（Markdown、代码块、工具卡片）而不是候选列表。
+  await paneSwitch.click()
+  await shellChat.locator('.chat-candidate').filter({ hasText: 'aaaaaaaa' }).click()
+  await expect(shellChat.locator('.chat-work').first()).toBeVisible()
+  for (const target of [496, 320, 280]) {
+    const measured = await aimPaneWidth(shell, target)
+    assert.ok(Math.abs(measured.actual - target) <= 6, `could not size the pane to ${target}px (got ${measured.actual})`)
+    const geometry = await chatGeometry(shell)
+    assert.ok(geometry.pane && geometry.pane.width > 0, `pane collapsed at ${target}px`)
+    assert.ok(geometry.chat.right <= geometry.pane.right + 1 && geometry.chat.left >= geometry.pane.left - 1, `chat view escapes the pane at ${measured.actual}px: ${JSON.stringify(geometry)}`)
+    assert.ok(geometry.log.scrollWidth <= geometry.log.clientWidth + 1, `chat log overflows horizontally at ${measured.actual}px: ${geometry.log.scrollWidth} > ${geometry.log.clientWidth}`)
+    assert.ok(geometry.toggle && geometry.toggle.width >= 24 && geometry.toggle.top >= geometry.pane.top - 1 && geometry.toggle.bottom <= geometry.pane.bottom + 1, `view toggle collapsed or escaped at ${measured.actual}px`)
+    const composer = await shellChat.getByRole('textbox', { name: '对话输入内容' }).boundingBox()
+    assert.ok(composer && composer.width > 60, `chat composer collapsed at ${measured.actual}px`)
+    assert.ok(composer.x >= geometry.pane.left - 1 && composer.x + composer.width <= geometry.pane.right + 1, `chat composer escapes the pane at ${measured.actual}px`)
+    const documentOverflow = await shell.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }))
+    assert.ok(documentOverflow.scroll <= documentOverflow.client + 1, `page overflows horizontally at pane ${measured.actual}px`)
+    await screenshot(shell, `17-shell-pane-${target}`, false)
+  }
+  await shell.setViewportSize({ width: 1280, height: 800 })
+
+  // 未识别的 DSH：显式选读取源，真实压缩日志经 Go/HTTP 呈现，不冒充 Shell；推理过程从不显示。
+  const dshID = '01J8ZQ4T7K3M9P2R5V6W7X8Y9Z'
+  const dshDir = join(home, '.dsh', 'sessions', '--srv-app--', dshID)
+  await mkdir(dshDir, { recursive: true })
+  const dshHeader = { type: 'session', version: 3, id: dshID, createdAt: 1757742303000, isSeeded: false, delegationDepth: 0, cwd: CWD }
+  const dshEvents = [
+    { type: 'user/message', seq: 0, time: 1757742304000, data: { id: 'dsh-u', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'DSH 合成问题：运行测试' }] }, surfaceOp: 'append' },
+    { type: 'assistant/message', seq: 1, time: 1757742305000, data: { turn: 1, step: 1, message: { id: 'dsh-a', role: 'assistant', source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' }, content: [{ type: 'reasoning', text: 'DSH-PRIVATE-REASONING' }, { type: 'text', text: 'DSH 合成回答：正在运行。' }] } }, surfaceOp: 'append' },
+    { type: 'tool/call', seq: 2, time: 1757742306000, data: { turn: 1, step: 1, callId: 'dsh-call', name: 'bash', arguments: '{"command":"pnpm test"}' } },
+    { type: 'tool/result', seq: 3, time: 1757742307000, data: { turn: 1, step: 1, message: { id: 'dsh-t', role: 'user', source: { kind: 'tool', callId: 'dsh-call' }, content: [{ type: 'tool-result', toolCallId: 'dsh-call', content: [{ type: 'text', text: 'DSH 42 passed' }], isError: false }] } }, surfaceOp: 'append', sourceEventSeqs: [2] },
+  ]
+  const compressFrame = (body) => zstdCompressSync(Buffer.from(body), { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } })
+  const dshFile = join(dshDir, 'session.v3.jsonl.zstd')
+  await writeFile(dshFile, Buffer.concat([compressFrame(line(dshHeader)), compressFrame(dshEvents.map(line).join(''))]))
+  const dshSnapshot = snapshotFixture({ width: 160 })
+  dshSnapshot.panes[0].agent = ''
+  dshSnapshot.panes[0].label = 'DeepSeek Harness'
+  await writeFile(snapshotPath, JSON.stringify(dshSnapshot))
+  await shell.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
+  await shell.goto(`${base}/h/${host.id}`)
+  const dshSwitch = shell.getByRole('switch', { name: '对话视图' }).first()
+  await expect(dshSwitch).toBeVisible()
+  await expect(shell.locator('.xterm-rows').filter({ hasText: TERMINAL_MARKER })).toHaveCount(2)
+  const beforeDshOpen = await streams()
+  assert.ok(beforeDshOpen.spawns > onTerminal.spawns, 'reloading the Shell page did not reopen the terminal streams')
+  await dshSwitch.click()
+  const dshChat = shell.getByRole('region', { name: '对话视图' }).first()
+  await expect(dshChat.getByRole('button', { name: '读取 DSH 会话记录', exact: true })).toBeVisible()
+  await expect(dshChat).not.toContainText('这是普通 Shell')
+  await dshChat.getByRole('button', { name: '读取 DSH 会话记录', exact: true }).click()
+  await expect(dshChat.getByRole('heading', { name: '选择 DSH 会话记录' })).toBeVisible()
+  await expect(dshChat.locator('.chat-candidate')).toHaveCount(1)
+  await expect(dshChat.locator('.chat-message')).toHaveCount(0)
+  await dshChat.locator('.chat-candidate').click()
+  await expect(dshChat).toContainText('DSH 合成问题：运行测试')
+  await expect(dshChat).toContainText('DSH 合成回答：正在运行。')
+  await expect(dshChat).not.toContainText('DSH-PRIVATE-REASONING')
+  await expect(dshChat.locator('.chat-message-user')).toHaveCount(1)
+  // 标题行标出当前读取源，并给出恢复默认读取源的入口。
+  await expect(dshChat.locator('.chat-head-source', { hasText: 'DSH' })).toBeVisible()
+  await expect(dshChat.getByRole('button', { name: '恢复默认读取源' })).toBeVisible()
+  // DSH 的工具调用与结果同样收进工作组的一行里；展开后推理过程仍然不出现。
+  await dshChat.getByRole('button', { name: /^已工作 \d+ 秒 · 调用 1 个工具$/ }).click()
+  await expect(dshChat.locator('.chat-action[data-tool="bash"]')).toHaveCount(1)
+  await expect(dshChat).not.toContainText('DSH-PRIVATE-REASONING')
+  await screenshot(shell, '18-shell-dsh')
+  // 「默认源」停止按 DSH 读取，回到可以再次显式选择 DSH 的状态。
+  await dshChat.getByRole('button', { name: '恢复默认读取源' }).click()
+  await expect(dshChat.getByRole('button', { name: '读取 DSH 会话记录', exact: true })).toBeVisible()
+  await expect(dshChat.locator('.chat-message')).toHaveCount(0)
+  // 未识别的程序没有 Claude 状态栏，也就不读屏：observe 一次都不能多。
+  assert.equal(sentFrames('screen.watch'), beforeDshOpen.watches, 'the DSH chat view started a screen watch')
+  await assertNoReopen(beforeDshOpen, 'DSH source selection reopened the terminal')
+  await dshSwitch.click()
+  await expect(shell.getByRole('region', { name: '对话视图' })).toHaveCount(0)
+  await shell.waitForTimeout(500)
+  await assertNoReopen(beforeDshOpen, 'leaving DSH view reopened the terminal')
+  await shellContext.close()
+
   // 16) Herdr 集成上报了 p1 的会话（agent_session kind=id）：不点候选直接打开，标记 verified；
   //     「重选」带 manual=1 回到候选列表；证据指向候选之外的会话时退回手选。
   //     这份会话按真实 Claude 的写法一块一行：中间过程折叠，工作中插入的消息单独标出。
@@ -690,7 +855,7 @@ async function main() {
   assert.deepEqual(piElsewhere.body.messages, [])
 
   assert.deepEqual(pageErrors, [], 'the page logged uncaught errors')
-  console.log(`structured chat end-to-end passed: candidates=2 rounds=3 paging=${page1.body.messages.length}+ messages, verified binding, screenshots in ${artifacts}`)
+  console.log(`structured chat end-to-end passed: candidates=2 rounds=3 paging=${page1.body.messages.length}+ messages, Shell pane switch and narrow panes, DSH zstd source selection, verified binding, screenshots in ${artifacts}`)
 
   /** 走真实 HTTP（浏览器 cookie + CSRF 由同源请求携带）读一页结构化记录。 */
   async function transcriptAPI(targetPage, hostID) {
@@ -703,15 +868,46 @@ async function main() {
     }
   }
 
+  /** 对话视图的几何；Shell 里再带上它所在的 pane 和 pane header 里的视图开关（Web UI 没有这两个，为 null）。 */
   async function chatGeometry(targetPage) {
     return targetPage.evaluate(() => {
-      const box = document.querySelector('.chat-view')?.getBoundingClientRect()
+      const rect = (element) => {
+        const box = element?.getBoundingClientRect()
+        return box ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width, height: box.height } : null
+      }
+      const pane = document.querySelector('.terminal-pane')
       const log = document.querySelector('.chat-log')
       return {
-        chat: box ? { left: box.left, right: box.right, width: box.width } : { left: 0, right: 0, width: 0 },
+        pane: rect(pane),
+        chat: rect(document.querySelector('.chat-view')) ?? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+        toggle: rect(pane?.querySelector('.pane-view-toggle')),
         log: { scrollWidth: log?.scrollWidth ?? 0, clientWidth: log?.clientWidth ?? 0 },
       }
     })
+  }
+
+  /** 用割线法把 Shell 的第一个 pane 调到目标像素宽度（pane 宽度与视口宽度局部线性）。 */
+  async function aimPaneWidth(targetPage, target) {
+    const paneWidthAt = async (width) => {
+      await targetPage.setViewportSize({ width, height: 800 })
+      await targetPage.waitForTimeout(200)
+      return targetPage.evaluate(() => document.querySelector('.terminal-pane')?.getBoundingClientRect().width || 0)
+    }
+    let previousWidth = 1100
+    let previousPane = await paneWidthAt(previousWidth)
+    let width = 1300
+    let pane = await paneWidthAt(width)
+    for (let attempt = 0; attempt < 6 && Math.abs(pane - target) > 2; attempt++) {
+      const slope = (pane - previousPane) / (width - previousWidth)
+      if (!(Math.abs(slope) > 0.05)) break
+      const next = Math.min(Math.max(Math.round(width + (target - pane) / slope), 768), 2400)
+      if (next === width) break
+      previousWidth = width
+      previousPane = pane
+      width = next
+      pane = await paneWidthAt(width)
+    }
+    return { width, actual: pane }
   }
 }
 
