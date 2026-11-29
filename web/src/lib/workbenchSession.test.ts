@@ -103,3 +103,18 @@ describe('matchWorkbenchLocation', () => {
     expect(matchWorkbenchLocation(snapshot, { host_id: 'hst_desk', workspace_id: 'missing', tab_id: 'gone', pane_id: 'gone' })).toBeNull()
   })
 })
+
+describe('host locations when storage is blocked', () => {
+  it('does not throw from the default storage when reading localStorage throws', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('Unavailable', 'SecurityError') } })
+    try {
+      const { clearHostLocations, retainHostLocations, lastWorkbenchHost } = await import('./workbenchSession')
+      expect(() => clearHostLocations()).not.toThrow()
+      expect(() => retainHostLocations('user-1')).not.toThrow()
+      expect(() => lastWorkbenchHost()).not.toThrow()
+    } finally {
+      if (original) Object.defineProperty(window, 'localStorage', original)
+    }
+  })
+})
