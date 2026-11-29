@@ -542,7 +542,7 @@ describe('NewSessionComposer', () => {
     await screen.findByRole('radio', { name: /xcc/ })
     fireEvent.click(screen.getByRole('button', { name: '浏览' }))
     const dialog = await screen.findByRole('dialog', { name: '选择目录' })
-    expect(await within(dialog).findByText(/受控端版本较旧，列不出目录/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/受控端版本较旧，列不出目录；在远程主机执行 herdrx update 升级后即可浏览/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '选择此目录' })).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(cwdField()).toHaveValue('/srv/app')
