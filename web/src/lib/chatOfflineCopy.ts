@@ -1,13 +1,15 @@
-import { currentSessionID, onAuthEvent } from './api'
+import { currentSessionID } from './api'
+import { INTERACTION_TOOLS } from './chat/toolDescriptor'
+import { CHAT_COPY_SCHEMA, chatCopyDatabase, chatCopyKey, runChatCopies } from './chatOfflineCopyStore'
 import { normalizeStructuredChatResponse } from './structuredChat'
-import { STRUCTURED_CHAT_DEFAULT_PAGE, STRUCTURED_CHAT_INITIAL_WINDOW_BYTES, type ChatRecord, type StructuredChatState } from './structuredChatTypes'
+import { STRUCTURED_CHAT_DEFAULT_PAGE, STRUCTURED_CHAT_ELISION_PREFIX, STRUCTURED_CHAT_INITIAL_WINDOW_BYTES, type ChatBlock, type ChatRecord, type StructuredChatState } from './structuredChatTypes'
 import type { Pane } from '../types'
 
+export { CHAT_COPY_SCHEMA }
+
 // 对话的离线副本：页面重开后、首屏会话记录读回来之前，先显示上次读到的尾部。
-// 只存契约里的记录，按登录会话隔离，登出清空；由页面直接读写，不经过 Service Worker。
-const DB_NAME = 'herdrx-chat-copy'
-const STORE = 'copies'
-export const CHAT_COPY_SCHEMA = 1
+// 只存用户和助手的正文，按登录会话隔离，登出清空（auth.tsx 在应用启动时订阅）；
+// 由页面直接读写，不经过 Service Worker。
 const MAX_RECORDS = STRUCTURED_CHAT_DEFAULT_PAGE
 const MAX_BYTES = STRUCTURED_CHAT_INITIAL_WINDOW_BYTES
 const MAX_COPIES = 50
@@ -29,10 +31,6 @@ export type ChatOfflineCopy = {
 
 export type ChatCopyPane = Pick<Pane, 'pane_id' | 'agent' | 'cwd'>
 
-export function chatCopyKey(login: string, hostID: string, sessionID: string) {
-  return `${encodeURIComponent(login)}/${encodeURIComponent(hostID)}/${encodeURIComponent(sessionID)}`
-}
-
 const encoder = new TextEncoder()
 
 /** 和首屏窗口一样只留尾部；截过的话从一轮的提问开始，免得第一轮缺提问。 */
@@ -50,9 +48,43 @@ export function chatCopyTail(records: readonly ChatRecord[]): ChatRecord[] {
   return records.slice(turn < 0 ? start : turn)
 }
 
+// Claude Code 的 `!` 命令把输出写成一条用户记录。
+const SHELL_OUTPUT = /^\s*<bash-std(?:out|err)>/
+
+/**
+ * 副本只存文本：用户和助手的正文原样留下；思考、工具结果、系统提示和 `!` 命令的输出一概不存，
+ * Claude 读过的 `.env`、凭据文件不能一直留在浏览器磁盘上。工具调用只留工具名、输入清空，
+ * 工作组照样收起、折叠行照样计数；提问、计划这类要作答的工具连名字也不留，免得没有结果的
+ * 调用在副本里显示成待回答。跟在被剥掉的块后面的截断说明一并去掉。
+ */
+export function chatCopyText(records: readonly ChatRecord[]): ChatRecord[] {
+  const kept: ChatRecord[] = []
+  for (const record of records) {
+    if (record.role !== 'user' && record.role !== 'assistant') continue
+    const blocks: ChatBlock[] = []
+    let afterText = false
+    for (const block of record.blocks) {
+      let next: ChatBlock | undefined
+      if (block.type === 'text') {
+        const keep = block.text.startsWith(STRUCTURED_CHAT_ELISION_PREFIX) ? afterText : !SHELL_OUTPUT.test(block.text)
+        if (keep) next = { type: 'text', text: block.text }
+      } else if (block.type === 'tool-call' && record.role === 'assistant' && !INTERACTION_TOOLS.has(block.name)) {
+        next = { type: 'tool-call', call_id: '', name: block.name, input: undefined }
+      }
+      if (next) blocks.push(next)
+      afterText = next?.type === 'text'
+    }
+    if (!blocks.length) continue
+    const copy: ChatRecord = record.at ? { id: record.id, role: record.role, at: record.at, blocks } : { id: record.id, role: record.role, blocks }
+    if (record.queued) copy.queued = true
+    kept.push(copy)
+  }
+  return kept
+}
+
 const COPY_TEXT_FIELDS = ['login', 'host', 'sessionID', 'paneID', 'agent', 'cwd', 'savedAt'] as const
 
-/** 版本或形状不对就当作没有副本：契约改了也不会把旧数据交给渲染。 */
+/** 版本或形状不对就当作没有副本：契约改了也不会把旧数据交给渲染；读出来的也按只存文本的规则再过一遍。 */
 export function parseChatCopy(value: unknown): ChatOfflineCopy | undefined {
   if (!value || typeof value !== 'object') return undefined
   const raw = value as Record<string, unknown>
@@ -60,8 +92,10 @@ export function parseChatCopy(value: unknown): ChatOfflineCopy | undefined {
   if (!COPY_TEXT_FIELDS.every((field) => typeof raw[field] === 'string')) return undefined
   const records = normalizeStructuredChatResponse({ supported: true, messages: raw.records }).messages
   if (records.length !== raw.records.length) return undefined
+  const kept = chatCopyText(records)
+  if (!kept.length) return undefined
   const text = raw as Record<(typeof COPY_TEXT_FIELDS)[number], string>
-  return { schema: CHAT_COPY_SCHEMA, login: text.login, host: text.host, sessionID: text.sessionID, paneID: text.paneID, agent: text.agent, cwd: text.cwd, savedAt: text.savedAt, records }
+  return { schema: CHAT_COPY_SCHEMA, login: text.login, host: text.host, sessionID: text.sessionID, paneID: text.paneID, agent: text.agent, cwd: text.cwd, savedAt: text.savedAt, records: kept }
 }
 
 export type ChatCopyDecision = 'show' | 'hide' | 'discard'
@@ -90,85 +124,14 @@ export function chatCopiesToEvict<T>(keysOldestFirst: readonly T[], limit = MAX_
   return keysOldestFirst.slice(0, Math.max(0, keysOldestFirst.length - limit))
 }
 
-/** 不属于这个登录会话的键；login 为空时是全部。 */
-export function chatCopyKeysOutside<T>(keys: readonly T[], login: string): T[] {
-  const prefix = `${encodeURIComponent(login)}/`
-  return login ? keys.filter((key) => !String(key).startsWith(prefix)) : keys.slice()
-}
-
-let opening: Promise<IDBDatabase | undefined> | undefined
-let warned = false
-let listening = false
-
-function warnOnce() {
-  if (warned) return
-  warned = true
-  console.warn('无法读写对话的离线副本；重新打开页面时要等会话记录读回来才能看到对话。')
-}
-
-function database() {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(undefined)
-  opening ??= new Promise<IDBDatabase | undefined>((resolve) => {
-    const fail = () => { warnOnce(); resolve(undefined) }
-    try {
-      const request = indexedDB.open(DB_NAME, 1)
-      request.onupgradeneeded = () => {
-        const store = request.result.createObjectStore(STORE)
-        store.createIndex('pane', ['login', 'host', 'paneID'])
-        store.createIndex('savedAt', 'savedAt')
-      }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = fail
-      request.onblocked = fail
-    } catch {
-      fail()
-    }
-  })
-  return opening
-}
-
-function run(db: IDBDatabase, work: (store: IDBObjectStore) => void) {
-  return new Promise<boolean>((resolve) => {
-    try {
-      const transaction = db.transaction(STORE, 'readwrite')
-      transaction.oncomplete = () => resolve(true)
-      transaction.onabort = () => { warnOnce(); resolve(false) }
-      work(transaction.objectStore(STORE))
-    } catch {
-      warnOnce()
-      resolve(false)
-    }
-  })
-}
-
-async function retainChatCopies(login: string) {
-  const db = await database()
-  if (!db) return
-  await run(db, (store) => {
-    if (!login) { store.clear(); return }
-    const keys = store.getAllKeys()
-    keys.onsuccess = () => { for (const key of chatCopyKeysOutside(keys.result, login)) store.delete(key) }
-  })
-}
-
-function ensureAuthListener() {
-  if (listening) return
-  listening = true
-  onAuthEvent((event) => { void retainChatCopies(event.kind === 'expired' ? '' : event.sessionID) })
-  // 订阅之前已经发生过的登录切换也要清：库里只留当前登录会话的副本。
-  const login = currentSessionID()
-  if (login) void retainChatCopies(login)
-}
-
 /** 这个 pane 上次保存的副本，取最新的一份；版本或形状不对的顺手删掉。 */
 export async function readChatCopy(hostID: string, paneID: string): Promise<ChatOfflineCopy | undefined> {
-  ensureAuthListener()
   const login = currentSessionID()
   if (!login) return undefined
-  const db = await database()
+  const db = await chatCopyDatabase()
   if (!db || currentSessionID() !== login) return undefined
   let newest: ChatOfflineCopy | undefined
-  const ok = await run(db, (store) => {
+  const ok = await runChatCopies(db, (store) => {
     const cursor = store.index('pane').openCursor(IDBKeyRange.only([login, hostID, paneID]))
     cursor.onsuccess = () => {
       const current = cursor.result
@@ -190,14 +153,14 @@ export async function writeChatCopy({ login, hostID, pane, sessionID, records }:
   sessionID: string
   records: readonly ChatRecord[]
 }) {
-  ensureAuthListener()
   if (!login || !sessionID) return
-  const db = await database()
+  const db = await chatCopyDatabase()
   if (!db || currentSessionID() !== login) return
-  const tail = chatCopyTail(records)
-  if (!tail.length) return
-  const copy: ChatOfflineCopy = { schema: CHAT_COPY_SCHEMA, login, host: hostID, sessionID, paneID: pane.pane_id, agent: pane.agent ?? '', cwd: pane.cwd ?? '', savedAt: new Date().toISOString(), records: tail }
-  await run(db, (store) => {
+  // 先按首屏窗口截尾、再剥离，副本和实时首屏覆盖同一段记录。
+  const kept = chatCopyText(chatCopyTail(records))
+  if (!kept.length) return
+  const copy: ChatOfflineCopy = { schema: CHAT_COPY_SCHEMA, login, host: hostID, sessionID, paneID: pane.pane_id, agent: pane.agent ?? '', cwd: pane.cwd ?? '', savedAt: new Date().toISOString(), records: kept }
+  await runChatCopies(db, (store) => {
     store.put(copy, chatCopyKey(login, hostID, sessionID))
     const keys = store.index('savedAt').getAllKeys()
     keys.onsuccess = () => { for (const key of chatCopiesToEvict(keys.result)) store.delete(key) }
