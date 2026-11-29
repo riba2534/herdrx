@@ -3801,9 +3801,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-## github.com/klauspost/compress@v1.19.1/LICENSE
+## github.com/klauspost/compress@v1.20.2/LICENSE
 
-- github.com/klauspost/compress@v1.19.1/LICENSE
+- github.com/klauspost/compress@v1.20.2/LICENSE
 
 ````text
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -4112,9 +4112,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-## github.com/klauspost/compress@v1.19.1/internal/snapref/LICENSE
+## github.com/klauspost/compress@v1.20.2/internal/snapref/LICENSE
 
-- github.com/klauspost/compress@v1.19.1/internal/snapref/LICENSE
+- github.com/klauspost/compress@v1.20.2/internal/snapref/LICENSE
 
 ````text
 Copyright (c) 2011 The Snappy-Go Authors. All rights reserved.
@@ -4146,9 +4146,9 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-## github.com/klauspost/compress@v1.19.1/zstd/internal/xxhash/LICENSE.txt
+## github.com/klauspost/compress@v1.20.2/zstd/internal/xxhash/LICENSE.txt
 
-- github.com/klauspost/compress@v1.19.1/zstd/internal/xxhash/LICENSE.txt
+- github.com/klauspost/compress@v1.20.2/zstd/internal/xxhash/LICENSE.txt
 
 ````text
 Copyright (c) 2016 Caleb Spare

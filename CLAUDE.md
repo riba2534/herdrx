@@ -74,7 +74,7 @@ herdrx 是 Herdr 的多用户 Web 客户端，为 Agent 而生：在电脑和手
 
 ## 开发与验证
 
-工具链：Go `go.mod` 声明的版本（当前 1.27.3）、Node.js 26.4.0、pnpm 11.25.0。前端版本以 `web/package.json` 和锁文件为准。
+工具链：Go `go.mod` 声明的版本（当前 1.27.4）、Node.js 26.4.0、pnpm 11.25.0。前端版本以 `web/package.json` 和锁文件为准。
 
 ```bash
 pnpm --dir web install --frozen-lockfile
