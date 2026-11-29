@@ -36,3 +36,21 @@ describe('api.launchers', () => {
     }
   })
 })
+
+describe('api.paneSkills', () => {
+  it('sends the CSRF header, since listing skills lists directories on the remote host', async () => {
+    const fetchMock = vi.fn(async (path: string) => new Response(JSON.stringify(path === '/api/me'
+      ? { user: { id: 'u' }, csrf_token: 'csrf-skills', session_id: 'skills-session' }
+      : { skills: [] }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await api.me()
+      await api.paneSkills('host one', 'w1:p2', 'token')
+      const [path, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+      expect(path).toBe('/api/hosts/host%20one/panes/w1%3Ap2/skills?session=token')
+      expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-skills')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
