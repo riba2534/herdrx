@@ -1,13 +1,14 @@
 // 对话视图的文件预览：宽屏是对话右侧的面板，对话照常能看能发；手机上和放不下两栏时铺满对话视图，
 // 返回手势、Esc 和关闭按钮都能关。只读；内容只在这里的 state 里，不进离线副本。
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { api, APIError } from '../../lib/api'
 import { basename } from '../../lib/chat/toolDescriptor'
 import { resolveFileRef, suffixCandidates, type FileRef } from '../../lib/fileRefs'
 import { createClientID } from '../../lib/workbench'
 import type { FileContent } from '../../types'
+import { Form } from '../Form'
 import { opener } from '../Modal'
 import { Button } from '../ui'
 import { Segmented, type SegmentedOption } from '../workbench-ui/Segmented'
@@ -139,8 +140,8 @@ function FilePreviewBody({ hostID, fileRef, cwd, knownPaths, onClose }: { hostID
   const retry = load.phase === 'error' ? load.retry : result !== undefined && retryable(result)
   const slash = shown.lastIndexOf('/')
 
-  const jumpTo = (event: FormEvent) => {
-    event.preventDefault()
+  // Form 已经拦下提交，这里只读行号。
+  const jumpTo = () => {
     const match = LINE_INPUT.exec(jump.trim())
     if (match) setMark({ start: Number(match[1]), end: Math.max(Number(match[1]), Number(match[2] ?? match[1])) })
   }
@@ -177,9 +178,9 @@ function FilePreviewBody({ hostID, fileRef, cwd, knownPaths, onClose }: { hostID
       {found && <div className="chat-file-preview-meta">
         <span>{found.truncated ? `只显示前 1 MiB，共 ${formatSize(found.size)}` : formatSize(found.size)}</span>
         {markdown && <Segmented label="显示方式" className="console-segmented" value={current} options={VIEWS} onChange={setView}/>}
-        {current === 'source' && <form className="chat-file-preview-jump" onSubmit={jumpTo}>
+        {current === 'source' && <Form className="chat-file-preview-jump" onSubmit={jumpTo}>
           <input value={jump} onChange={(event) => setJump(event.target.value)} inputMode="numeric" enterKeyHint="go" autoComplete="off" aria-label="跳到行" placeholder="跳到行"/>
-        </form>}
+        </Form>}
       </div>}
     </div>
     {path !== origin && <p className="chat-file-preview-note" role="note">按会话目录 {cwd} 找不到 {fileRef.path}，打开的是对话里读写过的同名文件。</p>}

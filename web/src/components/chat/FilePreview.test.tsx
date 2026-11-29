@@ -62,9 +62,12 @@ describe('FilePreview', () => {
     expect(within(panel).getByRole('radio', { name: '源码' })).toHaveAttribute('aria-checked', 'true')
     expect(marked()).toEqual([12, 13, 14, 15, 16, 17, 18, 19, 20])
     const jump = within(panel).getByRole('textbox', { name: '跳到行' })
+    const form = jump.closest('form')!
+    // 走自绘校验的 Form：不弹浏览器的校验气泡，提交不刷新页面。
+    expect(form.noValidate).toBe(true)
     const go = (value: string) => {
       fireEvent.change(jump, { target: { value } })
-      fireEvent.submit(jump.closest('form')!)
+      expect(fireEvent.submit(form)).toBe(false)
     }
     go('30-32')
     expect(marked()).toEqual([30, 31, 32])
