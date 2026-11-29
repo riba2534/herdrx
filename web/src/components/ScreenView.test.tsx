@@ -42,14 +42,16 @@ describe('ScreenView', () => {
     expect(screen.getByText(/画面 · 实时/)).toBeInTheDocument()
   })
 
-  it('stops watching when the host disconnects', () => {
+  it('stops watching when hidden behind another pane on a phone and when the host disconnects', () => {
     const { client, watches } = fakeClient()
-    const view = render(<ScreenView client={client} pane={pane} theme={theme} compact/>)
+    const view = render(<ScreenView client={client} pane={pane} theme={theme} compact active/>)
     expect(watches).toHaveLength(1)
-    view.rerender(<ScreenView client={client} pane={pane} theme={theme} compact connected={false}/>)
+    view.rerender(<ScreenView client={client} pane={pane} theme={theme} compact active={false}/>)
     expect(watches[0].stopped).toBe(true)
+    view.rerender(<ScreenView client={client} pane={pane} theme={theme} compact active connected={false}/>)
+    expect(watches).toHaveLength(1)
     expect(screen.getByText(/主机未连接，画面暂停刷新/)).toBeInTheDocument()
-    view.rerender(<ScreenView client={client} pane={pane} theme={theme} compact connected/>)
+    view.rerender(<ScreenView client={client} pane={pane} theme={theme} compact active connected/>)
     expect(watches).toHaveLength(2)
   })
 
@@ -62,9 +64,10 @@ describe('ScreenView', () => {
     expect(watches[0].stopped).toBe(true)
   })
 
-  it('reports read failures and toggles wrapping', () => {
+  it('reports read failures, toggles wrapping and returns to the terminal', () => {
     const { client, watches } = fakeClient()
-    render(<ScreenView client={client} pane={pane} theme={theme}/>)
+    const onSwitchToTerminal = vi.fn()
+    render(<ScreenView client={client} pane={pane} theme={theme} onSwitchToTerminal={onSwitchToTerminal}/>)
     act(() => watches[0].onError({ code: 'pane_unavailable', message: '这个 Pane 已不存在，请切换到其他终端' }))
     expect(screen.getByText('读不到画面：这个 Pane 已不存在，请切换到其他终端')).toBeInTheDocument()
     const wrap = screen.getByRole('button', { name: '自动折行' })
@@ -72,14 +75,17 @@ describe('ScreenView', () => {
     fireEvent.click(wrap)
     expect(wrap).toHaveAttribute('aria-pressed', 'false')
     expect(localStorage.getItem('herdrx.screen-wrap')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: '显示终端' }))
+    expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
   })
 
   it('leaves the header to the workbench and puts its tools into the given slot', () => {
     const { client } = fakeClient()
     const slot = document.body.appendChild(document.createElement('span'))
-    const view = render(<ScreenView client={client} pane={pane} theme={theme} toolsTarget={slot}/>)
+    const view = render(<ScreenView client={client} pane={pane} theme={theme} onSwitchToTerminal={vi.fn()} toolsTarget={slot}/>)
     const wrap = within(slot).getByRole('button', { name: '自动折行' })
     expect(within(screen.getByRole('region', { name: '画面视图' })).queryByRole('button', { name: '自动折行' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '显示终端' })).not.toBeInTheDocument()
     fireEvent.click(wrap)
     expect(wrap).toHaveAttribute('aria-pressed', 'false')
     // 标题栏还没挂上时两边都不画。

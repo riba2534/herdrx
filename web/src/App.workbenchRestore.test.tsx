@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { api } from './lib/api'
 import { navigate } from './lib/navigation'
+import { WORKBENCH_MODE_STORAGE_KEY, writeWorkbenchMode } from './lib/workbenchMode'
 import { markWorkbenchVisit, resetWorkbenchSessionCache } from './lib/workbenchSession'
 
 vi.mock('./auth', () => ({ useAuth: () => ({ user: { id: 'user', role: 'admin' }, sessionID: 'login', loading: false, bootstrapRequired: false, error: '' }) }))
@@ -14,6 +15,7 @@ vi.mock('./lib/api', () => ({
 }))
 vi.mock('./pages/HostsPage', () => ({ HostsPage: () => <main>主机列表测试</main> }))
 vi.mock('./pages/WorkbenchPage', () => ({ WorkbenchPage: () => <main>工作台测试</main> }))
+vi.mock('./pages/TaskListPage', () => ({ TaskListPage: () => <main>任务列表测试</main> }))
 vi.mock('./pages/AuthPage', () => ({ AuthPage: () => null }))
 vi.mock('./pages/PairPage', () => ({ PairPage: () => null }))
 
@@ -24,7 +26,7 @@ beforeEach(() => {
   vi.mocked(api.workbenchSession).mockResolvedValue({ session: { host_id: 'host', workspace_id: 'w2', device_id: 'other-phone', client_class: 'mobile' } })
   vi.mocked(api.hosts).mockResolvedValue({ hosts: [{ id: 'host' }] as never })
 })
-afterEach(() => { vi.clearAllMocks(); window.history.replaceState({}, '', '/') })
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); writeWorkbenchMode('ui'); window.history.replaceState({}, '', '/') })
 
 describe('root workbench restore navigation', () => {
   it('keeps an explicit return to the host list when another device wrote last', async () => {
@@ -52,5 +54,26 @@ describe('root workbench restore navigation', () => {
     await screen.findByText('主机列表测试')
     expect(window.location.pathname).toBe('/')
     expect(api.workbenchSession).toHaveBeenCalledOnce()
+  })
+
+  describe('on a phone', () => {
+    beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} })))
+
+    it('opens the task list in the Web UI mode', async () => {
+      writeWorkbenchMode('ui')
+      window.history.replaceState({}, '', '/')
+      render(<App/>)
+      await screen.findByText('任务列表测试')
+      expect(window.location.pathname).toBe('/agents')
+    })
+
+    it('keeps the host list and the last workbench in the Shell mode', async () => {
+      writeWorkbenchMode('shell')
+      expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+      window.history.replaceState({}, '', '/')
+      render(<App/>)
+      await screen.findByText('工作台测试')
+      await waitFor(() => expect(window.location.pathname).toBe('/h/host'))
+    })
   })
 })

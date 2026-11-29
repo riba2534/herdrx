@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type WheelEvent } from 'react'
-import { Clock3, MessageSquare, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Clock3, MessageSquare, RefreshCw, SquareTerminal, TriangleAlert } from 'lucide-react'
 import { ChatMediaComposer } from './media/ChatMediaComposer'
 import { VoiceInput } from './media/VoiceInput'
-import { Button } from './ui'
+import { Button, StatusDot } from './ui'
 import type { ContextMenuItem } from './ContextMenu'
 import { api, currentSessionID } from '../lib/api'
 import { CHAT_COPY_WRITE_DELAY_MS, decideChatCopy, readChatCopy, writeChatCopy, type ChatOfflineCopy } from '../lib/chatOfflineCopy'
@@ -23,6 +23,7 @@ import { ChatChips } from './chat/ChatChips'
 import { FilePreview, useFilePreview } from './chat/FilePreview'
 import { FileRefContext } from './chat/FileRefContext'
 import { ConsoleControls } from './console/ConsoleControls'
+import { agentStatusLabel, sessionTitle } from '../lib/labels'
 import type { WorkbenchClient } from '../lib/workbench'
 import type { HibernationState, Pane } from '../types'
 import './ChatView.css'
@@ -30,12 +31,26 @@ import './ChatView.css'
 export type ChatViewProps = {
   hostID: string
   pane: Pane
+  title?: string
   client: WorkbenchClient
   compact: boolean
   connected: boolean
-  /** 在原处打开这个 pane 的终端。 */
+  /**
+   * `pane`（默认）：Shell 模式里覆盖在 pane 上的对话视图，宽度跟随 pane。
+   * `console`：Web UI 模式的对话控制台，正文列居中、限宽。
+   * 两种变体里的 Claude pane 都有运行状态栏和交互卡片。
+   */
+  variant?: 'pane' | 'console'
+  /** pane 变体里是「切回终端视图」；console 变体里是在原处打开这个 pane 的终端。 */
   onSwitchToTerminal: () => void
-  /** 由工作台画标题栏，会话记录的操作（重选、默认源、刷新）作为菜单项交给它。 */
+  /**
+   * 终端视图的整页拖放入口（`inject=true`，会把路径打进终端）。对话视图**不再使用**它：
+   * 图片一律走 `stageImage`（`inject=false`，只落盘、返回远端路径，由发送时合成）。
+   * 保留该 prop 只为调用方无需区分视图模式。
+   */
+  onPasteImages?: (files: File[]) => void
+  onFocus?: () => void
+  /** console 变体：由工作台画标题栏，会话记录的操作（重选、默认源、刷新）作为菜单项交给它。 */
   renderHeader?: (items: ContextMenuItem[]) => ReactNode
   /** pane 的休眠状态；变了就重新对一次对话里的休眠分隔线。 */
   hibernation?: HibernationState
@@ -67,7 +82,7 @@ const PREVIEW_COVER_WIDTH = 700
  * 语音输入只把**用户自己**的最终转写追加进草稿，没有自动发送，语音模型的回答只在这里
  * 单独展示，绝不写草稿或终端。
  */
-export function ChatView({ hostID, pane, client, compact, connected, onSwitchToTerminal, renderHeader, hibernation, hibernationMode, readOnly }: ChatViewProps) {
+export function ChatView({ hostID, pane, title, client, compact, connected, variant = 'pane', onSwitchToTerminal, onFocus, renderHeader, hibernation, hibernationMode, readOnly }: ChatViewProps) {
   const paneID = pane.pane_id
   const session = useMemo(() => new StructuredChatSession({ hostID, paneID }), [hostID, paneID])
   const snapshot: StructuredChatSnapshot = useSyncExternalStore(session.subscribe, session.getSnapshot)
@@ -82,6 +97,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   const touchYRef = useRef<number | null>(null)
   const arrivals = useRef(new ArrivalTracker()).current
   const unreadSessionRef = useRef<string | undefined>(undefined)
+  const consoleVariant = variant === 'console'
   // 交互卡片展开时顶替输入框：草稿在草稿存储里、图片在媒体层里都保留，语音输入随之停止。
   const [cardActive, setCardActive] = useState(false)
   // 上次保存的离线副本；discarded 之后这次挂载不再显示，读得慢的副本也不会再冒出来。
@@ -308,6 +324,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
     return () => { mutations.disconnect(); observer.disconnect() }
   }, [syncLatest])
 
+  const name = title || sessionTitle(pane)
   const bound = state.session !== undefined
   // 读取失败时数据层保留了已读到的记录，照常显示，错误只占一行；显示副本时同样。
   const staleTurns = Boolean(error) && ((bound && state.messages.length > 0) || Boolean(shownCopy))
@@ -321,7 +338,10 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   const dshOffer = (
     <Button className="button-secondary chat-dsh-source" aria-label="读取 DSH 会话记录" data-tooltip="按 DSH 的会话目录（默认 ~/.dsh/sessions）读取记录；只用于读取，不改变终端里运行的程序，也不改变输入目标" onClick={() => session.setReadSource('dsh')}>读取 DSH 会话记录</Button>
   )
-  const openTerminal = useMemo(() => ({ label: '打开终端', onOpen: () => switchRef.current() }), [])
+  const terminalLabel = consoleVariant ? '打开终端' : '显示终端'
+  const terminalHint = consoleVariant ? '在这里打开终端（任务不中断）' : '切换回终端视图（终端不中断）'
+  const fallbackLabel = consoleVariant ? '打开终端' : '切回终端'
+  const openTerminal = useMemo(() => ({ label: fallbackLabel, onOpen: () => switchRef.current() }), [fallbackLabel])
   // 排队条接手输入框空着时的 Ctrl/Cmd+Enter：有排队、没被锁住时由它把已排队的消息立即发出去。
   const sendQueuedRef = useRef<(() => void) | null>(null)
   const sendQueued = useCallback(() => sendQueuedRef.current?.(), [])
@@ -340,14 +360,31 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
   // 手机上、或放不下对话加预览栏时，预览铺满对话视图，盖住的标题栏和对话不能再聚焦。
   const coverPreview = compact || narrow
   const modalPreview = coverPreview && preview.target !== null
-  return <section ref={viewRef} className="chat-view" data-variant="console" role="region" aria-label="对话视图">
-    {renderHeader && <div className="chat-head" inert={readOnly || modalPreview}>{renderHeader(headerItems())}</div>}
+  return <section ref={viewRef} className="chat-view" data-variant={variant} role="region" aria-label="对话视图" onPointerDown={onFocus}>
+    <div className="chat-head" inert={readOnly || modalPreview}>
+      {consoleVariant && renderHeader ? renderHeader(headerItems())
+        // Shell 的 pane 变体自己画一行标题：pane 里没有会话标题栏可以挂这些操作。
+        : <header className="chat-head-bar">
+          <span className="chat-head-title">
+            <StatusDot status={status}/><strong>{name}</strong><small>{agentStatusLabel(status)}</small>
+          </span>
+          <span className="chat-head-actions">
+            {dshSelected && <span className="chat-head-source" data-tooltip="当前读取源：DSH 会话记录（只读，不改变终端里的程序）">DSH</span>}
+            {verified && <span className="chat-head-source chat-head-verified" data-tooltip="Herdr 的 Agent 集成上报了这个终端正在写的会话，已自动打开；可点「重选」改看其它会话">已确认</span>}
+            {bound && <span className="chat-head-session" data-tooltip="当前读取的会话记录"><code>{shortSessionID(state.sessionID || '')}</code>{state.agent && <small>{state.agent}</small>}</span>}
+            {bound && <Button className="tool-button chat-reselect" aria-label="重新选择会话记录" data-tooltip="回到候选列表，重新选择读取哪一个会话记录" onClick={() => session.reselect()}>重选</Button>}
+            {dshSelected && <Button className="tool-button chat-source-reset" aria-label="恢复默认读取源" data-tooltip="停止按 DSH 读取，改回按当前 Agent 写下的记录读取（会清空当前选择）" onClick={() => session.clearReadSource()}>默认源</Button>}
+            <Button className="tool-button" aria-label="刷新会话记录" data-tooltip="立即重新读取会话记录" onClick={() => session.refresh()}><RefreshCw size={14}/></Button>
+            <Button className="tool-button" aria-label={terminalLabel} data-tooltip={terminalHint} onClick={onSwitchToTerminal}><SquareTerminal size={14}/></Button>
+          </span>
+        </header>}
+    </div>
     <div className="chat-body">
       <div className="chat-main" inert={modalPreview}>
         {shownCopy && <p className="chat-copy-note" role="note">离线副本 · 保存于 {formatChatTime(shownCopy.savedAt)} · 只读，读到最新记录后自动替换</p>}
-        {!bound && !pending && !shownCopy && <p className="chat-notice" role="note">
+        {(!consoleVariant || (!bound && !pending)) && !shownCopy && <p className="chat-notice" role="note">
           <MessageSquare size={13} aria-hidden="true"/>
-          <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
+          <span>这里的回答来自 Agent 写下的会话记录；输入会发送到<strong>当前终端</strong>（不会新建或恢复会话）。{dshSelected ? '当前按你选择的 DSH 读取源读取，只用于查看，不改变终端里运行的程序。' : ''}{verified ? '会话由 Herdr 上报自动匹配，只用于读取。' : pending ? '会话由 Herdr 上报，写下第一条记录后自动打开。' : bound ? '所选会话只用于读取，输入不会写入它。' : '请选择此终端的会话记录后再查看逐轮对话。'}</span>
         </p>}
 
         <FileRefContext.Provider value={fileRefs}>
@@ -371,12 +408,12 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
                   <span className="chat-state-actions">
                     {canOfferDsh && dshOffer}
                     <Button className="button-secondary" onClick={() => session.refresh()}>重试</Button>
-                    <Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button>
+                    <Button className="button-secondary" onClick={onSwitchToTerminal}>{fallbackLabel}</Button>
                   </span>
                 </div>}
                 {error && !staleTurns && <div className="chat-state chat-state-error" role="alert" aria-label="读取会话记录失败">
                   <TriangleAlert size={22} aria-hidden="true"/><strong>读取会话记录失败</strong><span>{error}</span>
-                  <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
+                  <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>{fallbackLabel}</Button></span>
                 </div>}
                 {!error && state.reason === 'session_unavailable' && <div className="chat-state" role="alert">
                   <TriangleAlert size={22} aria-hidden="true"/><strong>该会话记录已失效</strong><span>{reasonText('session_unavailable', pane.agent)}</span>
@@ -427,7 +464,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
 
         {staleTurns && <div className="chat-read-error" role="alert" aria-label="读取会话记录失败">
           <span>读取最新记录失败（{error}），上面是{shownCopy ? '离线副本' : '已读到的内容'}，会自动重试。</span>
-          <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>打开终端</Button></span>
+          <span className="chat-state-actions"><Button className="button-secondary" onClick={() => session.refresh()}>重试</Button><Button className="button-secondary" onClick={onSwitchToTerminal}>{fallbackLabel}</Button></span>
         </div>}
         {!connected && <p className="chat-disconnected" role="alert">主机未连接，已暂停读取会话记录，也不能发送；重新连接后会自动继续。</p>}
         {voiceReply !== '' && <div className="voice-assistant-note" role="note">

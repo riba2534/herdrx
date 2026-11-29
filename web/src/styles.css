@@ -155,7 +155,39 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .host-tab-active { color: var(--text); background: var(--accent-soft); box-shadow: inset 0 -2px var(--accent); }
 .workbench .host-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hostbar > .tool-button, .hostbar-home, .hostbar .connection { flex-shrink: 0; }
+.tabbar-summary { flex: 0 1 auto; max-width: 40%; align-self: center; padding: 0 10px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-sidebar { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) 28px; border-right: 1px solid var(--border); background: var(--panel); overflow: hidden; }
+.sidebar-section { min-height: 0; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); }
+.workbench-sidebar > .sidebar-section:first-of-type { max-height: 46dvh; }
+.sidebar-section-title { flex: 0 0 28px; padding: 0 8px 0 12px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; font-weight: 500; }
+.sidebar-section-title button { width: 24px; height: 24px; border: 0; background: transparent; color: var(--muted); border-radius: 3px; padding: 4px; display: grid; place-items: center; }
+.sidebar-section-title button:hover { background: var(--panel-strong); color: var(--text); }
+.sidebar-list { min-height: 0; overflow: auto; padding: 0 4px 8px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.sidebar-row { width: 100%; min-height: 40px; display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: center; gap: 6px; border: 0; border-radius: 3px; padding: 4px 6px; background: transparent; text-align: left; color: var(--text); }
+.sidebar-row:hover { background: var(--panel-strong); }
+.sidebar-row-active { background: var(--accent-soft) !important; }
+.agent-row { min-height: 32px; grid-template-columns: 16px minmax(0, 1fr) auto; }
+.agent-meta { min-width: 0; display: grid; }
+.agent-state { white-space: nowrap; min-width: 3em; text-align: right; align-self: start; padding-top: 2px; font-size: 11px; color: var(--muted); }
+.sidebar-row strong, .sidebar-row small { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.sidebar-row strong { font-size: 12px; font-weight: 500; }
+.sidebar-row small { color: var(--muted); font-size: 11px; margin-top: 1px; }
+.workspace-group { min-width: 0; }
+.workspace-item { width: 100%; min-width: 0; display: flex; align-items: stretch; gap: 2px; }
+.workspace-item-child { padding-left: 12px; }
+.workspace-group-toggle { flex: 0 0 var(--workspace-gutter, 16px); width: var(--workspace-gutter, 16px); min-height: 0; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.workspace-group-toggle:hover { background: var(--panel-strong); color: var(--text); }
+.workspace-group-spacer { flex: 0 0 var(--workspace-gutter, 16px); }
+.workspace-row { min-height: 28px; display: flex; gap: 4px; flex: 1; min-width: 0; }
+.workspace-row strong { min-width: 0; flex: 1; }
+.workspace-copy { min-width: 0; flex: 1; display: grid; }
+.workspace-branch { color: var(--muted); }
+.workspace-row .status-dot, .workspace-number, .workspace-count { flex-shrink: 0; }
+.sidebar-section-title .workspace-create { width: auto; padding: 0 7px; display: flex; gap: 3px; color: var(--text); background: var(--panel-strong); }
+.workspace-create:disabled { opacity: .5; cursor: wait; }
+.workspace-number { min-width: 14px; color: var(--muted); font-size: 11px; }
+.workspace-count { margin-left: auto; padding: 0 3px; }
+.sidebar-empty { padding: 4px 8px; color: var(--muted); font-size: 11px; }
 .sidebar-footer { padding: 0 8px 0 12px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
 .sidebar-footer-actions { display: flex; align-items: center; gap: 2px; }
 .sidebar-footer button { min-height: 24px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); display: flex; align-items: center; gap: 5px; font-size: 11px; }
@@ -184,6 +216,21 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .composer-status-delivered { color: var(--idle); }
 .composer-status-failed, .composer-status-unknown { color: var(--blocked); }
 .terminal-pane-composer .xterm-helper-textarea { pointer-events: none; }
+.tabbar { min-width: 0; display: flex; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--panel); }
+.tabs-scroller { min-width: 0; flex: 1; position: relative; display: flex; }
+.tabs-scroller::before, .tabs-scroller::after { content: ''; position: absolute; top: 0; bottom: 0; width: 20px; pointer-events: none; z-index: 1; opacity: 0; }
+.tabs-overflow-left::before { left: 0; opacity: 1; background: linear-gradient(to right, var(--panel), transparent); }
+.tabs-overflow-right::after { right: 0; opacity: 1; background: linear-gradient(to left, var(--panel), transparent); }
+.tabs { min-width: 0; flex: 1; display: flex; align-items: end; overflow: auto hidden; scrollbar-width: none; }
+.tab { flex: 0 0 auto; min-width: 76px; max-width: 220px; height: 100%; display: flex; align-items: center; border-right: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 12px; }
+.tab-active { background: var(--terminal); color: var(--text); box-shadow: inset 0 1px var(--accent); }
+.tab-select { min-width: 0; height: 100%; flex: 1; padding: 0 4px 0 10px; display: flex; align-items: center; gap: 6px; border: 0; background: transparent; color: inherit; }
+.tab-number { color: var(--muted); }
+.tab-select > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab-close { width: 24px; height: 24px; flex: 0 0 24px; margin-right: 2px; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--muted); }
+.tab-close:hover { background: var(--panel-strong); color: var(--text); }
+.tab-add { flex: 0 0 32px; height: 100%; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.tab-add:hover { background: var(--panel-strong); color: var(--text); }
 .workbench-sidebar-closed { grid-template-columns: 0 minmax(0, 1fr); }
 .workbench-sidebar-closed .workbench-sidebar { visibility: hidden; }
 .connection { flex: 0 0 auto; padding: 0 4px 0 10px; display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: var(--muted); font-size: 11px; }
@@ -192,12 +239,27 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .connection-connecting > span:first-child { background: var(--working); }
 .connection-degraded > span:first-child { background: #e08a3c; }
 .connection-offline > span:first-child { background: var(--blocked); }
+.terminal-surface { min-height: 0; position: relative; margin: 0; overflow: hidden; background: var(--terminal); }
+.split-resize-handle { position: absolute; z-index: 8; padding: 0; border: 0; background: transparent; touch-action: none; }
+.split-resize-handle-right { cursor: col-resize; transform: translateX(-50%); }
+.split-resize-handle-down { cursor: row-resize; transform: translateY(-50%); }
+.split-resize-handle-active { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+@media (pointer: coarse) { .split-resize-handle { display: none; } }
+.pane-position { position: absolute; padding: 0; }
 .terminal-pane { width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; display: flex; flex-direction: column; container: terminal-pane / inline-size; overflow: hidden; background: var(--terminal); border: 0; border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 .terminal-pane-active { border-color: var(--accent); }
 .terminal-pane-active .terminal-titlebar { background: var(--surface-raised); }
+.terminal-pane-active .pane-header { background: var(--surface-raised); }
+/* Shell 分屏的紧凑 header 在布局流里：名称可截断、可隐藏；视图开关 flex:0 0 auto，永远不被名称盖住。 */
+.pane-header { flex: 0 0 auto; min-width: 0; min-height: var(--pane-bar-height); padding: 0 4px 0 6px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--border); font-size: 11px; line-height: 1; }
+.pane-header-name { flex: 0 1 auto; min-width: 0; margin-right: auto; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; opacity: .85; color: var(--text); }
+.pane-header-name > span:not(.status-dot) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-header-tools { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; }
+/* 对话覆盖层只覆盖 header 下面的 body；header 在终端和对话视图都可见。 */
 .pane-body { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
 .terminal-titlebar { position: absolute; z-index: 7; top: 0; left: 0; right: 0; height: var(--pane-bar-height); min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 0 8px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--border); font-size: 11px; line-height: 1; }
 .terminal-titlebar[hidden] { display: none; }
+.pane-controls-toggle { flex: 0 0 auto; width: 28px; height: 24px; opacity: 0; background: var(--panel); border: 1px solid var(--border); }
 /* 画面角标：说明远端网格与尺寸控制状态，点开是本地显示与任务尺寸工具。放在右上角，避开 Agent 底部输入行。 */
 .pane-display { position: absolute; z-index: 6; top: 6px; bottom: 6px; right: 6px; max-width: calc(100% - 12px); display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
 .pane-display > * { pointer-events: auto; }
@@ -224,6 +286,11 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .pane-display-font .tool-button { width: 44px; }
 .pane-display-font output { min-width: 60px; text-align: center; font-variant-numeric: tabular-nums; }
 .pane-display-section > .button { width: 100%; min-height: 36px; justify-content: center; }
+.pane-display-chat { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft); color: var(--text); text-align: left; }
+.pane-display-chat > span { min-width: 0; display: grid; gap: 2px; }
+.pane-display-chat small { color: var(--muted); font-size: 11px; }
+.terminal-pane:hover .pane-controls-toggle, .pane-controls-toggle:focus-visible { opacity: 1; }
+.terminal-pane-tools-open .pane-controls-toggle { opacity: 1; }
 .terminal-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
 .terminal-title > span:not(.status-dot) { flex: 0 1 auto; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 500; }
 .terminal-title small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
@@ -268,6 +335,8 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .connection-banner { position: absolute; z-index: 8; top: 8px; left: 8px; right: 8px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 12px; }
 .connection-banner > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .connection-banner .button { min-height: 28px; }
+.terminal-loading { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; color: #aac0ce; font: 12px monospace; }
+.terminal-loading i { width: 8px; height: 8px; background: #f4d300; border-radius: 50%; animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 .mode-bar { position: absolute; z-index: 20; left: 8px; right: 8px; bottom: 8px; min-height: 34px; padding: 6px 10px; display: flex; align-items: center; gap: 14px; border: 1px solid #6a8fa5; border-radius: 6px; background: #173448; color: #d7e4ec; box-shadow: 0 8px 30px rgba(0,0,0,.3); font: 10px monospace; }
 .mode-bar strong { color: #f4d300; }
@@ -309,7 +378,8 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench .connection-overlay { background: var(--panel); color: var(--text); }
 .workbench .connection-overlay-offline { background: color-mix(in srgb, var(--panel) 58%, transparent); }
 .workbench .connection-overlay h2 { color: var(--text); }
-.workbench .connection-overlay p { color: var(--muted); }
+.workbench .connection-overlay p, .workbench .terminal-loading { color: var(--muted); }
+.workbench .terminal-loading i { background: var(--accent); }
 .workbench .mode-bar { border-color: var(--border); background: var(--surface-raised); color: var(--text); border-radius: 4px; font-size: 11px; }
 .workbench .mode-bar strong { color: var(--accent); }
 .workbench .context-menu { background: var(--surface-raised); border-color: var(--border); border-radius: 5px; box-shadow: 0 6px 24px #10131866; }
@@ -361,6 +431,28 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .hostbar .connection { padding: 0; margin: 0; }
   .workbench-sidebar { display: none; }
   .workbench-main { height: 100%; display: flex; flex-direction: column; }
+  .tabbar { display: none; }
+  .mobile-topbar { grid-column: 1 / -1; min-width: 0; display: flex; align-items: center; padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); background: var(--panel); border-bottom: 1px solid var(--border); }
+  .mobile-topbar > .tool-button { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 0; }
+  .mobile-topbar > .tool-button[aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+  .mobile-topbar > .agent-overview-link { flex: 0 0 44px; height: 44px; justify-content: center; padding: 0; border-radius: 0; }
+  .mobile-topbar > .agent-overview-link .agent-overview-count { top: 3px; right: 1px; }
+  .mobile-location { min-width: 0; height: 44px; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 6px; border: 0; color: var(--text); background: transparent; text-align: left; }
+  .mobile-location > svg { flex: 0 0 18px; }
+  .mobile-location > span { min-width: 0; display: grid; gap: 2px; }
+  .mobile-location strong, .mobile-location small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mobile-location strong { font-size: 13px; font-weight: 600; }
+  .mobile-location small { color: var(--muted); font-size: 12px; }
+  .mobile-menu-wrap { position: relative; flex: 0 0 18px; display: grid; place-items: center; }
+  .mobile-menu-blocked::after { content: ''; position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--ui-waiting); }
+  .mobile-topbar > .connection { padding: 0 8px; }
+  .mobile-topbar > .connection > span:last-child { display: none; }
+  .mobile-pane-chips { grid-column: 1 / -1; height: 44px; min-width: 0; display: flex; align-items: stretch; gap: 4px; padding: 0 6px; overflow-x: auto; overflow-y: hidden; background: var(--panel); border-bottom: 1px solid var(--border); scrollbar-width: none; }
+  .mobile-pane-chip { flex: 0 0 auto; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; background: transparent; color: var(--muted); white-space: nowrap; }
+  .mobile-pane-chip-active { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+  .workbench-compact:has(.mobile-pane-chips) { grid-template-rows: var(--hostbar-height) 44px minmax(0, 1fr); }
+  .terminal-surface { flex: 1; margin: 0; border-radius: 0; box-shadow: none; }
+  .pane-position { position: absolute; inset: 0; padding: 0; }
   .terminal-pane { border-width: 0; }
   .terminal-titlebar { padding-left: 9px; }
   .terminal-title small { display: none; }
@@ -383,7 +475,13 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 
 @media (pointer: coarse) and (min-width: 768px) {
   .workbench { --hostbar-height: 44px; --tabbar-height: 44px; --pane-bar-height: 44px; }
-  .workbench .tool-button { min-width: 44px; min-height: 44px; }
+  .workspace-row, .agent-row, .workspace-group-toggle { min-height: 44px; }
+  /* Declared on the gutter elements so it beats the inherited density value. */
+  .workspace-group-toggle, .workspace-group-spacer { --workspace-gutter: 44px; }
+  .tab-close, .tab-add, .workbench .tool-button { min-width: 44px; min-height: 44px; }
+  .tab-close { flex-basis: 44px; }
+  .sidebar-section-title { min-height: 44px; }
+  .sidebar-section-title button { width: 44px; height: 44px; }
   .workbench-sidebar { grid-template-rows: auto minmax(0, 1fr) 44px; }
   .sidebar-footer button, .workbench .context-menu-item { min-height: 44px; }
   .hostbar-home { min-height: 44px; }
@@ -458,6 +556,8 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .history-navigation { position: absolute; z-index: 4; right: 8px; bottom: 8px; display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
 .pane-menu-button { display: none; }
 .terminal-pane-passthrough .pane-menu-button { display: inline-flex; }
+.pane-menu-standalone { width: 28px; height: 24px; opacity: 0; background: var(--panel); border: 1px solid var(--border); }
+.terminal-pane:hover .pane-menu-standalone, .pane-menu-standalone:focus-visible { opacity: 1; }
 .workbench .modal-backdrop { height: var(--workbench-height, 100dvh); bottom: auto; padding-top: max(16px, env(safe-area-inset-top)); padding-right: max(16px, env(safe-area-inset-right)); padding-left: max(16px, env(safe-area-inset-left)); }
 .workbench .modal { max-height: calc(var(--workbench-height, 100dvh) - 32px); }
 .workbench .settings-modal { scroll-padding-block: 16px; }
@@ -468,9 +568,13 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 .workbench-compact .pane-menu-button { display: inline-flex; }
 .workbench-compact .hostbar { padding-left: max(4px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); }
 .workbench-compact .keybar { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+.workbench-compact .pane-header { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(4px, env(safe-area-inset-right)); }
 /* Margin, not padding: a scroll container paints overflowing text into its padding, which would put terminal text under a landscape notch. */
 .workbench-compact .terminal-viewport { margin-left: env(safe-area-inset-left); margin-right: env(safe-area-inset-right); }
 .workbench-compact .pane-display { right: calc(2px + env(safe-area-inset-right)); }
+/* 手机顶栏的视图开关只留滑块，宽度让给工作区名；整块仍是 44 px 的触控目标。 */
+.mobile-topbar > .mobile-view-toggle { flex: 0 0 auto; padding: 0 6px; border-radius: 0; }
+.mobile-topbar > .mobile-view-toggle .pane-view-toggle-label { display: none; }
 /* 软键盘盖住 Home 指示条时，底部安全区留白只会挤掉终端行数。 */
 .workbench-keyboard .workbench-dock, .workbench-keyboard .chat-compose { padding-bottom: 0; }
 .workbench-compact .history-navigation .tool-button { min-height: 44px; min-width: 60px; }
@@ -499,6 +603,14 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
   .terminal-titlebar { height: auto; min-height: var(--pane-bar-height); }
   .terminal-tools { flex: 1; flex-shrink: 1; flex-wrap: wrap; min-width: 0; justify-content: flex-end; }
 }
+/* 名称先让位：更窄的分屏隐藏 Agent 名称，视图开关始终留在 header 里。 */
+@container terminal-pane (max-width: 480px) {
+  .pane-header-name { display: none; }
+}
+/* 极窄分屏：只收起开关两侧的文字，滑块仍在，开关本身不会被裁掉。 */
+@container terminal-pane (max-width: 220px) {
+  .pane-view-toggle-label { display: none; }
+}
 @container terminal-pane (max-width: 280px) {
   .display-toolbar { display: none; }
 }
@@ -522,11 +634,23 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "
 html[data-appearance-scope="workbench"] .workbench { position: fixed; top: var(--workbench-offset-top, 0px); left: 0; right: 0; }
 html[data-appearance-scope="workbench"] .workbench button,
 html[data-appearance-scope="workbench"] .keybar,
+html[data-appearance-scope="workbench"] .mobile-topbar,
 html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; }
 .terminal-viewport.terminal-selecting { touch-action: auto; }
 .terminal-viewport.terminal-selecting,
 .terminal-viewport.terminal-selecting .xterm,
 .terminal-viewport.terminal-selecting .xterm-rows { user-select: text; -webkit-user-select: text; }
+.workbench-short .mobile-topbar { min-height: 32px; height: 32px; overflow: hidden; }
+.workbench-short .mobile-topbar > .tool-button,
+.workbench-short .mobile-topbar > .button {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+.workbench-short .mobile-location { height: 32px; min-height: 32px; flex: 1; width: auto; min-width: 0; }
+.workbench-short .mobile-location small { display: none; }
 .workbench-short .composer.composer-compact { padding-block: 0; gap: 2px; }
 .workbench-short .composer.composer-compact .composer-input,
 .workbench-short .composer.composer-compact .composer-mode-trigger,
@@ -539,6 +663,10 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .workbench-short .chat-compose .composer.composer-compact .composer-send { min-height: 36px; height: 36px; max-height: 36px; }
 .workbench-short .chat-compose .composer.composer-compact .composer-input { padding-block: 6px; overflow: hidden; }
 .workbench-short .chat-notice { display: none; }
+@media (pointer: coarse) {
+  .pane-controls-toggle { opacity: 1; }
+}
+
 .terminal-pending { position: absolute; z-index: 5; top: 8px; left: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--muted); font-size: 12px; }
 .switcher-feedback { position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--ui-danger); background: var(--ui-danger-bg); color: var(--ui-danger); }
 .switcher-feedback > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -554,7 +682,15 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .ui-modal.switcher .switcher-group button small { font-size: 11px; }
 .ui-modal.switcher .switcher-group button[aria-current=true], .ui-modal.switcher .switcher-group button[aria-pressed=true] { background: var(--ui-selected); }
 
+/* 对话视图：同一 pane 内的覆盖层，只覆盖 header 下面的 body。xterm 保持挂载并继续 ack，只是被盖住。 */
+.terminal-pane-chat .terminal-viewport { visibility: hidden; pointer-events: none; }
+
 .chat-view { position: absolute; z-index: 5; inset: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--panel); color: var(--text); container: chat-view / inline-size; }
+.chat-head-bar { flex: 0 0 auto; min-width: 0; min-height: var(--pane-bar-height); padding: 0 6px 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--border); }
+.chat-head-title { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.chat-head-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.chat-head-title small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+.chat-head-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .chat-notice { flex: 0 0 auto; margin: 0; padding: 6px 10px; display: flex; align-items: flex-start; gap: 6px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.5; }
 .chat-notice > svg { flex: 0 0 auto; margin-top: 2px; }
 .chat-notice > span { min-width: 0; overflow-wrap: anywhere; }
@@ -576,8 +712,13 @@ html[data-appearance-scope="workbench"] .composer { touch-action: manipulation; 
 .chat-compose .composer-input { min-height: 46px; }
 .chat-compose .composer-chat { grid-template-areas: 'input send' 'meta meta'; }
 @container chat-view (max-width: 420px) {
+  .chat-head-bar { padding-left: 8px; }
+  .chat-head-title small { display: none; }
   .chat-log { padding: 8px; }
   .chat-message-user { max-width: 92%; }
+}
+@container chat-view (max-width: 320px) {
+  .chat-head-actions .tool-button { padding: 0 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-view * { animation: none !important; transition: none !important; }

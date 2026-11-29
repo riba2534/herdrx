@@ -87,7 +87,9 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
       {directInput ? <SquareTerminal size={18} aria-hidden="true"/> : <Keyboard size={18} aria-hidden="true"/>}
       <ChevronUp size={10} aria-hidden="true"/>
     </button>
-    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown}>
+    {/* 按下菜单项时不挪焦点：WebKit 点按钮不给按钮焦点，焦点从菜单项掉到 body 会触发上面的 onBlur，
+        菜单在 click 之前就关掉了。外部点击照旧由 pointerdown 监听关闭。 */}
+    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown} onMouseDown={(event) => event.preventDefault()}>
       <button type="button" role="menuitemradio" aria-checked={!directInput} onClick={() => { setOpen(false); onLocalInput() }}>
         <Keyboard size={18} aria-hidden="true"/><span>本地输入<small>编辑后整段发送</small></span>
       </button>
@@ -98,11 +100,13 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
   </div>
 }
 
-export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued, working = false }: {
+export function Composer({ hostID, paneID, visible, directInput, localOnly = false, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued, working = false }: {
   hostID: string
   paneID: string
   visible: boolean
   directInput: boolean
+  /** 画面视图没有可聚焦的终端：只保留本地输入，隐藏「直接输入终端」。 */
+  localOnly?: boolean
   compact?: boolean
   /** `chat` 复用同一套草稿与发送事务，但按对话习惯让 Enter 直接发送。 */
   variant?: 'dock' | 'chat'
@@ -268,8 +272,8 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
   const dialogCard = refusedDialog !== undefined && !primaryCard && <div className="composer-dialog-card">
     <DialogCard key={`${hostID}\n${paneID}`} hostID={hostID} paneID={paneID} initial={refusedDialog} onClose={() => setRefusedDialog(undefined)}/>
   </div>
-  return <>{dialogCard}<div className={`composer${compact ? ' composer-compact' : ''}${chat ? ' composer-chat' : ''}`} role="region" aria-label={chat ? '对话输入' : '本地输入'}>
-    {compact && !chat && <InputModeMenu key={`${hostID}:${paneID}`} directInput={directInput} onDirectInput={onDirectInput} onLocalInput={selectLocalInput}/>}
+  return <>{dialogCard}<div className={`composer${compact ? ' composer-compact' : ''}${chat ? ' composer-chat' : ''}${localOnly ? ' composer-local-only' : ''}`} role="region" aria-label={chat ? '对话输入' : '本地输入'}>
+    {compact && !chat && !localOnly && <InputModeMenu key={`${hostID}:${paneID}`} directInput={directInput} onDirectInput={onDirectInput} onLocalInput={selectLocalInput}/>}
     {skill.popup}
     {mediaHost?.tray && <div className="composer-media">{mediaHost.tray}</div>}
     <textarea
@@ -295,7 +299,7 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
       <Button className="button-primary composer-send" disabled={sendDisabled || (empty && !mediaHost?.canSend()) || sendingHere || !paneID} pending={sendingHere} onClick={() => sendNow()}>发送</Button>
     </div>
     {(!compact || current.status !== 'idle') && <div className="composer-meta">
-      {!compact && !chat && <div className="composer-modes">
+      {!compact && !chat && !localOnly && <div className="composer-modes">
         <button type="button" className={directInput ? '' : 'composer-mode-active'} aria-pressed={!directInput} onClick={selectLocalInput}>本地输入</button>
         <button type="button" className={directInput ? 'composer-mode-active' : ''} aria-pressed={directInput} onClick={onDirectInput}>直接输入终端</button>
       </div>}

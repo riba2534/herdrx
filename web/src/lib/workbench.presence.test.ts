@@ -26,24 +26,17 @@ beforeEach(() => {
 })
 afterEach(() => { client.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('says in hello how long ago the page was last used', () => {
+// 休眠只由用户显式触发：页面不报告有没有人在用，服务端也不据此判断。
+it('says nothing in hello about when the page was last used', () => {
   vi.advanceTimersByTime(3000)
   socket.onopen?.()
-  expect(socket.messages('hello')[0].idle_ms).toBe(3000)
+  expect(socket.messages('hello')[0]).not.toHaveProperty('idle_ms')
 })
 
-it('reports the idle time with every presence ping', () => {
-  socket.onopen?.()
-  vi.advanceTimersByTime(10_000)
-  expect(socket.messages('presence').map((m) => m.idle_ms)).toEqual([5000, 10_000])
-})
-
-it('reports at once when someone comes back after an idle spell', () => {
+it('keeps the presence ping a bare heartbeat, whatever the user does', () => {
   socket.onopen?.()
   vi.advanceTimersByTime(7000)
   use()
-  expect(socket.messages('presence').map((m) => m.idle_ms)).toEqual([5000, 0])
-  vi.advanceTimersByTime(1000)
-  use()
-  expect(socket.messages('presence')).toHaveLength(2)
+  vi.advanceTimersByTime(3000)
+  expect(socket.messages('presence')).toEqual([{ t: 'presence' }, { t: 'presence' }])
 })

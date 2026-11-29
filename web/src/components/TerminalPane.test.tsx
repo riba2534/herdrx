@@ -353,18 +353,23 @@ describe('TerminalPane paste interception', () => {
     expect(terminalHarness.last?.options.disableStdin).toBe(true)
     expect(input).not.toHaveBeenCalled()
   })
-  it('lets a tap on the terminal take the keyboard from the local box', async () => {
+  it('lets a tap on the terminal take the keyboard from the local box, except over the chat view', async () => {
     const client = new WorkbenchClient('hst_test')
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
     const onDirectInput = vi.fn()
     const props = { client, pane: mockPane, connectionEpoch: 1, active: true, onFocus: () => {}, theme: {}, enhancedContrast: false, directInput: false, onDirectInput }
-    render(<TerminalPane {...props}/>)
+    const { rerender } = render(<TerminalPane {...props} viewMode="terminal"/>)
     await waitFor(() => expect(frames).toHaveBeenCalled())
     const helper = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
     act(() => helper.focus())
     expect(onDirectInput).toHaveBeenCalledTimes(1)
     expect(helper).toHaveFocus()
+    act(() => helper.blur())
+    rerender(<TerminalPane {...props} viewMode="chat" onViewModeChange={() => {}}/>)
+    act(() => helper.focus())
+    expect(onDirectInput).toHaveBeenCalledTimes(1)
+    expect(helper).not.toHaveFocus()
   })
   it('focuses the connected terminal again when direct input is explicitly selected in the same mode', async () => {
     const client = new WorkbenchClient('hst_test')
@@ -840,7 +845,7 @@ describe('TerminalPane paste interception', () => {
     expect(screen.getByRole('button', { name: '释放尺寸控制' })).toBeVisible()
   })
 
-  it('keeps a visible desktop pane controlled across focus changes', async () => {
+  it('keeps a visible desktop pane controlled across focus changes and releases on chat', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(680)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360)
     const client = new WorkbenchClient('hst_test')
@@ -854,6 +859,11 @@ describe('TerminalPane paste interception', () => {
     sizing.release.mockClear()
     rerender(<TerminalPane {...props} active={false}/>)
     expect(sizing.release).not.toHaveBeenCalled()
+    rerender(<TerminalPane {...props}/>)
+    expect(sizing.acquire).toHaveBeenCalledTimes(1)
+    sizing.release.mockClear()
+    rerender(<TerminalPane {...props} viewMode="chat"/>)
+    expect(sizing.release).toHaveBeenCalledWith(7)
     rerender(<TerminalPane {...props}/>)
     expect(sizing.acquire).toHaveBeenCalledTimes(1)
     expect(open).toHaveBeenCalledTimes(1)
@@ -1277,6 +1287,29 @@ describe('TerminalPane header and crop badge', () => {
     expect(screen.getByText('Claude 前端').closest('.terminal-titlebar')).not.toBeNull()
     expect(document.querySelector('.terminal-pane > .pane-body > .terminal-viewport')).not.toBeNull()
     tools.remove()
+    expect(document.querySelector('.pane-header')).toBeNull()
+  })
+
+  it('draws its own compact header with the name and view switch in a Shell split', () => {
+    const client = new WorkbenchClient('hst_test')
+    vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    render(<TerminalPane client={client} pane={{ ...mockPane, label: 'Claude 前端', agent_status: 'working' }} connectionEpoch={1} active onFocus={() => {}} onViewModeChange={() => {}} theme={{}} enhancedContrast={false}/>)
+    const header = document.querySelector('.pane-header') as HTMLElement
+    expect(header).not.toBeNull()
+    const chip = header.querySelector('.pane-header-name')
+    expect(chip).toHaveTextContent('Claude 前端')
+    expect(chip?.querySelector('.status-working')).toBeTruthy()
+    expect(chip?.closest('.terminal-titlebar')).toBeNull()
+    expect(chip).toBeVisible()
+    // Agent 名称是独立信息，不是开关标签：开关有独立的 role/label。
+    const toggle = within(header).getByRole('switch')
+    expect(toggle).not.toHaveTextContent('Claude 前端')
+    expect(chip?.contains(toggle)).toBe(false)
+    expect(within(header).getByRole('button', { name: '终端工具' })).toBeInTheDocument()
+    // header 与 body 都在布局流里，终端画面与对话覆盖层都只属于 body。
+    expect(document.querySelector('.pane-body')).not.toBeNull()
+    expect(document.querySelector('.pane-body > .terminal-viewport')).not.toBeNull()
+    expect(document.querySelector('.pane-header .terminal-viewport')).toBeNull()
   })
 
   it('shows a crop badge in fixed mode when the remote grid is larger than the viewport', async () => {
@@ -1350,7 +1383,8 @@ describe('TerminalPane header and crop badge', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 80 })
     rerender(<TerminalPane {...props} layoutVersion={1}/>)
     expect(await screen.findByRole('button', { name: '显示与尺寸：80×40 · 已裁切' })).toBeInTheDocument()
-    // The phone layout has no pane header: the session header above carries the terminal tools.
+    // The phone layout has no pane header: the view switch lives in the top bar.
+    expect(document.querySelector('.pane-header')).toBeNull()
     expect(screen.queryByRole('button', { name: '终端工具' })).toBeNull()
   })
 
@@ -1363,6 +1397,136 @@ describe('TerminalPane header and crop badge', () => {
     render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active onFocus={() => {}} theme={{}} enhancedContrast={false} toolsTarget={document.body} display={{ fontSize: 14, zoom: 100, mode: 'fixed' }} sourceCols={80} sourceRows={40} layoutVersion={0}/>)
     await chooseWindowSize()
     expect(screen.queryByRole('button', { name: /已裁切/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('TerminalPane chat view', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('keeps xterm mounted, the stream open and acks flowing while a pane is in the chat view', async () => {
+    const client = new WorkbenchClient('hst_test')
+    const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    const close = vi.spyOn(client, 'closeTerminal').mockImplementation(() => {})
+    const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    const acknowledge = vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
+    const call = vi.spyOn(client, 'call').mockResolvedValue({ read: { text: '真实终端文本' } })
+    const props = { client, hostID: 'hst_test', pane: mockPane, connectionEpoch: 1, active: true, connected: true, onFocus: () => {}, onViewModeChange: () => {}, theme: {}, enhancedContrast: false }
+    const { rerender } = render(<TerminalPane {...props} viewMode="terminal"/>)
+    await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
+    const instances = terminalHarness.instances
+    const disposals = terminalHarness.disposals
+    act(() => frames.mock.calls[0][1]({ streamID: 7, seq: 1n, full: true, cols: 80, rows: 24, ansi: new TextEncoder().encode('live') }))
+
+    // 对话视图的记录只来自 owner 认证的结构化端点；这里给一份真实的逐轮 Q/A（含工具折叠）。
+    // 终端屏幕文本（pane.read）**不再**是对话数据源，这是本用例要锁住的行为。
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const body = url.includes('session=')
+        ? {
+          supported: true, agent: 'claude', session_id: 'aaaa1111bbbb', binding: 'selected', next_cursor: 'cur-1',
+          messages: [
+            { id: 'u1', role: 'user', blocks: [{ type: 'text', text: '把 header 高度改成 44' }] },
+            { id: 'a1', role: 'assistant', blocks: [{ type: 'tool-call', call_id: 'call-1', name: 'Edit', input: { file_path: 'ChatView.css' } }] },
+            { id: 't1', role: 'tool', blocks: [{ type: 'tool-result', call_id: 'call-1', output: 'updated', is_error: false }] },
+            { id: 'a2', role: 'assistant', blocks: [{ type: 'text', text: '已改成 44 并补了测试。' }] },
+          ],
+        }
+        : { supported: true, agent: 'claude', candidates: [{ id: 'cand-1', agent: 'claude', session_id: 'aaaa1111bbbb', updated_at: '2026-09-13T04:00:00Z' }], messages: [] }
+      return new Response(JSON.stringify(body), { status: 200 })
+    }))
+
+    rerender(<TerminalPane {...props} viewMode="chat"/>)
+    expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
+    // 覆盖层只盖住 header 下面的 body：header 在对话视图依然可见，开关仍可操作。
+    const header = document.querySelector('.pane-header') as HTMLElement
+    const chatRegion = screen.getByRole('region', { name: '对话视图' })
+    fireEvent.click(await within(chatRegion).findByRole('button', { name: /aaaa1111/ }))
+    expect(await within(chatRegion).findByText('把 header 高度改成 44')).toBeInTheDocument()
+    expect(within(chatRegion).getByText('已改成 44 并补了测试。')).toBeInTheDocument()
+    // 已完成的一轮把中间过程收成一行；展开后工具调用与它的结果在同一行里，
+    // 且工具结果不会被当成用户问题。
+    expect(within(chatRegion).queryByText('ChatView.css')).toBeNull()
+    fireEvent.click(within(chatRegion).getByRole('button', { name: '工作过程 · 编辑 1 个文件' }))
+    fireEvent.click(within(chatRegion).getByRole('button', { name: /编辑 ChatView.css/ }))
+    expect(within(chatRegion).getByText('updated')).toBeInTheDocument()
+    expect(chatRegion.querySelectorAll('.chat-message-user')).toHaveLength(1)
+    // 旧行为（用 pane.read 的终端文本冒充对话）必须不存在：Chat 视图一次都没读过终端。
+    expect(call.mock.calls.filter(([method]) => method === 'pane.read')).toHaveLength(0)
+    expect(chatRegion).not.toHaveTextContent('真实终端文本')
+    expect(header).toBeVisible()
+    expect(header.contains(chatRegion)).toBe(false)
+    expect(chatRegion.closest('.pane-body')).not.toBeNull()
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+    // 切换只改变显示层：xterm 实例、终端流和输入通道都不重建。
+    expect(terminalHarness.instances).toBe(instances)
+    expect(terminalHarness.disposals).toBe(disposals)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(close).not.toHaveBeenCalled()
+    expect(terminalHarness.last?.options.disableStdin).toBe(true)
+
+    act(() => frames.mock.calls[0][1]({ streamID: 7, seq: 2n, full: false, cols: 80, rows: 24, ansi: new TextEncoder().encode('more') }))
+    expect(acknowledge).toHaveBeenCalledWith(7, 2n)
+
+    rerender(<TerminalPane {...props} viewMode="terminal"/>)
+    expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
+    expect(terminalHarness.instances).toBe(instances)
+    expect(terminalHarness.disposals).toBe(disposals)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(terminalHarness.last?.options.disableStdin).toBe(false)
+  })
+
+  it('exposes one role=switch toggle in the pane header and switches without reopening the stream', async () => {
+    const client = new WorkbenchClient('hst_test')
+    const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    vi.spyOn(client, 'call').mockResolvedValue({ read: { text: '' } })
+    const onViewModeChange = vi.fn()
+    render(<TerminalPane client={client} hostID="hst_test" pane={mockPane} connectionEpoch={1} active connected onFocus={() => {}} onViewModeChange={onViewModeChange} theme={{}} enhancedContrast={false} viewMode="terminal"/>)
+    // 只有一个主开关，且它不在“终端工具”抽屉里。
+    const switches = screen.getAllByRole('switch')
+    expect(switches).toHaveLength(1)
+    const toggle = switches[0]
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle.closest('.pane-header')).not.toBeNull()
+    // 明确显示当前模式的两端文字，而不是两个按钮构成的分段控件。
+    expect(toggle).toHaveTextContent('Terminal')
+    expect(toggle).toHaveTextContent('Chat')
+    expect(within(toggle).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('group', { name: '终端视图切换' })).not.toBeInTheDocument()
+    // 工具入口仍然保留：抽屉里不再放第二个视图开关。
+    fireEvent.click(screen.getByRole('button', { name: '终端工具' }))
+    const drawer = document.querySelector('.terminal-titlebar') as HTMLElement
+    expect(drawer).toBeVisible()
+    expect(drawer.querySelectorAll('[role="switch"]')).toHaveLength(0)
+    expect(drawer.querySelector('.pane-view-toggle')).toBeNull()
+    fireEvent.click(toggle)
+    expect(onViewModeChange).toHaveBeenCalledWith('chat')
+    // 切换会收起工具抽屉，但不会重开终端流。
+    expect(drawer).not.toBeVisible()
+    expect(open).toHaveBeenCalledTimes(1)
+  })
+
+  it('freezes the terminal grid while the chat view covers the body and refits when the terminal returns', async () => {
+    const client = new WorkbenchClient('hst_test')
+    const open = vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
+    vi.spyOn(client, 'onTerminal').mockReturnValue(() => {})
+    vi.spyOn(client, 'call').mockResolvedValue({ read: { text: '' } })
+    const props = { client, hostID: 'hst_test', pane: mockPane, connectionEpoch: 1, active: true, connected: true, onFocus: () => {}, onViewModeChange: () => {}, theme: {}, enhancedContrast: false }
+    const { rerender } = render(<TerminalPane {...props} viewMode="terminal" sourceCols={100} sourceRows={30} layoutVersion={0}/>)
+    await waitFor(() => expect(terminalHarness.last?.cols).toBe(100))
+    expect(terminalHarness.last?.rows).toBe(30)
+
+    // 对话视图期间分屏比例变了也不能改 xterm 网格；模式不进流依赖，也不重开流。
+    rerender(<TerminalPane {...props} viewMode="chat" sourceCols={120} sourceRows={40} layoutVersion={1}/>)
+    expect(terminalHarness.last?.cols).toBe(100)
+    expect(terminalHarness.last?.rows).toBe(30)
+    expect(open).toHaveBeenCalledTimes(1)
+
+    // 切回终端时按现有 fit 补齐新尺寸。
+    rerender(<TerminalPane {...props} viewMode="terminal" sourceCols={120} sourceRows={40} layoutVersion={2}/>)
+    await waitFor(() => expect(terminalHarness.last?.cols).toBe(120))
+    expect(terminalHarness.last?.rows).toBe(40)
+    expect(open).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1783,22 +1947,26 @@ describe('TerminalPane mobile display and sizing', () => {
     expect(screen.getByRole('button', { name: /转到此窗口控制/ })).toBeEnabled()
   })
 
-  it('shows the grid on phones and changes only the local display', async () => {
+  it('shows the grid on phones, leads agent panes to the chat view and changes only the local display', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
     const client = new WorkbenchClient('hst_test')
     vi.spyOn(client, 'openTerminal').mockResolvedValue(7)
     const frames = vi.spyOn(client, 'onTerminal').mockReturnValue(() => true)
     vi.spyOn(client, 'acknowledge').mockImplementation(() => {})
+    const onViewModeChange = vi.fn()
     const onDisplayChange = vi.fn()
     const resize = vi.spyOn(client, 'resize')
-    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active compact onFocus={() => {}} onDisplayChange={onDisplayChange} theme={{}} enhancedContrast={false} display={{ fontSize: 13, zoom: 100, mode: 'auto' }} layoutVersion={0}/>)
+    render(<TerminalPane client={client} pane={mockPane} connectionEpoch={1} active compact onFocus={() => {}} onViewModeChange={onViewModeChange} onDisplayChange={onDisplayChange} theme={{}} enhancedContrast={false} display={{ fontSize: 13, zoom: 100, mode: 'auto' }} layoutVersion={0}/>)
     await waitFor(() => expect(frames).toHaveBeenCalledTimes(1))
     frameEmitter(frames)(1n, 40, 20)
     fireEvent.click(await screen.findByRole('button', { name: '显示与尺寸：40×20' }))
     const menu = screen.getByRole('dialog', { name: '显示与尺寸' })
     fireEvent.click(within(menu).getByRole('button', { name: '放大字号' }))
     expect(onDisplayChange).toHaveBeenLastCalledWith({ mode: 'fixed', fontSize: 14, zoom: 100 })
+    fireEvent.click(within(menu).getByRole('button', { name: /切换到对话视图/ }))
+    expect(onViewModeChange).toHaveBeenCalledWith('chat')
+    expect(screen.queryByRole('dialog', { name: '显示与尺寸' })).not.toBeInTheDocument()
     expect(resize).not.toHaveBeenCalled()
   })
 

@@ -53,6 +53,7 @@ const server = createServer(async (req, res) => {
     else if (path === '/api/host-folders/') body = { folders: Array.from({ length: 48 }, (_, i) => ({ id: `folder-${i}`, name: `文件夹 ${String(i).padStart(2, '0')} ${'较长的文件夹名称'.repeat(3)}`, parent_id: '', position: i })) }
     else if (path === '/api/ssh-keys/') body = { keys: [{ id: 'key', name: '开发密钥', algorithm: 'ssh-ed25519', fingerprint: 'SHA256:fixture' }] }
     else if (path === '/api/cli-release') body = { status: 'unpublished' }
+    else if (path === '/api/agents') body = { agents: [], terminals: [], hosts: removed.has(scope) ? [] : [{ host_id: host.id, host_name: host.name, status: 'ok' }], attention_count: 0 }
     else if (path === '/api/admin/settings') body = { settings: { registration: 'closed', revision: 0 } }
     else if (path === '/api/admin/users') body = { ...pager, users: [admin, member] }
     else if (path === '/api/admin/audit') body = { ...pager, events: [] }
@@ -93,6 +94,13 @@ try {
         const page = await context.newPage(), errors = [], native = []
         page.on('pageerror', error => errors.push(error.message)); page.on('dialog', dialog => { native.push(dialog.type()); void dialog.dismiss() })
         await page.goto(base)
+        // 手机按默认的 Web UI 打开根地址先到任务列表；主机页从它的「管理主机」进去，和用户点的一样。
+        if (width < 768) {
+          await expect(page.getByRole('heading', { name: '任务', level: 1 })).toBeVisible()
+          await noNativeUI(page)
+          await page.getByRole('button', { name: '管理主机', exact: true }).click()
+          await expect.poll(() => new URL(page.url()).pathname).toBe('/')
+        }
         const add = page.getByRole('button', { name: '添加主机', exact: true })
         await add.click()
         const trigger = page.getByRole('combobox', { name: '连接方式', exact: true })

@@ -1,0 +1,11 @@
+/* 「休眠空闲会话」：一行一个候选，勾选框和整行文字都是触控目标，结果写在行尾。 */
+.hibernate-idle-hint { margin: 0 0 12px; color: var(--ui-muted); font-size: 13px; line-height: 1.5; }
+.hibernate-idle-list { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 2px; max-height: min(50dvh, 420px); overflow: auto; }
+.hibernate-idle-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 4px 8px; border-radius: 6px; background: var(--ui-panel); }
+.hibernate-idle-list label { flex: 1 1 14em; min-width: 0; min-height: 36px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.hibernate-idle-text { min-width: 0; display: grid; gap: 2px; }
+.hibernate-idle-text strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 500; }
+.hibernate-idle-text small { overflow-wrap: anywhere; color: var(--ui-muted); font-size: 12px; }
+.hibernate-idle-status { flex: 0 1 auto; margin-left: auto; color: var(--ui-muted); font-size: 12px; overflow-wrap: anywhere; }
+.hibernate-idle-done .hibernate-idle-status { color: var(--ui-text); }
+.hibernate-idle-skipped .hibernate-idle-status { color: var(--ui-danger); }

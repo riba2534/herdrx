@@ -19,7 +19,7 @@ vi.mock('../../lib/api', () => ({
 }))
 // 对话视图和画面视图各有自己的测试；这里只确认控制台把哪个 pane 交给谁、带什么参数。
 vi.mock('../ChatView', () => ({
-  ChatView: (props: { pane: Pane; compact: boolean; onSwitchToTerminal: () => void; renderHeader?: (items: unknown[]) => ReactNode }) => <div role="region" aria-label="对话视图" data-compact={String(props.compact)}>
+  ChatView: (props: { pane: Pane; variant?: string; compact: boolean; onSwitchToTerminal: () => void; renderHeader?: (items: unknown[]) => ReactNode }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-compact={String(props.compact)}>
     {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
@@ -57,6 +57,7 @@ describe('ConsoleSurface', () => {
   it('shows a Claude pane as the console chat view, whose terminal switch opens its terminal', () => {
     const { onOpenTerminal } = show()
     const chat = screen.getByRole('region', { name: '对话视图' })
+    expect(chat).toHaveAttribute('data-variant', 'console')
     expect(chat).toHaveTextContent('p1')
     expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '对话里的切到终端' }))
@@ -179,18 +180,12 @@ describe('ConsoleSurface', () => {
     expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: true })
   })
 
-  it('starts waking a hibernated session as soon as its composer gets focus', async () => {
-    const { rerender } = show({ hibernation: 'hibernating' })
-    expect(screen.queryByRole('button', { name: '恢复' })).not.toBeInTheDocument()
+  it('leaves a hibernated session hibernated when its composer gets focus', async () => {
+    show({ hibernation: 'hibernated' })
+    expect(screen.getByRole('button', { name: '恢复' })).toBeInTheDocument()
     fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
-    expect(api.wake).not.toHaveBeenCalled()
-    rerender(<ConsoleSurface hostID="host" client={{} as WorkbenchClient} pane={claude} hibernation="hibernated" compact={false} connected connectionEpoch={0} loading={false} onOpenTerminal={vi.fn()} onNewSession={vi.fn()} onNewTerminal={vi.fn()} onMoved={vi.fn()}/>)
     fireEvent.focus(screen.getByRole('button', { name: '对话里的切到终端' }))
     expect(api.wake).not.toHaveBeenCalled()
-    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
-    fireEvent.focus(screen.getByRole('textbox', { name: '对话输入内容' }))
-    expect(api.wake).toHaveBeenCalledTimes(1)
-    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
   })
 
   it('offers a session whose terminal closed while hibernated only a new tab, even with no session open', async () => {

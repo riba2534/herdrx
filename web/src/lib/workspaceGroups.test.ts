@@ -4,9 +4,13 @@ import {
   branchesFromWorktreeList,
   gitWorkspaceFetchKey,
   gitWorkspaceListTargets,
+  groupWorkspaces,
+  isLinkedWorktree,
   replaceWorkspaceBranches,
+  visibleWorkspaceGroups,
   workspaceBranchText,
   workspaceGroupHasChildren,
+  workspaceGroupKey,
   workspaceRepoParent,
   worktreeListEntries,
   worktreeListWorkspaceIDs,
@@ -32,7 +36,18 @@ const exampleWorktree = {
 }
 
 describe('workspace grouping', () => {
-  it('reports a checkout that has linked worktrees', () => {
+  it('keeps old hosts without worktree metadata as a flat list', () => {
+    const workspaces = [
+      workspace({ workspace_id: 'w1', label: '~', number: 1 }),
+      workspace({ workspace_id: 'w2', label: 'herdrx', number: 2 }),
+    ]
+    expect(groupWorkspaces(workspaces)).toEqual([
+      { key: 'w1', parent: workspaces[0], children: [], collapsible: false },
+      { key: 'w2', parent: workspaces[1], children: [], collapsible: false },
+    ])
+  })
+
+  it('groups linked worktrees under the parent that shares repo_key', () => {
     const parent = workspace({ workspace_id: 'w3', label: 'astergate', number: 3, worktree: exampleWorktree })
     const child = workspace({
       workspace_id: 'w5',
@@ -41,20 +56,79 @@ describe('workspace grouping', () => {
       worktree: { ...exampleWorktree, checkout_path: '/workspace/example/.herdr/worktrees/example/feat-codex-reset', is_linked_worktree: true },
     })
     const home = workspace({ workspace_id: 'w2', label: '~', number: 2 })
-    const workspaces = [home, parent, child]
-    expect(workspaceGroupHasChildren(workspaces, parent)).toBe(true)
-    expect(workspaceGroupHasChildren(workspaces, child)).toBe(false)
-    expect(workspaceGroupHasChildren(workspaces, home)).toBe(false)
+    const other = workspace({
+      workspace_id: 'w6',
+      label: 'herdrx',
+      number: 6,
+      worktree: { repo_key: '/workspace/herdrx/.git', repo_name: 'herdrx', repo_root: '/workspace/herdrx', checkout_path: '/workspace/herdrx', is_linked_worktree: false },
+    })
+    const groups = groupWorkspaces([home, parent, child, other])
+    expect(groups.map((group) => [group.parent.label, group.children.map((item) => item.label), group.collapsible])).toEqual([
+      ['~', [], false],
+      ['astergate', ['codex-reset-cards'], true],
+      ['herdrx', [], false],
+    ])
+    expect(workspaceGroupKey(parent)).toBe(exampleWorktree.repo_key)
+    expect(workspaceGroupHasChildren([home, parent, child, other], parent)).toBe(true)
+    expect(isLinkedWorktree(child)).toBe(true)
   })
 
-  it('does not count a second non-linked workspace with the same repo_key as a child', () => {
+  it('does not infer hierarchy from display-name prefixes', () => {
+    const workspaces = [
+      workspace({ workspace_id: 'w1', label: 'astergate', number: 1 }),
+      workspace({ workspace_id: 'w2', label: 'astergate-docs', number: 2 }),
+    ]
+    expect(groupWorkspaces(workspaces).map((group) => group.parent.workspace_id)).toEqual(['w1', 'w2'])
+    expect(groupWorkspaces(workspaces).every((group) => group.children.length === 0)).toBe(true)
+  })
+
+  it('treats orphaned linked worktrees and empty repo keys as standalone rows', () => {
+    const orphan = workspace({
+      workspace_id: 'w9',
+      label: 'orphan',
+      number: 9,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
+    const emptyKey = workspace({
+      workspace_id: 'w8',
+      label: 'empty',
+      number: 8,
+      worktree: { ...exampleWorktree, repo_key: '   ', is_linked_worktree: true },
+    })
+    const groups = groupWorkspaces([orphan, emptyKey])
+    expect(groups).toHaveLength(2)
+    expect(groups.every((group) => !group.collapsible && group.children.length === 0)).toBe(true)
+    expect(groups[0].parent).toBe(orphan)
+    expect(groups[1].parent).toBe(emptyKey)
+  })
+
+  it('keeps a later parent in snapshot order and still collects earlier children', () => {
+    const child = workspace({
+      workspace_id: 'w5',
+      label: 'codex-reset-cards',
+      number: 1,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
+    const parent = workspace({ workspace_id: 'w3', label: 'astergate', number: 2, worktree: exampleWorktree })
+    expect(groupWorkspaces([child, parent])).toEqual([
+      { key: exampleWorktree.repo_key, parent, children: [child], collapsible: true },
+    ])
+  })
+
+  it('does not nest two non-linked workspaces that share a repo_key', () => {
     const first = workspace({ workspace_id: 'w1', label: 'one', number: 1, worktree: exampleWorktree })
     const second = workspace({ workspace_id: 'w2', label: 'two', number: 2, worktree: exampleWorktree })
+    const groups = groupWorkspaces([first, second])
+    expect(groups.map((group) => [group.parent.workspace_id, group.children, group.collapsible])).toEqual([
+      ['w1', [], false],
+      ['w2', [], false],
+    ])
+    // The context menu must not offer a collapse that the sidebar render would ignore.
     expect(workspaceGroupHasChildren([first, second], first)).toBe(false)
     expect(workspaceGroupHasChildren([first, second], second)).toBe(false)
   })
 
-  it('takes the source checkout as the repo parent even when another workspace shares the repo_key', () => {
+  it('nests linked worktrees under the source checkout even when another workspace shares the repo_key', () => {
     const other = workspace({
       workspace_id: 'w1',
       label: 'other',
@@ -62,7 +136,20 @@ describe('workspace grouping', () => {
       worktree: { ...exampleWorktree, checkout_path: '/workspace/example/sub' },
     })
     const source = workspace({ workspace_id: 'w2', label: 'source', number: 2, worktree: exampleWorktree })
+    const child = workspace({
+      workspace_id: 'w3',
+      label: 'child',
+      number: 3,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
     expect(workspaceRepoParent([other, source], exampleWorktree.repo_key)).toBe(source)
+    // The non-source checkout precedes the source one in snapshot order.
+    const groups = groupWorkspaces([other, source, child])
+    expect(groups.map((group) => group.parent.workspace_id)).toEqual(['w1', 'w2'])
+    expect(groups[1].children).toEqual([child])
+    expect(groups[0].children).toEqual([])
+    // Duplicate group keys would share collapse state and React identity.
+    expect(new Set(groups.map((group) => group.key)).size).toBe(groups.length)
   })
 
   it('falls back to the first non-linked workspace when no checkout reports the repo root', () => {
@@ -80,6 +167,54 @@ describe('workspace grouping', () => {
     })
     expect(workspaceRepoParent([withoutRoot, second], exampleWorktree.repo_key)).toBe(withoutRoot)
     expect(workspaceRepoParent([withoutRoot], '')).toBeUndefined()
+  })
+
+  it('keeps a collapsed group expanded while it holds the active workspace', () => {
+    const parent = workspace({ workspace_id: 'w3', label: 'astergate', number: 3, worktree: exampleWorktree })
+    const child = workspace({
+      workspace_id: 'w5',
+      label: 'codex-reset-cards',
+      number: 5,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
+    const collapsed = new Set([exampleWorktree.repo_key])
+    expect(visibleWorkspaceGroups([parent, child], collapsed).map((group) => group.collapsed)).toEqual([true])
+    // The active workspace is the linked child, so hiding it would leave the
+    // sidebar without an active row while the terminal still shows it.
+    expect(visibleWorkspaceGroups([parent, child], collapsed, 'w5').map((group) => [group.collapsed, group.children.length])).toEqual([[false, 1]])
+    // The active workspace is the parent, so collapsing stays available.
+    expect(visibleWorkspaceGroups([parent, child], collapsed, 'w3').map((group) => group.collapsed)).toEqual([true])
+    expect(visibleWorkspaceGroups([parent, child], collapsed, 'unrelated').map((group) => group.collapsed)).toEqual([true])
+  })
+
+  it('breaks cycles by assigning each leftover workspace once', () => {
+    const a = workspace({
+      workspace_id: 'wa',
+      label: 'a',
+      number: 1,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
+    const b = workspace({
+      workspace_id: 'wb',
+      label: 'b',
+      number: 2,
+      worktree: { ...exampleWorktree, repo_key: '/workspace/other/.git', is_linked_worktree: true },
+    })
+    const groups = groupWorkspaces([a, b])
+    expect(groups.map((group) => group.parent.workspace_id).sort()).toEqual(['wa', 'wb'])
+    expect(new Set(groups.flatMap((group) => [group.parent, ...group.children].map((item) => item.workspace_id))).size).toBe(2)
+  })
+
+  it('hides collapsed children without dropping the parent', () => {
+    const parent = workspace({ workspace_id: 'w3', label: 'astergate', number: 3, worktree: exampleWorktree })
+    const child = workspace({
+      workspace_id: 'w5',
+      label: 'codex-reset-cards',
+      number: 5,
+      worktree: { ...exampleWorktree, is_linked_worktree: true },
+    })
+    const visible = visibleWorkspaceGroups([parent, child], new Set([exampleWorktree.repo_key]))
+    expect(visible).toEqual([{ key: exampleWorktree.repo_key, parent, children: [], collapsible: true, collapsed: true }])
   })
 
   it('lists one worktree.list target per repo_key', () => {

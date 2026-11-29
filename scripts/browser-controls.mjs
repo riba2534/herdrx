@@ -48,6 +48,11 @@ export async function servePanePrompt(req, res, path, handler) {
   return true
 }
 
+// 工作台默认打开 Web UI 模式；测终端工作台的脚本用它在页面加载前进入 Web Shell 模式（按设备记住的那个偏好）。
+export function enterShellMode(context) {
+  return context.addInitScript(() => localStorage.setItem('herdrx.workbench-mode.v1', 'shell'))
+}
+
 // 把会话的终端原地打开的深链，和通知、「打开终端」用的是同一个地址。
 export function terminalURL(base, hostID, paneID) {
   return `${base}/h/${encodeURIComponent(hostID)}?pane=${encodeURIComponent(paneID)}&terminal=1`
