@@ -173,6 +173,17 @@ async function screenshot(page, name) {
 }
 
 // 直接读库；库还不存在时不去打开，免得建出一个没有 store 的空库。
+// CI 上的原生 WebKit 偶尔在导航时报「WebKit encountered an internal error」（见 test-pwa.mjs）：
+// 只对这一种错误重试一次，别的照样失败。
+async function reload(page) {
+  try {
+    await page.reload()
+  } catch (error) {
+    if (!/WebKit encountered an internal error/.test(String(error?.message))) throw error
+    await page.reload()
+  }
+}
+
 // 只读看库：库在这次打开时才被建出来（刚被应用删掉，或者从没建过）就中止，不在测试里造出一个空库；
 // 没有 copies 表时也算没有副本。轮询期间撞上应用删库时，open 会排在删除后面，不能当成出错。
 const storedCopies = (page) => page.evaluate(async () => {
@@ -267,7 +278,7 @@ try {
           // 刷新，首屏一直不回：先显示副本，待答提问不出卡片、不读屏。
           setTranscript('hang')
           const before = requests.length
-          await page.reload()
+          await reload(page)
           await expect(note).toBeVisible()
           await expect(chat.getByText('历史第 29 条').first()).toBeVisible()
           await expect(chat.getByText('正在读取会话记录')).toHaveCount(0)
@@ -293,7 +304,7 @@ try {
 
           // 首屏读失败：留着副本，提示上面是离线副本。
           setTranscript('drop')
-          await page.reload()
+          await reload(page)
           await expect(note).toBeVisible()
           await expect(chat.getByRole('alert', { name: '读取会话记录失败' })).toContainText('上面是离线副本', { timeout: 15_000 })
           await expect(chat.getByText('历史第 29 条').first()).toBeVisible()
@@ -302,7 +313,7 @@ try {
           // 这个 pane 现在是另一个会话：读回来之后副本不再显示。
           liveSession = OTHER_SESSION
           setTranscript('hang')
-          await page.reload()
+          await reload(page)
           await expect(note).toBeVisible()
           release()
           await expect(chat.getByText('另一个会话的回答')).toBeVisible()
@@ -454,7 +465,7 @@ try {
         await expect.poll(async () => (await storedCopies(page)).length).toBe(1)
         login = 'chat-session-2'
         setTranscript('hang')
-        await page.reload()
+        await reload(page)
         await expect(chat.getByText('正在读取会话记录')).toBeVisible()
         await expect.poll(async () => (await storedCopies(page)).length).toBe(0)
         await expect(chat.getByRole('note').filter({ hasText: '离线副本' })).toHaveCount(0)
@@ -470,7 +481,7 @@ try {
         await expect(chat.getByText('历史第 29 条').first()).toBeVisible()
         await hideAndShow(page)
         setTranscript('hang')
-        await page.reload()
+        await reload(page)
         await expect(chat.getByText('正在读取会话记录')).toBeVisible()
         await expect(chat.getByRole('note').filter({ hasText: '离线副本' })).toHaveCount(0)
         release()
