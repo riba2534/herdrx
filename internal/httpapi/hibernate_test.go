@@ -336,6 +336,12 @@ func shortenHibernationWaits(t *testing.T, wait time.Duration) {
 }
 
 // workingScreen is Claude in accept-edits mode with its spinner above the input box.
+// teammatesScreen 是带着正在跑的队友的空闲 Claude；`← 2 agents` 只是 Agent 面板入口（真实空闲会话也一直显示），不挡休眠。
+var (
+	teammatesScreen   = promptScreen("● 2", "", promptRule, "❯ ", promptRule, "  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 teammates")
+	agentsEntryScreen = promptScreen("● 2", "", promptRule, "❯ ", promptRule, "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents")
+)
+
 var workingScreen = promptScreen("● Reading the login handler", "", "✻ Wibbling… (16s · ↓ 1.3k tokens)", promptRule, "❯ ", promptRule, "  ⏵⏵ accept edits on (shift+tab to cycle)")
 
 func TestHibernationScreenReadsTheFixtures(t *testing.T) {
@@ -348,8 +354,8 @@ func TestHibernationScreenReadsTheFixtures(t *testing.T) {
 		"question-multi":              {"dialog", ""},
 		"question-multiselect":        {"dialog", ""},
 		"trust":                       {"dialog", ""},
-		"idle":                        {"agents", ""},
-		"working-1":                   {"agents", ""},
+		"idle":                        {"", "bypassPermissions"},
+		"working-1":                   {"working", ""},
 	} {
 		if reason, mode := hibernationScreen(claudeScreen(t, name)); reason != want[0] || mode != want[1] {
 			t.Errorf("%s: reason=%q mode=%q", name, reason, mode)
@@ -359,6 +365,8 @@ func TestHibernationScreenReadsTheFixtures(t *testing.T) {
 		"draft":                  {draftScreen, "draft"},
 		"shortcuts footer only":  {idleScreen, "mode_unknown"},
 		"spinner over the input": {workingScreen, "working"},
+		"teammates running":      {teammatesScreen, "agents"},
+		"agents panel entry":     {agentsEntryScreen, ""},
 	} {
 		if reason, _ := hibernationScreen(test[0]); reason != test[1] {
 			t.Errorf("%s: reason=%q", name, reason)
@@ -546,7 +554,7 @@ func TestHibernateRefusesWhatItCannotRestore(t *testing.T) {
 		"herdr working":    {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].AgentStatus = "working" }, want: "working"},
 		"herdr blocked":    {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Agents[0].AgentStatus = "blocked" }, want: "working"},
 		"spinner":          {screen: func(*testing.T) string { return workingScreen }, want: "working"},
-		"teammates":        {screen: func(t *testing.T) string { return claudeScreen(t, "idle") }, want: "agents"},
+		"teammates":        {screen: func(*testing.T) string { return teammatesScreen }, want: "agents"},
 		"terminal unknown": {prepare: func(_ *testing.T, f *hibernateFixture) { f.endpoint.snapshot.Panes[0].TerminalID = "" }, want: "terminal_unknown"},
 		"session changed": {prepare: func(_ *testing.T, f *hibernateFixture) {
 			// Claude moved on while its log was read: the second snapshot, taken under the lock, has a newer round.

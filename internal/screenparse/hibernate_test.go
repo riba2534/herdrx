@@ -53,7 +53,7 @@ func TestHasBackgroundWork(t *testing.T) {
 	for name, want := range map[string]bool{
 		"idle-accept-edits":           false,
 		"idle-dontask-fullscreen":     false,
-		"idle":                        false, // `← 2 agents` 是队友，见 HasBackgroundAgents
+		"idle":                        false, // `← 2 agents` 只是 Agent 面板入口，见 HasBackgroundAgents
 		"background-shell":            true,
 		"background-shell-fullscreen": true,
 	} {
@@ -74,9 +74,10 @@ func TestHasBackgroundWork(t *testing.T) {
 }
 
 func TestHasBackgroundAgents(t *testing.T) {
+	// `← N agents` 是 Agent 面板的入口，空闲会话也一直显示（idle、working-6 都是一轮结束后的画面）。
 	for name, want := range map[string]bool{
-		"idle":              true,
-		"working-6":         true,
+		"idle":              false,
+		"working-6":         false,
 		"idle-accept-edits": false,
 		"background-shell":  false,
 	} {
@@ -85,7 +86,8 @@ func TestHasBackgroundAgents(t *testing.T) {
 		}
 	}
 	for footer, want := range map[string]bool{
-		"  ⏵⏵ accept edits on · ← 1 agent":               true,
+		"  ⏵⏵ accept edits on · ← 1 agent":               false,
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents": false,
 		"  ⏵⏵ accept edits on · 2 teammates":             true,
 		"  ⏸ manual mode on · ← for agents":              false,
 		"  ⏵⏵ accept edits on (shift+tab to cycle)":      false,

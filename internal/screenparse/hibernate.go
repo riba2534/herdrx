@@ -22,8 +22,10 @@ var permissionModes = map[string]string{
 // 模式行上的后台任务：`· 1 shell`、`· 1 shell, 1 monitor · /tasks to see subagents`。
 var backgroundWorkPattern = regexp.MustCompile(`·\s*\d+\s+(?:shells?|monitors?)\b|/tasks\b`)
 
-// 模式行上的队友和后台 Agent：`· ← 2 agents`（Agent 面板入口带着数目）、`2 teammates`。不带数目的 `← for agents` 只是按键提示。
-var backgroundAgentsPattern = regexp.MustCompile(`←\s*\d+\s+agents?\b|\b\d+\s+teammates?\b`)
+// 模式行上正在跑的队友：`2 teammates`。`← 2 agents` 和 `← for agents` 只是 Agent 面板的入口，空闲的会话也一直显示，
+// 不算（实测 2.1.331：只答过一句、没起任何后台任务的会话，模式行就是 `⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents`）。
+// 正在跑的子 Agent 会出现 `/tasks`，由 backgroundWorkPattern 认出。
+var backgroundAgentsPattern = regexp.MustCompile(`\b\d+\s+teammates?\b`)
 
 // 工作中的 Claude 在输入框上方画一行动态提示：`✻ Wibbling… (16s · ↓ 1.3k tokens)`，旧版带 `esc to interrupt`。
 // 一轮结束后同一处是 `✻ Cooked for 18s · done 3:11`，没有省略号。
