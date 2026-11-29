@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -89,70 +88,14 @@ func TestHibernationLogScanStopsAtTheBudgetAndResumes(t *testing.T) {
 	}
 }
 
-func TestHibernateHostSparesCollaboratingAndScheduledSessions(t *testing.T) {
+// A session last in touch with another one longer ago than the window hibernates as usual.
+func TestHibernateAfterTheCollaborationWindow(t *testing.T) {
 	shortenHibernationWaits(t, 2*time.Second)
-	t0 := time.Now()
-	sent := `{"type":"assistant","timestamp":"` + t0.Add(-2*time.Hour).UTC().Format(time.RFC3339Nano) + `","message":{"content":[{"type":"tool_use","id":"t1","name":"SendMessage","input":{"to":"main","message":"hi"}}]}}` + "\n"
-	cron := `{"type":"assistant","timestamp":"` + t0.Add(-3*time.Hour).UTC().Format(time.RFC3339Nano) + `","message":{"content":[{"type":"tool_use","id":"t2","name":"CronCreate","input":{"cron":"7 * * * *","prompt":"check"}}]}}` + "\n"
-	for _, test := range []struct {
-		name   string
-		log    []byte
-		hours  int
-		result string // 跳过时写进审计的原因；空串表示不审计
-		exited bool
-	}{
-		{"collaborating", []byte(sent), 24, "collaborating", false},
-		{"collaboration window passed", []byte(sent), 1, "", true},
-		{"scheduled", []byte(cron), 24, "scheduled", false},
-		{"log missing", nil, 24, "log_unavailable", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
-			f.endpoint.log = test.log
-			ctx := context.Background()
-			if _, err := f.db.SetHibernationSettings(ctx, f.owner, f.host.ID, store.HibernationSettings{Enabled: true, IdleMinutes: 60, CollabHours: test.hours}); err != nil {
-				t.Fatal(err)
-			}
-			loop := newHibernationState()
-			visit := func(at time.Time) {
-				t.Helper()
-				hosts, err := f.db.HibernationHosts(ctx)
-				if err != nil || len(hosts) != 1 {
-					t.Fatalf("hosts %+v, %v", hosts, err)
-				}
-				f.api.hibernateHost(ctx, loop, hosts[0], at)
-			}
-			visit(t0)
-			visit(t0.Add(61 * time.Minute))
-			visit(t0.Add(62 * time.Minute)) // 跳过的会话在退避里，不再读记录、不再审计
-			if _, err := f.row(t); (err == nil) != test.exited {
-				t.Fatalf("row err %v, want exited %v", err, test.exited)
-			}
-			if !test.exited && len(f.endpoint.inputs()) != 0 {
-				t.Fatalf("typed into a spared session: %v", f.endpoint.inputs())
-			}
-			var results []string
-			for _, entry := range f.audits(t) {
-				var details map[string]any
-				if err := json.Unmarshal(entry.Details, &details); err != nil {
-					t.Fatal(err)
-				}
-				if details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
-					t.Fatalf("audit %s", entry.Details)
-				}
-				results = append(results, details["result"].(string))
-			}
-			want := []string{}
-			if test.result != "" {
-				want = append(want, test.result)
-			}
-			if test.exited {
-				want = append(want, store.HibernationHibernated)
-			}
-			if strings.Join(results, ",") != strings.Join(want, ",") {
-				t.Fatalf("audits %v, want %v", results, want)
-			}
-		})
+	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+	f.endpoint.log = []byte(peerLine(time.Now().Add(-hibernationCollabWindow-time.Minute)) + "\n")
+	f.hibernate(t, 200)
+	if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
+		t.Fatalf("row %+v, %v", row, err)
 	}
 }
 
@@ -163,32 +106,27 @@ func (brokenLogEndpoint) ClaudeLog(context.Context, string, string, int64) (herd
 	return herdr.ClaudeLogChunk{}, io.EOF
 }
 
-func TestHibernationActivityAuditsALogItCannotGet(t *testing.T) {
+func TestHibernateRefusesALogItCannotGet(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		endpoint func(*hibernateTestEndpoint) herdr.Endpoint
-		reason   string
+		status   int
+		code     string
 	}{
-		{"missing", func(e *hibernateTestEndpoint) herdr.Endpoint { e.log = nil; return e }, "log_missing"},
-		{"no log capability", func(e *hibernateTestEndpoint) herdr.Endpoint { return struct{ herdr.Endpoint }{e} }, "log_unsupported"},
-		{"transfer failed", func(e *hibernateTestEndpoint) herdr.Endpoint { return brokenLogEndpoint{e} }, "read_failed"},
+		{"no log capability", func(e *hibernateTestEndpoint) herdr.Endpoint { return struct{ herdr.Endpoint }{e} }, 409, "log_unsupported"},
+		{"transfer failed", func(e *hibernateTestEndpoint) herdr.Endpoint { return brokenLogEndpoint{e} }, 502, "log_read_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			f := newHibernateFixture(t, "")
-			snapshot, _ := f.endpoint.Snapshot(context.Background())
-			if reason, until := f.api.hibernationActivity(context.Background(), newHibernationState(), f.host, hibernateOn, test.endpoint(f.endpoint), snapshot, f.candidate, time.Now()); reason != test.reason || until.IsZero() {
-				t.Fatalf("reason %q until %v", reason, until)
+			f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
+			f.pool.endpoint = test.endpoint(f.endpoint)
+			if got := f.hibernate(t, test.status); got["code"] != test.code {
+				t.Fatalf("reply %v", got)
 			}
-			audits := f.audits(t)
-			if len(audits) != 1 {
-				t.Fatalf("audits %d", len(audits))
+			if inputs := f.endpoint.inputs(); len(inputs) != 0 {
+				t.Fatalf("typed %v", inputs)
 			}
-			var details map[string]any
-			if err := json.Unmarshal(audits[0].Details, &details); err != nil {
-				t.Fatal(err)
-			}
-			if details["result"] != "log_unavailable" || details["error_code"] != test.reason || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
-				t.Fatalf("audit %s", audits[0].Details)
+			if details := f.auditDetails(t); details["result"] != test.code || details["session_id"] != hibernateTestSession || details["pane_id"] != "w1:p2" {
+				t.Fatalf("audit %v", details)
 			}
 		})
 	}

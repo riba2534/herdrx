@@ -41,7 +41,6 @@ type agentOverviewItem struct {
 	StateChangeSeq int64  `json:"state_change_seq"`
 	CWD            string `json:"cwd,omitempty"`
 	Hibernation    string `json:"hibernation,omitempty"` // Hibernation state; empty while Claude runs.
-	KeepAwake      bool   `json:"keep_awake,omitempty"`
 
 	activeAt                   time.Time
 	workspaceNumber, tabNumber int
@@ -82,8 +81,11 @@ func (a *API) agentRoutes(router chi.Router) {
 	router.With(a.requireCSRF).Post("/seen", a.markAgentSeen)
 }
 
-// listAgents only reads Herdr snapshots. It never changes a Herdr session; the
-// only write is pruning the user's own read markers of panes that are gone.
+// listAgents only reads Herdr snapshots and never changes a Herdr session. It
+// writes to the database only to prune the user's own read markers of panes
+// that are gone, and to bring hibernation records up to date with what it read
+// (reconciledOverlay): a session resumed in the terminal, an exit confirmed
+// late, a pane that closed or changed terminal.
 func (a *API) listAgents(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	userID := userFromContext(ctx).ID
@@ -160,10 +162,7 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		}
 		return result, nil, nil
 	}
-	view, overlaid := a.overlayHibernations(ctx, host.ID, snapshot)
-	if a.reconcileResumed(ctx, userID, endpoint, snapshot, overlaid) {
-		view, overlaid = a.overlayHibernations(ctx, host.ID, snapshot)
-	}
+	view, overlaid := a.reconciledOverlay(ctx, userID, host.ID, endpoint, snapshot)
 	snapshot, activeAt, _ := a.observeAgents(host.ID, view, now)
 	panes := make(map[string]herdr.Pane, len(snapshot.Panes))
 	for _, pane := range snapshot.Panes {
@@ -182,11 +181,9 @@ func (a *API) collectHostAgents(ctx context.Context, userID string, host store.H
 		}
 	}
 	items := hostAgentItems(host, snapshot, panes, seen)
-	keepAwake, _ := a.store.KeepAwakePanes(ctx, host.ID) // 读不到只是菜单里少写「已开启」，总览照常返回。
 	for index := range items {
 		items[index].activeAt = activeAt[items[index].PaneID]
 		items[index].Hibernation = overlaid[items[index].PaneID].State
-		items[index].KeepAwake = keepAwake[items[index].PaneID]
 	}
 	return result, items, hostTerminalItems(host, snapshot)
 }

@@ -19,8 +19,18 @@ var permissionModes = map[string]string{
 	"bypass permissions": "bypassPermissions",
 }
 
-// 模式行上的后台任务：`· 1 shell`、`· 1 shell, 1 monitor · /tasks to see subagents`。`← 2 agents` 是 Agent 面板入口，不算。
+// 模式行上的后台任务：`· 1 shell`、`· 1 shell, 1 monitor · /tasks to see subagents`。
 var backgroundWorkPattern = regexp.MustCompile(`·\s*\d+\s+(?:shells?|monitors?)\b|/tasks\b`)
+
+// 模式行上的队友和后台 Agent：`· ← 2 agents`（Agent 面板入口带着数目）、`2 teammates`。不带数目的 `← for agents` 只是按键提示。
+var backgroundAgentsPattern = regexp.MustCompile(`←\s*\d+\s+agents?\b|\b\d+\s+teammates?\b`)
+
+// 工作中的 Claude 在输入框上方画一行动态提示：`✻ Wibbling… (16s · ↓ 1.3k tokens)`，旧版带 `esc to interrupt`。
+// 一轮结束后同一处是 `✻ Cooked for 18s · done 3:11`，没有省略号。
+var workingPattern = regexp.MustCompile(`^[·✢✳✶✻✽*]\s+\S.*…\s*\(`)
+
+// workingContext 是往输入框上方看几行非空行：动态提示和输入框之间可能隔着 effort 提示或一行 Tip。
+const workingContext = 3
 
 // modeLine 返回画面最后一行的模式行和对应的模式；不是模式行时都为空。
 func modeLine(ansi string) (line, mode string) {
@@ -46,6 +56,29 @@ func PermissionMode(ansi string) (string, bool) {
 func HasBackgroundWork(ansi string) bool {
 	line, _ := modeLine(ansi)
 	return backgroundWorkPattern.MatchString(line)
+}
+
+// HasBackgroundAgents：模式行上有队友或后台 Agent。Claude 退出后它们失去联系。
+func HasBackgroundAgents(ansi string) bool {
+	line, _ := modeLine(ansi)
+	return backgroundAgentsPattern.MatchString(line)
+}
+
+// Working：输入框上方有工作中的动态提示或 `esc to interrupt`，Claude 这一轮还没结束。认不出输入框时为 false。
+func Working(ansi string) bool {
+	plain, _ := splitLines(ansi)
+	top, _ := findInputBox(plain)
+	for i, seen := top-1, 0; i >= 0 && seen < workingContext; i-- {
+		line := strings.TrimSpace(plain[i])
+		if line == "" {
+			continue
+		}
+		seen++
+		if workingPattern.MatchString(line) || strings.Contains(line, "esc to interrupt") {
+			return true
+		}
+	}
+	return false
 }
 
 // ExitBlockedByBackgroundWork：`/exit` 后弹出的“Background work is running”确认框。默认选项会结束后台任务，只能按 Esc 取消。
@@ -74,24 +107,6 @@ func Below(ansi, marker string) string {
 			return strings.Join(raw[row+1:], "\n")
 		}
 		end -= len(line)
-	}
-	return ""
-}
-
-// RowsEndingWith 是画面末尾以 line 结尾的最少几行纯文本（含 line 前面的提示符），用 "\n" 连接；画面不以 line 结尾时为空。
-// 比较时不看空白：软换行可能拆在空格处，读屏又去掉了行尾空格。
-func RowsEndingWith(ansi, line string) string {
-	plain, _ := splitLines(ansi)
-	want := strings.Join(strings.Fields(line), "")
-	joined := ""
-	for row := len(plain) - 1; row >= 0 && want != ""; row-- {
-		joined = strings.Join(strings.Fields(plain[row]), "") + joined
-		if len(joined) >= len(want) {
-			if !strings.HasSuffix(joined, want) {
-				return ""
-			}
-			return strings.Join(plain[row:], "\n")
-		}
 	}
 	return ""
 }

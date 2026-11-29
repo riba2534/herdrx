@@ -53,7 +53,7 @@ func TestHasBackgroundWork(t *testing.T) {
 	for name, want := range map[string]bool{
 		"idle-accept-edits":           false,
 		"idle-dontask-fullscreen":     false,
-		"idle":                        false, // `← 2 agents` 是 Agent 面板入口，不是后台任务
+		"idle":                        false, // `← 2 agents` 是队友，见 HasBackgroundAgents
 		"background-shell":            true,
 		"background-shell-fullscreen": true,
 	} {
@@ -69,6 +69,65 @@ func TestHasBackgroundWork(t *testing.T) {
 	} {
 		if got := HasBackgroundWork(screen(rule, "❯ ", rule, footer)); got != want {
 			t.Errorf("%q: HasBackgroundWork = %v, want %v", footer, got, want)
+		}
+	}
+}
+
+func TestHasBackgroundAgents(t *testing.T) {
+	for name, want := range map[string]bool{
+		"idle":              true,
+		"working-6":         true,
+		"idle-accept-edits": false,
+		"background-shell":  false,
+	} {
+		if got := HasBackgroundAgents(fixture(t, name)); got != want {
+			t.Errorf("%s: HasBackgroundAgents = %v, want %v", name, got, want)
+		}
+	}
+	for footer, want := range map[string]bool{
+		"  ⏵⏵ accept edits on · ← 1 agent":               true,
+		"  ⏵⏵ accept edits on · 2 teammates":             true,
+		"  ⏸ manual mode on · ← for agents":              false,
+		"  ⏵⏵ accept edits on (shift+tab to cycle)":      false,
+		"  ⏵⏵ accept edits on · /tasks to see subagents": false,
+	} {
+		if got := HasBackgroundAgents(screen(rule, "❯ ", rule, footer)); got != want {
+			t.Errorf("%q: HasBackgroundAgents = %v, want %v", footer, got, want)
+		}
+	}
+}
+
+// working-1…4 是同一轮工作中的几帧，working-5、working-6 和 idle 是这一轮结束后的画面。
+func TestWorking(t *testing.T) {
+	for name, want := range map[string]bool{
+		"working-1":                   true,
+		"working-2":                   true,
+		"working-3":                   true,
+		"working-4":                   true,
+		"background-shell-fullscreen": true,
+		"working-5":                   false,
+		"working-6":                   false,
+		"idle":                        false,
+		"idle-accept-edits":           false,
+		"background-shell":            false,
+	} {
+		if got := Working(fixture(t, name)); got != want {
+			t.Errorf("%s: Working = %v, want %v", name, got, want)
+		}
+	}
+	for name, test := range map[string]struct {
+		screen string
+		want   bool
+	}{
+		"older spinner":         {screen("✶ Pondering… (12s · ↑ 340 tokens · esc to interrupt)", rule, "❯ ", rule), true},
+		"tip under the spinner": {screen("✻ Thinking… (5s)", "  ⎿  Tip: Use /memory to edit", "", rule, "❯ ", rule), true},
+		"interrupt hint":        {screen("  esc to interrupt", rule, "❯ ", rule), true},
+		"far above the box":     {screen("✻ Thinking… (5s)", "● one", "● two", "● three", rule, "❯ ", rule), false},
+		"transcript with dots":  {screen("● Reading files… done", rule, "❯ ", rule), false},
+		"no input box":          {screen("✻ Thinking… (5s)"), false},
+	} {
+		if got := Working(test.screen); got != test.want {
+			t.Errorf("%s: Working = %v, want %v", name, got, test.want)
 		}
 	}
 }
@@ -125,24 +184,5 @@ func TestBelow(t *testing.T) {
 	wrapped := screen("❯ /exit", rule, "$ claude --resume "+session[:10], session[10:], "Resuming…")
 	if got := Below(wrapped, session); got != "Resuming…" {
 		t.Errorf("wrapped: Below = %q", got)
-	}
-}
-
-// 预填的恢复命令可能被软换行拆成几行，拆在空格处时行尾空格读屏已去掉。
-func TestRowsEndingWith(t *testing.T) {
-	const line = "xcc --permission-mode auto --resume 8a14cc69-d64c-4822-9926-a6bb9444d517"
-	prompt := "\x1b[1m\x1b[38;5;2m➜  \x1b[0m\x1b[1m\x1b[38;5;6mproj\x1b[0m "
-	for name, test := range map[string][2]string{
-		"one row":            {screen("● Done.", prompt+line), "➜  proj " + line},
-		"wrapped at a space": {screen("● Done.", prompt+"xcc --permission-mode auto ", "--resume 8a14cc69-d64c-4822-9926-a6bb9444d517"), "➜  proj xcc --permission-mode auto\n--resume 8a14cc69-d64c-4822-9926-a6bb9444d517"},
-		"wrapped in a word":  {screen("● Done.", prompt+"xcc --permission-mode auto --resume 8a14cc69-d64c", "-4822-9926-a6bb9444d517"), "➜  proj xcc --permission-mode auto --resume 8a14cc69-d64c\n-4822-9926-a6bb9444d517"},
-		"suggestion after":   {screen(prompt + line + "x"), ""},
-		"empty prompt":       {screen(prompt+line, prompt), ""},
-		"part of it":         {screen(prompt + line[:20]), ""},
-		"blank":              {"\n  \n", ""},
-	} {
-		if got := RowsEndingWith(test[0], line); got != test[1] {
-			t.Errorf("%s: RowsEndingWith = %q, want %q", name, got, test[1])
-		}
 	}
 }
