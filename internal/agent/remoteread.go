@@ -128,14 +128,16 @@ const (
 	RefusedAccess
 )
 
-// accessRefusals 是正式端点（tunnel/server.go）拒绝连接本身时写的说明，各版本相同：前者是
+// 正式端点（tunnel/server.go）拒绝连接本身时写在 stderr 的说明，各版本相同，不能改：前者是
 // 撤销或 epoch 过期，后者是用配对凭据连上、绑定还没生效。不认识的命令写的是 ParseCommand 的
 // 错误，不在其中。旧版监听（sshserver.go）拒绝连接时什么也不写，按不认识的命令处理；它在撤销
 // 后一秒内就断开连接，客户端多半先看到传输错误。
-var accessRefusals = []string{
-	"connection epoch expired or agent revoked",
-	"command prohibited before binding is active",
-}
+const (
+	RevokedNotice = "connection epoch expired or agent revoked"
+	UnboundNotice = "command prohibited before binding is active"
+)
+
+var accessRefusals = []string{RevokedNotice, UnboundNotice}
 
 // ClassifyRefusal 由受控端写在 stderr 的说明判断拒绝的原因；说明里没有拒绝连接的字样，
 // 就是不认识这个命令。
