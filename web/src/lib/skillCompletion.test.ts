@@ -206,6 +206,7 @@ describe('skillsNote', () => {
     // 只能手动调用的那几个没补上：旧受控端提示升级，其他原因只说可能不全。
     expect(skillsNote({ ...listed, manual: 'unsupported_agent' })).toBe('这台主机的受控端版本较旧，列不出只能手动调用的 skill；在远程主机执行 herdrx update 升级后即可补全。')
     expect(skillsNote({ ...listed, stale: true, manual: 'unsupported_agent' })).toContain('herdrx update')
+    expect(skillsNote({ ...listed, manual: 'revoked' })).toBe('这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。')
     expect(skillsNote({ ...listed, manual: 'read_failed' })).toBe('列表可能不全')
     expect(skillsNote({ skills: [], manual: 'unsupported_agent' })).toBe('发出第一条消息后才能列出 skill')
     expect(skillsNote({ skills: [] })).toBe('发出第一条消息后才能列出 skill')

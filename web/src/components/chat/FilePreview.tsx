@@ -63,7 +63,8 @@ export function useFilePreview() {
 const RENDER_LIMIT = 256 * 1024 // 更大的 md 默认看源码：手机上渲染慢
 
 const UNSUPPORTED: Record<string, string> = {
-  unsupported_agent: '这台主机的受控端版本较旧，打不开文件预览；升级受控端后即可预览。',
+  unsupported_agent: '这台主机的受控端版本较旧，打不开文件预览；在远程主机执行 herdrx update 升级受控端后即可预览。',
+  revoked: '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。',
   python_unavailable: '远程主机上没有 python3，读不了文件。',
   timeout: '读取超时，请稍后重试。',
   read_failed: '读取失败，请稍后重试。',
@@ -83,7 +84,7 @@ function fileProblem(result: FileContent) {
   return result.error ? FILE_ERRORS[result.error] || FILE_ERRORS.read_failed : ''
 }
 
-const retryable = (result: FileContent) => result.supported ? result.error === 'read_failed' : result.reason !== 'unsupported_agent' && result.reason !== 'python_unavailable'
+const retryable = (result: FileContent) => result.supported ? result.error === 'read_failed' : result.reason !== 'unsupported_agent' && result.reason !== 'revoked' && result.reason !== 'python_unavailable'
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`

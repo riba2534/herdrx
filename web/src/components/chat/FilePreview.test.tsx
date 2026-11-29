@@ -105,7 +105,8 @@ describe('FilePreview', () => {
   })
 
   const problems: Array<{ result: Partial<FileContent>; message: string; retry: boolean }> = [
-    { result: { supported: false, reason: 'unsupported_agent' }, message: '这台主机的受控端版本较旧，打不开文件预览；升级受控端后即可预览。', retry: false },
+    { result: { supported: false, reason: 'unsupported_agent' }, message: '这台主机的受控端版本较旧，打不开文件预览；在远程主机执行 herdrx update 升级受控端后即可预览。', retry: false },
+    { result: { supported: false, reason: 'revoked' }, message: '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。', retry: false },
     { result: { supported: false, reason: 'python_unavailable' }, message: '远程主机上没有 python3，读不了文件。', retry: false },
     { result: { supported: false, reason: 'timeout' }, message: '读取超时，请稍后重试。', retry: true },
     { result: { supported: false, reason: 'read_failed' }, message: '读取失败，请稍后重试。', retry: true },

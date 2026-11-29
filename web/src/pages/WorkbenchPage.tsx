@@ -1704,6 +1704,7 @@ function transientProbeFailure(result: { supported: boolean; reason?: string }) 
 
 function agentsUnavailableText(reason?: HostAgentsResult['reason']) {
   if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent；在远程主机执行 herdrx update 升级受控端后刷新页面即可检测。'
+  if (reason === 'revoked') return '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。'
   if (reason === 'shell_unavailable') return '远程主机上没有可用的登录 shell。'
   if (reason === 'timeout') return '检测超时（登录 shell 加载较慢）。'
   return '检测失败。'
