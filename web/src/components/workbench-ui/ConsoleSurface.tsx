@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ITheme } from '@xterm/xterm'
 import { Clock3, MessageSquarePlus, Moon, SquareTerminal } from 'lucide-react'
 import { ChatView } from '../ChatView'
@@ -10,8 +10,8 @@ import type { ContextMenuItem } from '../ContextMenu'
 import { composerInFlight, composerStatusText, idleComposerSend, readComposerDraft, readComposerSend, runComposerPrompt, subscribeComposer, writeComposerDraft } from '../../lib/composerDrafts'
 import { useAppearance } from '../../lib/appearance'
 import type { ConsoleMode } from '../../lib/console/claudeScreen'
-import { hibernationBanner, useClosedSession, wakesOnOpen } from '../../lib/hibernation'
-import { clearWakeFailure, readWakeState, useWakeState, wakePane } from '../../lib/wake'
+import { hibernationBanner, useClosedSession } from '../../lib/hibernation'
+import { clearWakeFailure, useWakeState, wakePane } from '../../lib/wake'
 import { terminalThemes } from '../../lib/themes'
 import type { WorkbenchClient } from '../../lib/workbench'
 import type { ClosedHibernation, HibernationState, Pane, PaneDialog } from '../../types'
@@ -198,11 +198,6 @@ export type ConsoleSurfaceProps = {
 export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenTerminal, onNewSession, onNewTerminal, onMoved, renderHeader, screen, terminal, overlay, readOnly }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
   const [screenTools, setScreenTools] = useState<HTMLElement | null>(null)
-  // 聚焦对话输入框就开始唤醒，打完字时多半已经醒了；失败过的等用户发送或点按钮。
-  const preWake = (event: FocusEvent) => {
-    if (!pane || !wakesOnOpen(hibernation) || !(event.target as Element).closest?.('.composer-input')) return
-    if (readWakeState(hostID, pane.pane_id).status === 'idle') void wakePane(hostID, pane.pane_id)
-  }
   const banner = <>
     {closed.map((session) => <ClosedSessionBanner key={session.pane_id} hostID={hostID} session={session} onMoved={onMoved} onGone={onClosedGone}/>)}
     {pane && <>
@@ -244,6 +239,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
     {overlay}
     {header}
     {!renderHeader && banner}
-    <div className="console-main" onFocus={preWake}>{content}</div>
+    {/* 聚焦输入框、打开终端都不恢复休眠的会话：只有点「恢复」或在会话里发消息才恢复。 */}
+    <div className="console-main">{content}</div>
   </section>
 }

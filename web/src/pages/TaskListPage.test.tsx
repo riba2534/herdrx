@@ -5,10 +5,10 @@ import { callHost } from '../lib/hostCall'
 import { navigate } from '../lib/navigation'
 import { readWorkbenchMode, resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, rememberHostLocation, resetWorkbenchSessionCache } from '../lib/workbenchSession'
-import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem } from '../types'
+import type { AgentOverview, AgentOverviewClosed, AgentOverviewItem, HibernateResult } from '../types'
 import { TaskListPage } from './TaskListPage'
 
-vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn(), setKeepAwake: vi.fn() } }))
+vi.mock('../lib/api', () => ({ api: { agents: vi.fn(), wake: vi.fn(), dismissHibernation: vi.fn(), hibernate: vi.fn() } }))
 vi.mock('../lib/navigation', async (importOriginal) => ({ ...await importOriginal<typeof import('../lib/navigation')>(), navigate: vi.fn() }))
 vi.mock('../lib/hostCall', () => ({ callHost: vi.fn() }))
 
@@ -53,7 +53,7 @@ afterEach(() => {
   vi.mocked(navigate).mockReset()
   vi.mocked(api.wake).mockReset()
   vi.mocked(api.dismissHibernation).mockReset()
-  vi.mocked(api.setKeepAwake).mockReset()
+  vi.mocked(api.hibernate).mockReset()
 })
 
 async function renderPage() {
@@ -206,7 +206,7 @@ describe('TaskListPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '修登录 的操作' }))
     const menu = screen.getByRole('menu', { name: '会话操作' })
     expect(menu).toHaveClass('context-menu-sheet')
-    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '保持唤醒', '打开终端', '关闭会话', '取消'])
+    expect(within(menu).getAllByRole('menuitem').map((entry) => entry.textContent)).toEqual(['打开', '重命名', '清除名称', '休眠此会话', '打开终端', '关闭会话', '取消'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '重命名' }))
     const prompt = screen.getByRole('dialog', { name: '重命名' })
     fireEvent.change(within(prompt).getByLabelText('名称'), { target: { value: '修登录页' } })
@@ -231,19 +231,92 @@ describe('TaskListPage', () => {
     expect(input).toHaveAttribute('placeholder', '整理文档')
   })
 
-  it('keeps a Claude session awake from its menu, but not a plain terminal', async () => {
-    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' ? { ...agent, keep_awake: true } : agent) })
-    vi.mocked(api.setKeepAwake).mockResolvedValue({ pane_id: 'w1:p3', on: false })
+  it('hibernates a Claude session from its menu only after confirming, and shows why it could not', async () => {
+    vi.mocked(api.hibernate).mockResolvedValueOnce({ state: 'hibernated', pane_id: 'w1:p3', session_id: 's3' })
     await renderPage()
     fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '休眠此会话' })
+    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。')
+    expect(api.hibernate).not.toHaveBeenCalled()
     const loads = vi.mocked(api.agents).mock.calls.length
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /保持唤醒\s*已开启/ }))
-    await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith('h1', 'w1:p3', false))
+    fireEvent.click(within(confirm).getByRole('button', { name: '休眠' }))
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3'))
     await waitFor(() => expect(vi.mocked(api.agents).mock.calls.length).toBeGreaterThan(loads))
 
+    // 取消就什么都不做。
+    fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: '休眠此会话' })).getByRole('button', { name: '取消' }))
+    expect(api.hibernate).toHaveBeenCalledTimes(1)
+
+    vi.mocked(api.hibernate).mockRejectedValueOnce(new Error('Claude 正在工作，等这一轮结束后再休眠'))
+    fireEvent.click(screen.getByRole('button', { name: '修登录 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: '休眠此会话' })).getByRole('button', { name: '休眠' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Claude 正在工作，等这一轮结束后再休眠')
+  })
+
+  it('offers no hibernation for a session already hibernating or a plain terminal, and has no keep-awake item', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.map((agent) => agent.pane_id === 'w1:p3' ? { ...agent, hibernation: 'hibernated' } : agent) })
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '整理文档 的操作' }))
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => entry.textContent)
+    expect(items).not.toContain('休眠此会话')
+    expect(items.join()).not.toMatch(/保持唤醒/)
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '取消' }))
     fireEvent.click(screen.getByRole('button', { name: '终端' }))
     fireEvent.click(await screen.findByRole('button', { name: 'zsh 的操作' }))
-    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /保持唤醒/ })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: '休眠此会话' })).not.toBeInTheDocument()
+  })
+
+  it('hibernates the chosen idle sessions one after another and reports each one', async () => {
+    let finishFirst: (value: HibernateResult) => void = () => {}
+    vi.mocked(api.hibernate)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+      .mockRejectedValueOnce(new Error('会话在等你确认，处理完再休眠'))
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '休眠空闲会话' }))
+    const dialog = screen.getByRole('dialog', { name: '休眠空闲会话' })
+    // 只列空闲或已完成、还没休眠的 Claude 会话，默认全选；等你确认和工作中的不列。
+    const list = within(dialog).getByRole('list', { name: '空闲会话' })
+    expect(within(list).getAllByRole('listitem').map((entry) => entry.querySelector('strong')?.textContent)).toEqual(['跑发布', '整理文档'])
+    expect(within(list).getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)).toEqual([true, true])
+    fireEvent.click(within(dialog).getByRole('button', { name: '休眠所选（2）' }))
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledTimes(1))
+    expect(api.hibernate).toHaveBeenLastCalledWith('h2', 'w9:p1')
+    expect(within(dialog).getByText('正在休眠…')).toBeInTheDocument()
+    expect(within(dialog).getByText('等待中')).toBeInTheDocument()
+    // 一个一个来：前一个有结果才发下一个。
+    await act(async () => { finishFirst({ state: 'hibernated', pane_id: 'w9:p1', session_id: 's' }) })
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledTimes(2))
+    expect(api.hibernate).toHaveBeenLastCalledWith('h1', 'w1:p3')
+    expect(await within(dialog).findByText('跳过：会话在等你确认，处理完再休眠')).toBeInTheDocument()
+    expect(within(dialog).getByText('已休眠')).toBeInTheDocument()
+    expect(within(list).getAllByRole('checkbox').every((box) => (box as HTMLInputElement).disabled)).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: '完成' }))
+    expect(screen.queryByRole('dialog', { name: '休眠空闲会话' })).not.toBeInTheDocument()
+  })
+
+  it('hibernates only the idle sessions left checked', async () => {
+    vi.mocked(api.hibernate).mockResolvedValue({ state: 'hibernated', pane_id: 'w1:p3', session_id: 's' })
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '休眠空闲会话' }))
+    const dialog = screen.getByRole('dialog', { name: '休眠空闲会话' })
+    fireEvent.click(within(dialog).getAllByRole('checkbox')[0])
+    fireEvent.click(within(dialog).getByRole('button', { name: '休眠所选（1）' }))
+    expect(await within(dialog).findByText('已休眠')).toBeInTheDocument()
+    expect(within(dialog).getByText('未选择')).toBeInTheDocument()
+    expect(api.hibernate).toHaveBeenCalledTimes(1)
+    expect(api.hibernate).toHaveBeenCalledWith('h1', 'w1:p3')
+  })
+
+  it('says so when no idle session can be hibernated', async () => {
+    vi.mocked(api.agents).mockResolvedValue({ ...overview, agents: overview.agents.filter((agent) => agent.agent_status !== 'idle' && agent.agent_status !== 'done') })
+    await renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '休眠空闲会话' }))
+    expect(screen.getByRole('dialog', { name: '休眠空闲会话' })).toHaveTextContent('没有可以休眠的会话')
+    expect(api.hibernate).not.toHaveBeenCalled()
   })
 
   it('explains a failed action without leaving the list', async () => {

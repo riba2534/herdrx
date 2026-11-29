@@ -269,8 +269,8 @@ function wakeFailure(woke: WakeOutcome, paneID: string) {
 }
 
 /**
- * 会话休眠时先唤醒再发：服务端以 pane_hibernated 拒绝（什么都没打）就唤醒一次、再发一次；聚焦输入框时
- * 已开始的唤醒先等它结束。唤醒失败时不发，返回原因。
+ * 会话休眠时先唤醒再发：服务端以 pane_hibernated 拒绝（什么都没打）就唤醒一次、再发一次，不自动重试；
+ * 用户点「恢复」已开始的唤醒先等它结束。唤醒失败时不发，返回原因。
  */
 async function promptAwake(hostID: string, paneID: string, input: PanePromptInput) {
   const waking = wakeInFlight(hostID, paneID)

@@ -4,7 +4,7 @@ import type { WakeResult } from '../types'
 
 /**
  * 唤醒休眠的会话：服务端在 shell 里输入一次恢复命令并等 Claude 就绪。同一 pane 同时只有一次唤醒在路上，
- * 聚焦输入框的预唤醒、发送和横幅按钮共用它；失败的原因留给横幅显示，直到下一次唤醒或休眠状态变化。
+ * 发送和横幅按钮共用它（只在用户点「恢复」或发消息时唤醒）；失败的原因留给横幅显示，直到下一次唤醒或休眠状态变化。
  */
 export type WakeState = { status: 'idle' | 'waking' | 'failed'; error: string; code: string }
 export type WakeOutcome = { ok: true; location: WakeResult } | { ok: false; error: string; code: string }

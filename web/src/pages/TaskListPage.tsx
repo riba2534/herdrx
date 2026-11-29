@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { AlarmClock, Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Bot, ChevronRight, Ellipsis, Folder, Inbox, ListTodo, LoaderCircle, MessageSquare, Moon, Pencil, Plus, Server, SquareTerminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { syncAppBadge } from '../components/AgentOverviewLink'
+import { HibernateIdleDialog, type IdleSession } from '../components/HibernateIdleDialog'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { useConfirm } from '../components/useConfirm'
@@ -8,7 +9,7 @@ import { Button, EmptyState, StatusDot } from '../components/ui'
 import { needsAttention, overviewStatus } from '../lib/agentStatus'
 import { api } from '../lib/api'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
-import { sessionStatusText, useClosedSession } from '../lib/hibernation'
+import { canHibernate, hibernateConfirmation, hibernateError, idleHibernationCandidate, sessionStatusText, useClosedSession } from '../lib/hibernation'
 import { callHost } from '../lib/hostCall'
 import { lastPathSegment, overviewTitle } from '../lib/labels'
 import { backPath, navigate } from '../lib/navigation'
@@ -140,6 +141,8 @@ export function TaskListPage() {
   const [filter, setFilter] = useState(readFilter)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [prompt, setPrompt] = useState<PromptState | null>(null)
+  // 打开「休眠空闲会话」时定下候选，之后的刷新不改动正在确认的列表。
+  const [idleSessions, setIdleSessions] = useState<IdleSession[] | null>(null)
   const [collapsed, setCollapsed] = useState(() => loadCollapsedGroups(COLLAPSED_STORAGE_KEY))
   const { confirm, dialog: confirmationDialog } = useConfirm()
   const chipsRef = useRef<HTMLElement>(null)
@@ -179,6 +182,19 @@ export function TaskListPage() {
     run(() => callHost(item.host_id, 'pane.close', { pane_id: item.pane_id }))
   }
 
+  // 「休眠此会话」：只在用户确认后休眠；不能休眠时原样显示服务端的原因。
+  const hibernate = async (item: AgentOverviewItem) => {
+    const { message, ...options } = hibernateConfirmation
+    if (!await confirm(message, options)) return
+    setActionError('')
+    try {
+      await api.hibernate(item.host_id, item.pane_id)
+    } catch (reason) {
+      setActionError(hibernateError(reason))
+    }
+    void load()
+  }
+
   const menuItems = (task: Task): ContextMenuItem[] => {
     const { item } = task
     const items: ContextMenuItem[] = [
@@ -186,10 +202,7 @@ export function TaskListPage() {
       { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => setPrompt({ title: '重命名', label: '名称', value: item.label || '', placeholder: overviewTitle({ ...item, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label }); await load() } }) },
     ]
     if (item.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => run(() => callHost(item.host_id, 'pane.rename', { pane_id: item.pane_id, label: null })) })
-    if (task.kind === 'agent' && task.item.agent === 'claude') {
-      const on = Boolean(task.item.keep_awake)
-      items.push({ id: 'keep-awake', label: '保持唤醒', icon: <AlarmClock size={15}/>, hint: on ? '已开启' : undefined, tooltip: '开启后空闲再久也不休眠这个会话', onSelect: () => run(() => api.setKeepAwake(item.host_id, item.pane_id, !on)) })
-    }
+    if (task.kind === 'agent' && canHibernate(task.item.agent, task.item.hibernation)) items.push({ id: 'hibernate', label: '休眠此会话', icon: <Moon size={15}/>, tooltip: 'Claude 退出以释放远程主机资源，会话记录保留', onSelect: () => void hibernate(task.item) })
     items.push(
       { id: 'open-terminal', label: '打开终端', icon: <SquareTerminal size={15}/>, onSelect: () => go(task, true) },
       { id: 'close', label: task.kind === 'agent' ? '关闭会话' : '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: () => void close(task) },
@@ -230,6 +243,10 @@ export function TaskListPage() {
   // 只看一台读不到的主机时，列表空着不代表它没有会话。
   const unreadable = Boolean(filter.host) && failedHosts.length > 0 && <EmptyState icon={<TriangleAlert size={32}/>} title="暂时无法读取这台主机" detail="请查看下方原因，主机恢复后这里会自动更新。"/>
   const closedSessions = inHost(overview?.closed || [])
+  const openIdleHibernation = () => setIdleSessions(agents.filter(idleHibernationCandidate).map((item) => ({
+    host_id: item.host_id, pane_id: item.pane_id, title: overviewTitle(item),
+    place: [...new Set([showHost && item.host_name, item.workspace_label, lastPathSegment(item.cwd)].filter(Boolean))].join(' · '),
+  })))
   const pendingCount = overview?.attention_count || 0
 
   let content
@@ -264,7 +281,10 @@ export function TaskListPage() {
   return <div className="task-page">
     <header className="task-header">
       <h1>{filter.view === 'pending' ? '待处理' : '任务'}</h1>
-      <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={toHosts}><Server size={18} aria-hidden="true"/></Button>
+      <span className="task-header-actions">
+        {hosts.length > 0 && <Button className="button-ghost task-header-button" aria-label="休眠空闲会话" data-tooltip="休眠空闲会话：选几个空闲的 Claude 会话一起休眠" onClick={openIdleHibernation}><Moon size={18} aria-hidden="true"/></Button>}
+        <Button className="button-ghost task-header-button" aria-label="管理主机" data-tooltip="管理主机" onClick={toHosts}><Server size={18} aria-hidden="true"/></Button>
+      </span>
     </header>
     {showChips && <nav ref={chipsRef} className="task-chips" aria-label="筛选">
       <button type="button" className="task-chip" aria-pressed={!filter.host && !filter.terminals} onClick={() => update({ host: '', terminals: false })}>全部</button>
@@ -297,6 +317,7 @@ export function TaskListPage() {
     </nav>
     {menu && <ContextMenu x={menu.x} y={menu.y} sheet title={overviewTitle(menu.task.item)} label="会话操作" items={menuItems(menu.task)} onClose={() => setMenu(null)}/>}
     {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)}/>}
+    {idleSessions && <HibernateIdleDialog sessions={idleSessions} onClose={() => setIdleSessions(null)} onDone={() => void load()}/>}
     {confirmationDialog}
   </div>
 }

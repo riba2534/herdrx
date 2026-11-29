@@ -4,7 +4,7 @@ import { Input } from '../components/Form'
 import { Select, SelectOption } from '../components/Select'
 import { BrandIcon } from '../components/Brand'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { AlarmClock, ArrowDown, ArrowUp, Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, Moon, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { Button, StatusDot } from '../components/ui'
@@ -15,7 +15,6 @@ import { ConsoleSurface, consoleShowsChat } from '../components/workbench-ui/Con
 import { launcherStorageKey, NewSessionComposer, type SessionLocation } from '../components/workbench-ui/NewSessionComposer'
 import { SessionGroup, type SessionGroupReorder } from '../components/workbench-ui/SessionGroup'
 import { SessionHeader } from '../components/workbench-ui/SessionHeader'
-import { HibernationSettingsForm } from '../components/workbench-ui/HibernationSettings'
 import { queueFirstMessage, useFirstMessages } from '../components/workbench-ui/firstMessage'
 import { createClientID } from '../lib/workbench'
 import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, prefixModeBarItems, type PrefixAction } from '../lib/keymap'
@@ -31,8 +30,7 @@ import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
-import { hibernationMode, keptAwake, paneHibernation, sessionStatusText, wakesOnOpen, withKeepAwake, withoutClosed } from '../lib/hibernation'
-import { wakePane } from '../lib/wake'
+import { canHibernate, hibernateConfirmation, hibernateError, hibernationMode, paneHibernation, sessionStatusText, withHibernated, withoutClosed } from '../lib/hibernation'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
 import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
@@ -933,6 +931,18 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const paneKind = (pane: Pane) => snapshot?.agents.some((agent) => agent.pane_id === pane.pane_id) ? '会话' : '终端'
   const renameSession = (pane: Pane) => openPrompt({ title: `重命名${paneKind(pane)}`, label: '名称', value: pane.label || '', placeholder: paneTitle({ ...pane, label: undefined }), submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
   const sessionStatusLabel = (pane: Pick<Pane, 'pane_id' | 'agent_status'>) => sessionStatusText(paneHibernation(hibernation, pane.pane_id), pane.agent_status)
+  // 「休眠此会话」：只在用户确认后休眠；不能休眠时原样显示服务端的原因。
+  const hibernateSession = async (pane: Pane) => {
+    const { message, ...options } = hibernateConfirmation
+    if (!await confirm(message, options)) return
+    setActionError('')
+    try {
+      await api.hibernate(hostID, pane.pane_id)
+      setHibernation((current) => withHibernated(current, pane.pane_id))
+    } catch (reason) {
+      setActionError(hibernateError(reason))
+    }
+  }
 
   const sessionItems = (pane: Pane): ContextMenuItem[] => {
     const what = paneKind(pane)
@@ -941,13 +951,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       { id: 'rename', label: '重命名', icon: <Pencil size={15}/>, onSelect: () => renameSession(pane) },
     ]
     if (pane.label) items.push({ id: 'clear-name', label: '清除名称', icon: <X size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.rename', { pane_id: pane.pane_id, label: null }) }) })
-    if (pane.agent === 'claude') {
-      const on = keptAwake(hibernation, pane.pane_id)
-      items.push({ id: 'keep-awake', label: '保持唤醒', icon: <AlarmClock size={15}/>, hint: on ? '已开启' : undefined, tooltip: '开启后空闲再久也不休眠这个会话', onSelect: () => runAction(async () => {
-        await api.setKeepAwake(hostID, pane.pane_id, !on)
-        setHibernation((current) => current && withKeepAwake(current, pane.pane_id, !on))
-      }) })
-    }
+    if (canHibernate(pane.agent, paneHibernation(hibernation, pane.pane_id))) items.push({ id: 'hibernate', label: '休眠此会话', icon: <Moon size={15}/>, tooltip: 'Claude 退出以释放远程主机资源，会话记录保留', onSelect: () => void hibernateSession(pane) })
     if (consoleShowsChat(pane)) {
       const screen = showsScreen(pane)
       items.push({ id: 'view', label: screen ? '显示为对话' : '显示为画面', icon: screen ? <MessageSquare size={15}/> : <ScrollText size={15}/>, tooltip: screen ? undefined : '按屏幕宽度重排终端文字，不改远端尺寸', onSelect: () => setPaneMode(pane.pane_id, screen ? 'chat' : 'screen') })
@@ -1136,12 +1140,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setTabID(location.tab_id)
     setPaneID(location.pane_id)
   }
-  // 打开休眠会话的终端视图就恢复它；恢复失败过的留给用户先看终端。
-  const wakeIfHibernated = (targetPaneID: string) => {
-    if (wakesOnOpen(paneHibernation(hibernation, targetPaneID))) void wakePane(hostID, targetPaneID)
-  }
+  // 打开终端只是换个视图看同一个 pane：休眠的会话照旧休眠，恢复只走「恢复」或发消息。
   const setUiTerminalOpen = (targetPaneID: string, open: boolean) => {
-    if (open) wakeIfHibernated(targetPaneID)
     setMobileToolsOpen(false)
     setUiTerminalPanes((current) => {
       const next = new Set(current)
@@ -1495,7 +1495,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <SwitcherGroup title="操作">{!uiMode && <>{paneID && <button aria-pressed={paneModeFor(paneID) === 'chat'} onClick={() => { togglePaneMode(paneID, paneModeFor(paneID) === 'chat' ? 'terminal' : 'chat'); setSwitcherOpen(false) }}>{paneModeFor(paneID) === 'chat' ? <SquareTerminal size={16}/> : <MessageSquare size={16}/>}<span><strong>{paneModeFor(paneID) === 'chat' ? '切换到终端视图' : '切换到对话视图'}</strong><small>{paneModeFor(paneID) === 'chat' ? '回到完整终端' : '读取终端文本并发送输入'}</small></span></button>}{paneID && <button aria-pressed={paneModeFor(paneID) === 'screen'} onClick={() => { togglePaneMode(paneID, paneModeFor(paneID) === 'screen' ? 'terminal' : 'screen'); setSwitcherOpen(false) }}>{paneModeFor(paneID) === 'screen' ? <SquareTerminal size={16}/> : <ScrollText size={16}/>}<span><strong>{paneModeFor(paneID) === 'screen' ? '切换到终端视图' : '切换到画面视图'}</strong><small>{paneModeFor(paneID) === 'screen' ? '回到完整终端' : '按屏幕宽度重排终端文字，不改远端尺寸'}</small></span></button>}{mobile && <button onClick={() => { patchInput({ composerOpen: !composerOpen }); setSwitcherOpen(false) }}><Keyboard size={16}/><span><strong>{composerOpen ? '收起输入框' : '打开输入框'}</strong></span></button>}<button onClick={() => void runPrefixAction('v')}><Columns2 size={16}/><span><strong>左右分屏</strong></span></button><button onClick={() => void runPrefixAction('-')}><Rows2 size={16}/><span><strong>上下分屏</strong></span></button><button onClick={() => void runPrefixAction('z')}><ZoomIn size={16}/><span><strong>聚焦当前终端</strong></span></button></>}<button onClick={() => { setSwitcherOpen(false); setSettingsOpen(true) }}><Settings size={16}/><span><strong>设置</strong></span></button></SwitcherGroup>
       {actionError && <div className="switcher-feedback" role="alert"><span>{actionError}</span><button aria-label="关闭错误提示" onClick={() => setActionError('')}><X size={16}/></button></div>}
     </Modal>}
-    {settingsOpen && <Modal title="工作台设置" className="settings-modal" closeLabel="关闭设置" onClose={() => setSettingsOpen(false)}><div className="form-stack"><div className="setting-row"><span><strong>界面外观</strong><small>导航与弹窗配色；网站和终端主题单独设置。</small></span><AppearanceToggle scope="workbench"/></div>{uiMode ? <details className="setup-details" open={settingsOpen === 'terminal'}><summary>终端显示</summary><div className="form-stack">{terminalSettings}</div></details> : terminalSettings}<div className="setting-row"><span><strong>Agent 通知</strong><small>{notificationHint}</small></span><Button className="button-secondary" disabled={iosWithoutNotification || notificationPermission === 'denied'} onClick={async () => { setNotificationPermission(await enablePushNotifications()); pushStatusRef.current = null }}><Bell size={15}/>{notificationButtonLabel}</Button></div><HibernationSettingsForm hostID={hostID}/><Button className="button-primary" onClick={() => setSettingsOpen(false)}>完成</Button></div></Modal>}
+    {settingsOpen && <Modal title="工作台设置" className="settings-modal" closeLabel="关闭设置" onClose={() => setSettingsOpen(false)}><div className="form-stack"><div className="setting-row"><span><strong>界面外观</strong><small>导航与弹窗配色；网站和终端主题单独设置。</small></span><AppearanceToggle scope="workbench"/></div>{uiMode ? <details className="setup-details" open={settingsOpen === 'terminal'}><summary>终端显示</summary><div className="form-stack">{terminalSettings}</div></details> : terminalSettings}<div className="setting-row"><span><strong>Agent 通知</strong><small>{notificationHint}</small></span><Button className="button-secondary" disabled={iosWithoutNotification || notificationPermission === 'denied'} onClick={async () => { setNotificationPermission(await enablePushNotifications()); pushStatusRef.current = null }}><Bell size={15}/>{notificationButtonLabel}</Button></div><Button className="button-primary" onClick={() => setSettingsOpen(false)}>完成</Button></div></Modal>}
     {helpOpen && <Modal title="快捷键" className="keymap-modal" closeLabel="关闭快捷键" onClose={() => setHelpOpen(false)}><div className="keymap-help">{keymapHelpGroups().map((group) => <section key={group.id} className="keymap-group"><h3>{group.title}</h3><ul>{group.entries.map((entry) => <li key={entry.chord} className={entry.implemented ? undefined : 'keymap-unimplemented'}><kbd>{entry.chord}</kbd><span>{entry.label}</span></li>)}</ul></section>)}</div></Modal>}
     {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} sheet={mobile} label={contextMenuLabel(contextMenu.target.kind)} items={contextItems(contextMenu.target)} onClose={() => setContextMenu(null)}/>}
     {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)}/>}

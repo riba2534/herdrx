@@ -1,4 +1,4 @@
-import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, PaneMultiAnswer, PaneSkillsResult, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, FileContent, HibernationEvent, HibernationSettings, WakeResult } from '../types'
+import type { HerdrCapabilities, HerdrStartResult, Host, User, AdminUser, LoginSession, Invite, AuditEntry, Pagination, InstanceSettings, SSHKey, HostFolder, WorkbenchSession, AgentOverview, PanePromptInput, PanePromptResult, PaneDialog, PaneMultiAnswer, PaneSkillsResult, LaunchersResult, HostAgentsResult, StartSessionInput, StartSessionResult, DirectoryListing, FileContent, HibernationEvent, HibernateResult, WakeResult } from '../types'
 
 let csrfToken = ''
 let sessionID = ''
@@ -164,11 +164,9 @@ export const api = {
   },
   startSession: (hostID: string, input: StartSessionInput) =>
     request<StartSessionResult>(`/api/hosts/${encodeURIComponent(hostID)}/sessions`, { method: 'POST', body: JSON.stringify(input) }),
-  hibernation: (hostID: string) => request<{ settings: HibernationSettings; keep_awake: string[] }>(`/api/hosts/${encodeURIComponent(hostID)}/hibernation`),
-  setHibernation: (hostID: string, input: Omit<HibernationSettings, 'updated_at'>) =>
-    request<{ settings: HibernationSettings }>(`/api/hosts/${encodeURIComponent(hostID)}/hibernation`, { method: 'PUT', body: JSON.stringify(input) }),
-  setKeepAwake: (hostID: string, paneID: string, on: boolean) =>
-    request<{ pane_id: string; on: boolean }>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/keep-awake`, { method: 'PUT', body: JSON.stringify({ on }) }),
+  // 只在用户确认「休眠此会话」后调用；不能休眠时 409，error 是给用户看的中文说明。
+  hibernate: (hostID: string, paneID: string) =>
+    request<HibernateResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/hibernate`, { method: 'POST', body: JSON.stringify({}) }),
   wake: (hostID: string, paneID: string, input: { new_tab?: boolean; retry?: boolean }) =>
     request<WakeResult>(`/api/hosts/${encodeURIComponent(hostID)}/panes/${encodeURIComponent(paneID)}/wake`, { method: 'POST', body: JSON.stringify(input) }),
   sessionHibernations: (hostID: string, sessionID: string) =>

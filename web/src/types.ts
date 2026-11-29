@@ -148,12 +148,13 @@ export type Snapshot = {
 }
 // pane_id → the state_change_seq this user last looked at in the Web client.
 export type SeenRounds = Record<string, number>
-// 空闲休眠：Claude 退出后快照仍按原会话显示，panes 给出每个休眠 pane 的状态，modes 是休眠前的 `--permission-mode` 取值。
+// 手动休眠：用户确认后 Claude 退出，快照仍按原会话显示，panes 给出每个休眠 pane 的状态，modes 是休眠前的 `--permission-mode` 取值。
 export type HibernationState = 'hibernating' | 'hibernated' | 'waking' | 'wake_failed'
 // 休眠时终端跟着关掉的会话（pane 的根进程不是交互 shell）：只能在新标签页恢复，或忽略。
 export type ClosedHibernation = { pane_id: string; workspace_id: string; session_id: string; label?: string; name?: string; title?: string; cwd?: string; closed_at: string }
-export type HibernationStatus = { enabled: boolean; panes: Record<string, HibernationState>; modes: Record<string, string>; keep_awake: string[]; closed: ClosedHibernation[] }
-export type HibernationSettings = { enabled: boolean; idle_minutes: number; collab_hours: number; allow_unknown_launcher: boolean; updated_at: string }
+export type HibernationStatus = { panes: Record<string, HibernationState>; modes: Record<string, string>; closed: ClosedHibernation[] }
+// 休眠成功（POST /api/hosts/{id}/panes/{pane}/hibernate）。
+export type HibernateResult = { state: 'hibernated'; pane_id: string; session_id: string }
 // 一个会话休眠、恢复的时间（GET /api/hosts/{id}/sessions/{session}/hibernations），取自审计。
 export type HibernationEvent = { kind: 'hibernated' | 'resumed'; at: string }
 // 唤醒成功（POST /api/hosts/{id}/panes/{pane}/wake）：在新标签页恢复时 pane 是新建的那个。
@@ -186,7 +187,6 @@ export type AgentOverviewItem = {
   state_change_seq: number
   cwd?: string
   hibernation?: HibernationState
-  keep_awake?: boolean
 }
 // A pane without an Agent; phones list these under the 终端 filter.
 export type AgentOverviewTerminal = {

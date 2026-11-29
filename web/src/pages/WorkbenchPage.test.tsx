@@ -65,7 +65,6 @@ vi.mock('../lib/api', () => ({
     saveWorkbenchSession: vi.fn().mockResolvedValue({ session: { host_id: 'host' } }),
     panePrompt: vi.fn().mockResolvedValue({ delivered: 'sent' }),
     paneDialog: vi.fn().mockResolvedValue({ dialog: null }),
-    hibernation: vi.fn().mockResolvedValue({ settings: { enabled: false, idle_minutes: 60, allow_unknown_launcher: false, updated_at: '' }, keep_awake: [] }),
     agents: vi.fn(),
     markAgentSeen: vi.fn(),
   },
@@ -319,7 +318,7 @@ describe('workbench shell sidebar', () => {
     await waitForRestoredWorkbench()
     const agentRow = () => document.querySelector('.agent-row[aria-current="true"]') as HTMLElement
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('空闲')
-    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: {}, keep_awake: [], closed: [] }))
+    act(() => emitSnapshot(snapshot, { panes: { 'w1:p1': 'hibernated' }, modes: {}, closed: [] }))
     expect(agentRow().querySelector('.agent-state')).toHaveTextContent('已休眠')
     expect(agentRow()).toHaveAttribute('data-tooltip', 'agent1 · 1 · 已休眠')
   })
@@ -600,7 +599,7 @@ describe('workbench composer', () => {
     render(<WorkbenchPage hostID="host"/>)
     const pane = await screen.findByTestId('terminal-pane-w1:p1')
     expect(pane).not.toHaveAttribute('data-hibernation')
-    act(() => emitSnapshot(snapshot, { enabled: true, panes: { 'w1:p1': 'hibernated' }, modes: { 'w1:p1': 'bypassPermissions' }, keep_awake: [], closed: [] }))
+    act(() => emitSnapshot(snapshot, { panes: { 'w1:p1': 'hibernated' }, modes: { 'w1:p1': 'bypassPermissions' }, closed: [] }))
     expect(pane).toHaveAttribute('data-hibernation', 'hibernated')
     expect(pane).toHaveAttribute('data-hibernation-mode', 'bypass')
   })

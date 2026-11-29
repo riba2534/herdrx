@@ -9,7 +9,7 @@ import type { ClosedHibernation, HibernationEvent, HibernationState, Hibernation
 
 /** 休眠在界面上的判断和文案只在这里：会话是否休眠、状态和横幅显示什么、终端已关闭的会话怎么提示、对话里的分隔线。 */
 
-export const noHibernation: HibernationStatus = { enabled: false, panes: {}, modes: {}, keep_awake: [], closed: [] }
+export const noHibernation: HibernationStatus = { panes: {}, modes: {}, closed: [] }
 
 /** pane 的休眠状态；Claude 在运行时为空。 */
 export function paneHibernation(status: HibernationStatus | null | undefined, paneID: string): HibernationState | undefined {
@@ -23,12 +23,36 @@ export function hibernationMode(status: HibernationStatus | null | undefined, pa
   return recordedModes[status?.modes[paneID] ?? ''] ?? null
 }
 
-export function keptAwake(status: HibernationStatus | null | undefined, paneID: string) {
-  return Boolean(status?.keep_awake.includes(paneID))
+/**
+ * 休眠只由用户显式触发：会话菜单或任务列表里点「休眠此会话」并确认。只有在运行、没在休眠或恢复中的
+ * Claude 会话才给这一项；服务端仍会再查一遍，不能休眠时返回原因。
+ */
+export function canHibernate(agent: string | undefined, state: HibernationState | undefined) {
+  return agent === 'claude' && state === undefined
 }
 
-export function withKeepAwake(status: HibernationStatus, paneID: string, on: boolean): HibernationStatus {
-  return { ...status, keep_awake: on ? [...status.keep_awake.filter((id) => id !== paneID), paneID] : status.keep_awake.filter((id) => id !== paneID) }
+/** 「休眠空闲会话」的候选：空闲或已完成、还没休眠的 Claude 会话。 */
+export function idleHibernationCandidate(item: { agent?: string; agent_status: string; hibernation?: HibernationState }) {
+  return canHibernate(item.agent, item.hibernation) && (item.agent_status === 'idle' || item.agent_status === 'done')
+}
+
+/** 休眠前的确认：说清会发生什么、怎么恢复。会话菜单和任务列表共用。 */
+export const hibernateConfirmation = {
+  title: '休眠此会话',
+  confirmLabel: '休眠',
+  danger: false,
+  message: 'Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。',
+}
+
+/** 休眠成功后先在本页标成已休眠，不等下一份快照。 */
+export function withHibernated(status: HibernationStatus | null, paneID: string): HibernationStatus {
+  const current = status ?? noHibernation
+  return { ...current, panes: { ...current.panes, [paneID]: 'hibernated' } }
+}
+
+/** 休眠接口的失败原因：服务端的中文说明原样给用户看。 */
+export function hibernateError(reason: unknown) {
+  return reason instanceof Error && reason.message ? reason.message : '没能休眠这个会话，请稍后重试'
 }
 
 /** 终端已关闭的会话恢复或忽略后先从本页拿掉，不等下一份快照。 */
@@ -36,16 +60,13 @@ export function withoutClosed(status: HibernationStatus, paneID: string): Hibern
   return { ...status, closed: status.closed.filter((session) => session.pane_id !== paneID) }
 }
 
-/** 打开会话的终端或聚焦输入框时顺手唤醒：只唤醒已经休眠好的，恢复失败过的留给用户先看终端。 */
-export const wakesOnOpen = (state: HibernationState | undefined) => state === 'hibernated'
-
 /** 会话的状态文字：休眠中按休眠状态说，否则按 Agent 状态。 */
 export function sessionStatusText(state: HibernationState | undefined, agentStatus: string) {
   return agentStatusLabel(state || agentStatus)
 }
 
 const notices: Record<HibernationState, string> = {
-  hibernating: 'Claude 空闲已久，正在退出休眠；会话记录仍可查看。',
+  hibernating: '正在休眠：Claude 正在退出，会话记录仍可查看。',
   hibernated: '会话已休眠：Claude 已退出，会话记录仍可查看。发消息或点「恢复」会在原来的终端里恢复它。',
   waking: '正在恢复会话…',
   wake_failed: '上一次恢复没有确认成功。请先切到终端确认 Claude 没在运行，再点「恢复」。',

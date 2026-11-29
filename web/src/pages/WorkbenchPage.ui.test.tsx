@@ -4,7 +4,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HibernationStatus, Pane, SeenRounds, Snapshot } from '../types'
 import { WorkbenchPage } from './WorkbenchPage'
-import { api } from '../lib/api'
+import { api, APIError } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { clearPaneViewModes, readPaneViewMode, writePaneViewMode } from '../lib/paneViewMode'
 import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
@@ -53,10 +53,9 @@ vi.mock('../lib/api', () => ({
     hostAgents: vi.fn(),
     startSession: vi.fn(),
     markAgentSeen: vi.fn(),
-    setKeepAwake: vi.fn(),
+    hibernate: vi.fn(),
     wake: vi.fn(),
     dismissHibernation: vi.fn(),
-    hibernation: vi.fn().mockResolvedValue({ settings: { enabled: false, idle_minutes: 60, allow_unknown_launcher: false, updated_at: '' }, keep_awake: [] }),
   },
   APIError: class APIError extends Error {
     constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -475,7 +474,7 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
     const menu = screen.getByRole('menu')
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '显示为画面', '打开终端', '在 Shell 中打开', '关闭会话'])
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '休眠此会话', '显示为画面', '打开终端', '在 Shell 中打开', '关闭会话'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '打开终端' }))
     expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
@@ -501,46 +500,58 @@ describe('Web UI mode', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
-  it('marks a hibernated session and keeps a session awake from its menu', async () => {
-    vi.mocked(api.setKeepAwake).mockReset().mockResolvedValue({ pane_id: 'p1', on: true })
+  it('hibernates a Claude session from its menu only after confirming, then marks it hibernated', async () => {
+    vi.mocked(api.hibernate).mockReset().mockResolvedValue({ state: 'hibernated', pane_id: 'p1', session_id: 's1' })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: 'hibernated' }, modes: {}, keep_awake: [], closed: [] })))
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
+    const confirm = await screen.findByRole('alertdialog', { name: '休眠此会话' })
+    expect(confirm).toHaveTextContent('Claude 会退出以释放远程主机资源，会话记录保留；之后点「恢复」或在这个会话里发消息，会在原终端恢复。')
+    expect(api.hibernate).not.toHaveBeenCalled()
+    fireEvent.click(within(confirm).getByRole('button', { name: '休眠' }))
+    await waitFor(() => expect(api.hibernate).toHaveBeenCalledWith('host', 'p1'))
+    expect(await screen.findByText(/会话已休眠：Claude 已退出/)).toBeInTheDocument()
     expect(sessionRow(/Claude 会话\s*已休眠$/)).toBeInTheDocument()
-    expect(screen.getByText(/会话已休眠：Claude 已退出/)).toBeInTheDocument()
-
+    // 已休眠的会话不再给这一项；没有 Agent 的终端也没有。
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '保持唤醒' }))
-    await waitFor(() => expect(api.setKeepAwake).toHaveBeenCalledWith('host', 'p1', true))
-    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /保持唤醒\s*已开启/ })).toBeInTheDocument()
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: '休眠此会话' })).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '构建 的操作' }))
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: '休眠此会话' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /保持唤醒/ })).not.toBeInTheDocument()
   })
 
-  it('wakes a hibernated session when its terminal is opened from the title bar or the menu', async () => {
+  it('shows the reason as given when a session cannot be hibernated', async () => {
+    vi.mocked(api.hibernate).mockReset().mockRejectedValue(new APIError(409, 'not_idle', 'Claude 正在工作，等这一轮结束后再休眠'))
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '休眠此会话' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: '休眠此会话' })).getByRole('button', { name: '休眠' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Claude 正在工作，等这一轮结束后再休眠')
+    expect(screen.queryByText(/会话已休眠/)).not.toBeInTheDocument()
+  })
+
+  it('leaves a hibernated session hibernated when its terminal is opened from the title bar or the menu', async () => {
     vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    const hibernate = (state: 'hibernated' | 'wake_failed') => act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: { p1: state }, modes: {}, keep_awake: [], closed: [] })))
-    hibernate('wake_failed')
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { panes: { p1: 'hibernated' }, modes: {}, closed: [] })))
     fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
+    expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '对话' }))
-    expect(api.wake).not.toHaveBeenCalled()
-    hibernate('hibernated')
-    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: '终端' }))
-    expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined })
-    // 关上终端不算打开。
-    fireEvent.click(screen.getByRole('button', { name: '对话' }))
-    await waitFor(() => expect(api.wake).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
-    await waitFor(() => expect(api.wake).toHaveBeenCalledTimes(2))
+    expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
+    expect(api.wake).not.toHaveBeenCalled()
   })
 
   it('tells about a session whose terminal closed while hibernated until it is dismissed', async () => {
     vi.mocked(api.dismissHibernation).mockReset().mockResolvedValue({ pane_id: 'p9' })
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { enabled: true, panes: {}, modes: {}, keep_awake: [], closed: [{ pane_id: 'p9', workspace_id: 'w1', session_id: 'session-9', title: '旧会话', closed_at: '2026-11-20T08:00:00Z' }] })))
+    act(() => snapshotListeners.forEach((listener) => listener(snapshot, {}, { panes: {}, modes: {}, closed: [{ pane_id: 'p9', workspace_id: 'w1', session_id: 'session-9', title: '旧会话', closed_at: '2026-11-20T08:00:00Z' }] })))
     expect(screen.getByText(/「旧会话」休眠时终端跟着关掉了/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '忽略' }))
     await waitFor(() => expect(screen.queryByText(/「旧会话」/)).not.toBeInTheDocument())
@@ -802,14 +813,14 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
   })
 
-  it('opens the terminal of the pane a link names with terminal=1, waking it, and drops the parameters', async () => {
+  it('opens the terminal of the pane a link names with terminal=1 without waking it, and drops the parameters', async () => {
     vi.mocked(api.wake).mockReset().mockResolvedValue({ state: 'awake', pane_id: 'p1' })
     window.history.replaceState(null, '', '/h/host?pane=p1&terminal=1')
-    firstHibernation = { enabled: true, panes: { p1: 'hibernated' }, modes: {}, keep_awake: [], closed: [] }
+    firstHibernation = { panes: { p1: 'hibernated' }, modes: {}, closed: [] }
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
     expect(window.location.search).toBe('')
-    await waitFor(() => expect(api.wake).toHaveBeenCalledWith('host', 'p1', { new_tab: undefined, retry: undefined }))
+    expect(api.wake).not.toHaveBeenCalled()
   })
 
   it('opens the pane a link names without its terminal when terminal=1 is missing', async () => {
