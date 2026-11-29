@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { APIError, api, authenticationGeneration, currentSessionID, invalidateAuthentication, onAuthEvent } from './lib/api'
+import { clearChatCopies, retainChatCopies } from './lib/chatOfflineCopyStore'
 import type { User } from './types'
 
 type AuthState = {
@@ -86,6 +87,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const off = onAuthEvent((event) => {
+      // 对话离线副本只属于当前登录会话：登出、失效、被撤销时删库，换了登录只留新的，
+      // 从应用启动起就生效，不看对话页有没有加载过。
+      void (event.kind === 'expired' ? clearChatCopies() : retainChatCopies(event.sessionID))
       if (event.kind === 'expired') {
         refreshSequence.current++
         activeCheck.current?.abort(); activeCheck.current = null
