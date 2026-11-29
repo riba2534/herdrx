@@ -11,7 +11,7 @@ import (
 )
 
 // ClaudeLogEndpoint 读 Claude 会话记录的原始字节。会话记录接口给的是解析后的对话，
-// 去掉了其他会话发来的消息和工具结果的结构化字段；空闲休眠要靠它们查协作和定时任务。
+// 去掉了其他会话发来的消息和工具结果的结构化字段；休眠前要靠它们查协作和定时任务。
 type ClaudeLogEndpoint interface {
 	ClaudeLog(ctx context.Context, cwd, sessionID string, offset int64) (ClaudeLogChunk, error)
 }

@@ -192,7 +192,7 @@ func (a *API) panePrompt(writer http.ResponseWriter, request *http.Request) {
 
 	ctx, cancel := context.WithTimeout(request.Context(), promptCheckTimeout)
 	defer cancel()
-	// 和休眠循环共用 pane 锁：读屏到发完之间，这个 Claude 不会被 /exit。
+	// 和手动休眠共用 pane 锁：读屏到发完之间，这个 Claude 不会被 /exit。
 	unlock, err := a.prompts.answers.lock(ctx, host.ID+"\x00"+paneID)
 	if err != nil {
 		writeError(writer, http.StatusConflict, "pane_busy", "这个会话正在处理另一个操作，什么都没有发送，请稍后重试")
