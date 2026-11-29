@@ -25,17 +25,11 @@ describe('prefix keymap', () => {
     expect(matchPrefixAction(key({ key: 'n', shiftKey: true }))?.binding.action).toBe('new-workspace')
   })
 
-  it('has no split, zoom, resize or tab bindings', () => {
-    for (const pressed of ['v', '-', 'z', 'r', 'h', 'n', 'p', '2']) expect(matchPrefixAction(key({ key: pressed }))).toBeUndefined()
-    expect(matchPrefixAction(key({ key: 'H', shiftKey: true }))).toBeUndefined()
-    expect(matchPrefixAction(key({ key: 'T', shiftKey: true }))).toBeUndefined()
+  it('maps Ctrl+B 2 to switch-tab index 2', () => {
+    const match = matchPrefixAction(key({ key: '2' }))
+    expect(match?.binding.action).toBe('switch-tab')
+    expect(match?.tabIndex).toBe(2)
     expect(prefixKeyId(key({ key: '2' }))).toBe('2')
-  })
-
-  it('maps C to a new terminal and Tab to the sidebar order', () => {
-    expect(matchPrefixAction(key({ key: 'c' }))?.binding).toMatchObject({ action: 'new-terminal', label: '新建终端' })
-    expect(matchPrefixAction(key({ key: 'Tab' }))?.binding.action).toBe('cycle-pane-next')
-    expect(matchPrefixAction(key({ key: 'Tab', shiftKey: true }))?.binding.action).toBe('cycle-pane-previous')
   })
 
   it('ignores composer and search fields as prefix targets', () => {
@@ -53,14 +47,13 @@ describe('prefix keymap', () => {
     expect(isLocalInputTarget(terminal)).toBe(false)
   })
 
-  it('lists help groups without tabs or splits', () => {
+  it('lists help groups and marks resize-mode as implemented', () => {
     const groups = keymapHelpGroups()
-    expect(groups.map((group) => group.title)).toEqual(['全局', '导航', '终端'])
-    const cycle = groups.find((group) => group.id === 'navigation')?.entries.find((entry) => entry.chord === 'Ctrl+B Tab')
-    expect(cycle).toEqual({ chord: 'Ctrl+B Tab', label: '按侧栏顺序切到下一个会话', implemented: true })
-    expect(groups.flatMap((group) => group.entries.map((entry) => entry.label)).join(' ')).not.toMatch(/分屏|标签页/)
+    expect(groups.map((group) => group.title)).toEqual(['全局', '导航', '标签', '终端'])
+    const resize = groups.find((group) => group.id === 'pane')?.entries.find((entry) => entry.chord === 'Ctrl+B R')
+    expect(resize).toEqual({ chord: 'Ctrl+B R', label: '调整分屏比例', implemented: true })
     expect(prefixModeBarItems()).toContain('? 帮助')
-    expect(prefixModeBarItems()).toContain('c 新终端')
+    expect(prefixModeBarItems()).toContain('r 比例')
     expect(prefixModeBarItems()[0]).toBe('esc 取消')
   })
 })

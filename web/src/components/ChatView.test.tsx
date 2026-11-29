@@ -155,20 +155,12 @@ function claudeScreen(mode: string, { spinner = '', seq = 1 } = {}) {
   return { pane_id: 'p1', gen: 1, seq, full: true, lines, total: lines.length } satisfies ScreenFrame
 }
 
-// 工作台标题栏的替身：会话记录的菜单项直接画成按钮，不可点的那项连同提示（已确认、DSH）画成文字。
-function headerStub(items: ContextMenuItem[]) {
-  return <header>{items.map((item) => item.disabled
-    ? <span key={item.id}>{item.label}{item.hint && <small>{item.hint}</small>}</span>
-    : <button key={item.id} type="button" onClick={item.onSelect}>{item.label}</button>)}</header>
-}
-
 function props(overrides: Record<string, unknown> = {}) {
   return {
     hostID: 'host', pane: basePane, connected: true, compact: false,
     client: createClient(),
     submit: vi.fn().mockResolvedValue(undefined),
     onSwitchToTerminal: vi.fn(),
-    renderHeader: headerStub,
     ...overrides,
   } as Parameters<typeof ChatView>[0]
 }
@@ -632,7 +624,7 @@ describe('degraded states', () => {
     render(<ChatView {...props({ onSwitchToTerminal, pane: { ...basePane, agent: 'gemini' } })}/>)
     expect(await screen.findByText('暂不支持结构化会话记录')).toBeVisible()
     expect(screen.getByText(/该终端运行的 gemini/)).toBeVisible()
-    fireEvent.click(screen.getAllByRole('button', { name: '打开终端' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: '切回终端' })[0])
     expect(onSwitchToTerminal).toHaveBeenCalled()
   })
 
@@ -648,6 +640,7 @@ describe('degraded states', () => {
     render(<ChatView {...props()}/>)
     expect(await screen.findByText('这个会话还没有记录')).toBeVisible()
     expect(screen.getByText(/Herdr 已上报这个终端正在写的会话/)).toBeVisible()
+    expect(screen.getByText(/写下第一条记录后自动打开/)).toBeVisible()
     expect(document.querySelectorAll('.chat-candidate')).toHaveLength(0)
     expect(screen.getByRole('textbox', { name: '对话输入内容' })).toBeEnabled()
 
@@ -777,7 +770,7 @@ describe('degraded states', () => {
       boundPage([text('a2', 'assistant', '新的回答')], { next_cursor: 'cur-2' }),
     ))
     const onSwitchToTerminal = vi.fn()
-    render(<ChatView {...props({ onSwitchToTerminal })}/>)
+    render(<ChatView {...props({ variant: 'console', onSwitchToTerminal })}/>)
     fireEvent.click(await screen.findByRole('button', { name: /aaaa1111/ }))
     await waitFor(() => expect(screen.getByText('回答')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '刷新会话记录' }))
@@ -805,6 +798,7 @@ describe('degraded states', () => {
     render(<ChatView {...props({ connected: false })}/>)
     expect(screen.getByRole('alert')).toHaveTextContent('主机未连接')
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '显示终端' })).toBeVisible()
   })
 
   it('leaves only the transcript operable while read-only', async () => {
@@ -1037,31 +1031,53 @@ describe('hibernation marks', () => {
   })
 })
 
-describe('console layout', () => {
-  it('renders the centered console layout', async () => {
+describe('console variant', () => {
+  it('renders the centered console layout and opens the pane terminal', async () => {
+    const onSwitchToTerminal = vi.fn()
     transcriptServer(sequence(boundPage([text('u1', 'user', '问'), text('a1', 'assistant', '答')], { binding: 'verified', session: 'cand-1' })))
-    render(<ChatView {...props()}/>)
+    render(<ChatView {...props({ onSwitchToTerminal, variant: 'console' })}/>)
     await screen.findByText('答')
     const view = screen.getByRole('region', { name: '对话视图' })
     expect(view).toHaveAttribute('data-variant', 'console')
     expect(view.querySelector('.chat-log > .chat-column')).not.toBeNull()
     // 已绑定时不再重复「回答来自会话记录」的说明。
     expect(screen.queryByRole('note')).toBeNull()
+    expect(screen.getByRole('button', { name: '打开终端' })).toHaveAttribute('data-tooltip', '在这里打开终端（任务不中断）')
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands the session-record actions to the workbench header instead of drawing its own row', async () => {
+    const mock = transcriptServer(sequence(boundPage([text('a1', 'assistant', '答')], { binding: 'verified', session: 'cand-1', candidates: candidatesPage.candidates })))
+    // 工作台标题栏的替身：可点的菜单项画成按钮，不可点的那项连同提示（已确认、DSH）画成文字。
+    const renderHeader = (items: ContextMenuItem[]) => <header data-testid="session-header">{items.map((item) => item.disabled
+      ? <span key={item.id}>{item.label}{item.hint && <small>{item.hint}</small>}</span>
+      : <button key={item.id} type="button" onClick={item.onSelect}>{item.label}</button>)}</header>
+    render(<ChatView {...props({ variant: 'console', renderHeader })}/>)
+    await screen.findByText('答')
+    const header = screen.getByTestId('session-header')
+    expect(within(header).getByText('已确认')).toBeVisible()
+    expect(document.querySelector('.chat-head-bar')).toBeNull()
+    expect(screen.queryByRole('button', { name: '显示终端' })).toBeNull()
+    fireEvent.click(within(header).getByRole('button', { name: '重新选择会话记录' }))
+    await waitFor(() => expect(String(mock.mock.calls.at(-1)?.[0])).toContain('manual=1'))
   })
 
   it('shows only the waiting state while the reported session has no records yet', async () => {
     transcriptServer(sequence({ supported: true, agent: 'claude', reason: 'session_pending', candidates: [], messages: [] }))
-    render(<ChatView {...props()}/>)
+    render(<ChatView {...props({ variant: 'console' })}/>)
     expect(await screen.findByText('这个会话还没有记录')).toBeVisible()
     expect(screen.queryByRole('note')).toBeNull()
   })
 
-  it('leaves out the status bar and cards for panes other than Claude', async () => {
+  it('defaults to the pane variant, without the status bar or cards for panes other than Claude', async () => {
     transcriptServer(sequence(candidatesPage))
     const client = createClient()
     const dialog = vi.spyOn(api, 'paneDialog')
     render(<ChatView {...props({ client, pane: { ...basePane, agent: 'codex', agent_status: 'blocked' } })}/>)
     await screen.findByText('选择此终端的会话记录')
+    expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'pane')
+    expect(screen.getByRole('button', { name: '显示终端' })).toBeVisible()
     expect(client.watchScreen).not.toHaveBeenCalled()
     expect(dialog).not.toHaveBeenCalled()
     expect(document.querySelector('.console-status')).toBeNull()
@@ -1080,12 +1096,12 @@ describe('console status bar and interaction cards', () => {
 
   afterEach(() => setVisibility('visible'))
 
-  /** 渲染对话视图，等第一条记录出来；返回假 client 与它的 `call`。 */
+  /** 渲染 console 变体，等第一条记录出来；返回假 client 与它的 `call`。 */
   async function renderConsole(messages: ChatRecord[], pane: Partial<Pane> = {}) {
     transcriptServer(sequence(verified(messages)))
     const client = createClient()
     const call = vi.mocked(client.call).mockResolvedValue({})
-    render(<ChatView {...props({ client, pane: { ...basePane, ...pane } })}/>)
+    render(<ChatView {...props({ client, variant: 'console', pane: { ...basePane, ...pane } })}/>)
     await screen.findByText((messages[0].blocks[0] as { text: string }).text)
     return { client, call }
   }
@@ -1108,15 +1124,15 @@ describe('console status bar and interaction cards', () => {
   it('shows the mode recorded before hibernation instead of the default the leftover input box reads as', async () => {
     transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '改一下')]))
     const client = createClient()
-    const view = render(<ChatView {...props({ client, hibernation: 'hibernated', hibernationMode: 'acceptEdits' })}/>)
+    const view = render(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: 'acceptEdits' })}/>)
     await screen.findByText('改一下')
     const lines = ['● 正在改 calc.py', '', '─'.repeat(40), '❯ ', '─'.repeat(40), '  ? for shortcuts']
     act(() => client.watches[0].onFrame({ pane_id: 'p1', gen: 1, seq: 1, full: true, lines, total: lines.length }))
     expect(screen.getByRole('button', { name: /当前模式：接受编辑/ })).toBeInTheDocument()
     // 状态栏不认的模式（don't ask）不显示胶囊，也不显示「默认」。
-    view.rerender(<ChatView {...props({ client, hibernation: 'hibernated', hibernationMode: null })}/>)
+    view.rerender(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: null })}/>)
     expect(screen.queryByRole('button', { name: /当前模式/ })).toBeNull()
-    view.rerender(<ChatView {...props({ client })}/>)
+    view.rerender(<ChatView {...props({ client, variant: 'console' })}/>)
     expect(screen.getByRole('button', { name: /当前模式：默认/ })).toBeInTheDocument()
   })
 
@@ -1124,7 +1140,7 @@ describe('console status bar and interaction cards', () => {
     transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '切模式')]))
     const client = createClient()
     const call = vi.mocked(client.call).mockResolvedValue({})
-    render(<ChatView {...props({ client, hibernation: 'hibernated', hibernationMode: 'bypass' })}/>)
+    render(<ChatView {...props({ client, variant: 'console', hibernation: 'hibernated', hibernationMode: 'bypass' })}/>)
     await screen.findByText('切模式')
     act(() => client.watches[0].onFrame(claudeScreen('bypass permissions')))
     const capsule = screen.getByRole('button', { name: /当前模式：免授权/ })
@@ -1137,10 +1153,10 @@ describe('console status bar and interaction cards', () => {
   it('reads the screen only for a visible Claude pane', async () => {
     transcriptServer(sequence(verified([text('u1', 'user', '问')])))
     const client = createClient()
-    const view = render(<ChatView {...props({ client, pane: { ...basePane, agent: 'codex' } })}/>)
+    const view = render(<ChatView {...props({ client, variant: 'console', pane: { ...basePane, agent: 'codex' } })}/>)
     await screen.findByText('问')
     expect(client.watchScreen).not.toHaveBeenCalled()
-    view.rerender(<ChatView {...props({ client })}/>)
+    view.rerender(<ChatView {...props({ client, variant: 'console' })}/>)
     expect(client.watchScreen).toHaveBeenCalledTimes(1)
     act(() => setVisibility('hidden'))
     expect(client.watches[0].stopped).toBe(true)
@@ -1149,7 +1165,7 @@ describe('console status bar and interaction cards', () => {
   it('replaces the input with a question card and brings it back with the draft when the card folds', async () => {
     transcriptServer(sequence(verified([text('u1', 'user', '问我一个问题'), ask])))
     vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
-    render(<ChatView {...props()}/>)
+    render(<ChatView {...props({ variant: 'console' })}/>)
     await screen.findByText('问我一个问题')
     fireEvent.change(screen.getByRole('textbox', { name: '对话输入内容' }), { target: { value: '没发出去的草稿' } })
     const card = await screen.findByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })
@@ -1182,11 +1198,57 @@ describe('console status bar and interaction cards', () => {
     transcriptServer(sequence(verified([multi])))
     vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
     const onSwitchToTerminal = vi.fn()
-    render(<ChatView {...props({ onSwitchToTerminal })}/>)
+    render(<ChatView {...props({ variant: 'console', onSwitchToTerminal })}/>)
     const card = await screen.findByRole('group', { name: 'Claude 在等你回答多选题' })
     expect(card).toHaveTextContent('这道题可以多选')
     fireEvent.click(within(card).getByRole('button', { name: '打开终端' }))
     expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+  })
+
+  describe('in the Shell chat view', () => {
+    it('replaces the input with the same question card as the Web UI', async () => {
+      // 收起状态按这次提问记在模块里：换一个调用编号，不受前面收起过的卡片影响。
+      const shellAsk: ChatRecord = { ...ask, blocks: [{ ...(ask.blocks[0] as Extract<ChatRecord['blocks'][number], { type: 'tool-call' }>), call_id: 'call-ask-shell' }] }
+      transcriptServer(sequence(verified([text('u1', 'user', '问我一个问题'), shellAsk])))
+      vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: question })
+      const client = createClient()
+      render(<ChatView {...props({ client })}/>)
+      await screen.findByText('问我一个问题')
+      expect(screen.getByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'pane')
+      const card = await screen.findByRole('group', { name: 'Claude 在问：测试框架用 pytest 还是 unittest？' })
+      // 选项说明取对话记录，和 Web UI 一样。
+      expect(card).toHaveTextContent('使用 unittest')
+      await waitFor(() => expect(screen.queryByRole('textbox', { name: '对话输入内容' })).toBeNull())
+      expect(document.querySelector('.chat-compose .console-status')).not.toBeNull()
+      expect(client.watchScreen).toHaveBeenCalledTimes(1)
+    })
+
+    it('switches back to the terminal from a multi-select question', async () => {
+      const multi: ChatRecord = { ...ask, blocks: [{ type: 'tool-call', call_id: 'call-multi', name: 'AskUserQuestion', input: { questions: [{ question: '选哪些？', multiSelect: true, options: [{ label: 'a' }, { label: 'b' }] }] } }] }
+      transcriptServer(sequence(verified([multi])))
+      vi.spyOn(api, 'paneDialog').mockResolvedValue({ dialog: null })
+      const onSwitchToTerminal = vi.fn()
+      render(<ChatView {...props({ onSwitchToTerminal })}/>)
+      const card = await screen.findByRole('group', { name: 'Claude 在等你回答多选题' })
+      expect(card).toHaveTextContent('需要到终端里勾选后提交')
+      expect(card).not.toHaveTextContent('Shell')
+      fireEvent.click(within(card).getByRole('button', { name: '切回终端' }))
+      expect(onSwitchToTerminal).toHaveBeenCalledTimes(1)
+    })
+
+    it('only shows the mode while hibernated: clicking it sends nothing to the shell', async () => {
+      transcriptServer((url) => url.includes('/hibernations') ? { events: [] } : verified([text('u1', 'user', '切模式')]))
+      const client = createClient()
+      const call = vi.mocked(client.call).mockResolvedValue({})
+      render(<ChatView {...props({ client, hibernation: 'hibernated', hibernationMode: 'bypass' })}/>)
+      await screen.findByText('切模式')
+      act(() => client.watches[0].onFrame(claudeScreen('bypass permissions')))
+      const capsule = screen.getByRole('button', { name: /当前模式：免授权/ })
+      expect(capsule).toBeDisabled()
+      expect(capsule).toHaveAttribute('data-tooltip', '已休眠，唤醒后才能切换模式')
+      fireEvent.click(capsule)
+      expect(call).not.toHaveBeenCalledWith('pane.send_keys', expect.anything())
+    })
   })
 
   it('interrupts with one Esc key press and reports a failure without retrying', async () => {
@@ -1328,7 +1390,7 @@ describe('offline copy', () => {
   it('shows the saved copy with a note while the first read is outstanding, then gives way to the live transcript', async () => {
     vi.mocked(readChatCopy).mockResolvedValue(offline())
     const { release } = heldTranscript()
-    render(<ChatView {...props()}/>)
+    render(<ChatView {...props({ variant: 'console' })}/>)
     expect(await screen.findByText('上次的回答')).toBeVisible()
     expect(readChatCopy).toHaveBeenCalledWith('host', 'p1')
     expect(screen.getByRole('note')).toHaveTextContent(`离线副本 · 保存于 ${formatChatTime(savedAt)} · 只读，读到最新记录后自动替换`)
@@ -1344,7 +1406,7 @@ describe('offline copy', () => {
   it('drops the copy for another session and does not bring it back on refresh', async () => {
     vi.mocked(readChatCopy).mockResolvedValue(offline())
     const { release } = heldTranscript()
-    render(<ChatView {...props()}/>)
+    render(<ChatView {...props({ variant: 'console' })}/>)
     await screen.findByText('上次的回答')
     await release(verified([text('u9', 'user', '另一个会话')], { session_id: 'eeee3333ffff' }))
     expect(await screen.findByText('另一个会话')).toBeVisible()
@@ -1359,7 +1421,7 @@ describe('offline copy', () => {
     vi.mocked(readChatCopy).mockResolvedValue(offline())
     const onSwitchToTerminal = vi.fn()
     transcriptServer(() => new Response(JSON.stringify({ error: '网关错误' }), { status: 502 }))
-    render(<ChatView {...props({ onSwitchToTerminal })}/>)
+    render(<ChatView {...props({ variant: 'console', onSwitchToTerminal })}/>)
     const line = await screen.findByRole('alert', { name: '读取会话记录失败' })
     await waitFor(() => expect(line).toHaveTextContent('读取最新记录失败（网关错误），上面是离线副本，会自动重试。'))
     expect(screen.getByText('上次的回答')).toBeVisible()

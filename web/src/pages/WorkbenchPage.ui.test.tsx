@@ -7,6 +7,7 @@ import { WorkbenchPage } from './WorkbenchPage'
 import { api } from '../lib/api'
 import { clearComposerDrafts } from '../lib/composerDrafts'
 import { clearPaneViewModes, readPaneViewMode, writePaneViewMode } from '../lib/paneViewMode'
+import { resetWorkbenchModeForTest, WORKBENCH_MODE_STORAGE_KEY } from '../lib/workbenchMode'
 import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbenchSession'
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 import { resetWakesForTest } from '../lib/wake'
@@ -64,10 +65,10 @@ vi.mock('../lib/api', () => ({
   onAuthEvent: () => () => {},
 }))
 vi.mock('../components/TerminalPane', () => ({
-  TerminalPane: (props: { pane: Pane; active: boolean; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
+  TerminalPane: (props: { pane: Pane; active: boolean; viewMode?: string; compact?: boolean; controlsOpen?: boolean; headerControls?: ReactNode; toolsTarget?: HTMLElement | null; onContextMenu?: MouseEventHandler<HTMLElement> }) => <div data-testid={`terminal-pane-${props.pane.pane_id}`} data-active={String(props.active)} data-view-mode={props.viewMode} data-compact={String(Boolean(props.compact))} data-controls-open={String(Boolean(props.controlsOpen))} onContextMenu={props.onContextMenu}>{props.headerControls}{props.toolsTarget && createPortal(<button type="button">终端工具</button>, props.toolsTarget)}</div>,
 }))
 vi.mock('../components/ChatView', () => ({
-  ChatView: (props: { pane: Pane; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode; readOnly?: boolean }) => <div role="region" aria-label="对话视图" data-read-only={props.readOnly ? 'true' : 'false'}>
+  ChatView: (props: { pane: Pane; variant?: string; onSwitchToTerminal: () => void; renderHeader?: (items: []) => ReactNode; readOnly?: boolean }) => <div role="region" aria-label="对话视图" data-variant={props.variant} data-read-only={props.readOnly ? 'true' : 'false'}>
     {props.renderHeader?.([])}{props.pane.pane_id}<textarea aria-label="对话输入内容" className="composer-input"/><button onClick={props.onSwitchToTerminal}>对话里的切到终端</button>
   </div>,
 }))
@@ -98,9 +99,14 @@ function publish(next: Snapshot) {
   act(() => snapshotListeners.forEach((listener) => listener(next, {})))
 }
 
+function setConnection(state: string) {
+  act(() => stateListeners.forEach((listener) => listener(state)))
+}
+
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
+  resetWorkbenchModeForTest()
   resetWorkbenchSessionCache()
   resetFirstMessagesForTest()
   resetWakesForTest()
@@ -142,9 +148,9 @@ afterEach(() => {
 })
 
 describe('Web UI mode', () => {
-  it('opens with sessions in the sidebar, one conversation, no tabs or terminal tools', async () => {
+  it('opens in Web UI mode by default: sessions in the sidebar, one conversation, no tabs or terminal tools', async () => {
     render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByRole('region', { name: '对话视图' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '对话视图' })).toHaveAttribute('data-variant', 'console')
     const sessions = screen.getByRole('navigation', { name: '会话' })
     expect(within(within(sessions).getByRole('region', { name: 'alpha' })).getByRole('button', { name: /^空闲\s*Claude 会话\s*空闲$/ })).toHaveAttribute('aria-current', 'true')
     // 没有 Agent 的 pane 归到「终端」组。
@@ -152,8 +158,9 @@ describe('Web UI mode', () => {
     expect(screen.getByRole('button', { name: 'Claude 会话，点击重命名' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
     for (const name of ['本地输入框', '切换工作区或终端']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-    expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
-    for (const name of ['快捷键', '设置']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    // 模式开关和 Shell 模式一样放在主机栏；侧栏底部另有进 Shell 的入口，以及快捷键和设置。
+    expect(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web UI 模式/ })).toBeChecked()
+    for (const name of ['Shell 工作台', '快捷键', '设置']) expect(within(screen.getByRole('complementary')).getByRole('button', { name })).toBeInTheDocument()
   })
 
   const twoWorkspaces = () => {
@@ -268,6 +275,7 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '对话' }))
     expect(screen.getByRole('region', { name: '对话视图' })).toBeInTheDocument()
     expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
   })
 
   it('keeps a Claude conversation readable under a banner while the host is offline', async () => {
@@ -422,6 +430,8 @@ describe('Web UI mode', () => {
   })
 
   it('shows a Claude session as its read-only screen from the session menu and remembers it per pane', async () => {
+    // Shell 留下的「终端」值按默认的对话处理。
+    writePaneViewMode('host', 'p1', 'terminal')
     const first = render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
     fireEvent.click(screen.getByRole('button', { name: 'Claude 会话 的操作' }))
@@ -465,7 +475,7 @@ describe('Web UI mode', () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: 'Claude 会话 的操作' }))
     const menu = screen.getByRole('menu')
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '显示为画面', '打开终端', '关闭会话'])
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['重命名', '清除名称', '保持唤醒', '显示为画面', '打开终端', '在 Shell 中打开', '关闭会话'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: '打开终端' }))
     expect(await screen.findByTestId('terminal-pane-p1')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '对话视图' })).not.toBeInTheDocument()
@@ -473,6 +483,22 @@ describe('Web UI mode', () => {
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '打开终端' }))
     expect(screen.getByTestId('terminal-pane-p1')).toBeInTheDocument()
     expect(window.location.search).toBe('')
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('opens a session in Shell from its menu on the same pane, only this once and without calling Herdr', async () => {
+    writePaneViewMode('host', 'p2', 'screen')
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    call.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '构建 的操作' }))
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '在 Shell 中打开' }))
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true'))
+    // Shell 里停在终端视图上，不停在画面或对话上。
+    expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-view-mode', 'terminal')
+    expect(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web Shell 模式/ })).toBeChecked()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
+    expect(call).not.toHaveBeenCalled()
   })
 
   it('marks a hibernated session and keeps a session awake from its menu', async () => {
@@ -550,12 +576,15 @@ describe('Web UI mode', () => {
     expect(api.markAgentSeen).toHaveBeenCalledWith('host', 'p1', 0)
   })
 
-  it('opens the new-session page for the task list link and drops the parameter', async () => {
+  it('opens the new-session page in Web UI for the task list link and drops the parameter', async () => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
     window.history.replaceState({ inApp: true }, '', '/h/host?new=1')
     render(<WorkbenchPage hostID="host"/>)
     expect(await screen.findByRole('region', { name: '新建会话' })).toBeInTheDocument()
-    expect(window.location.search).toBe('')
+    expect(window.location.search).toBe('?mode=ui')
     expect(window.history.state).toEqual({ inApp: true })
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
   })
 
   it.each([['desktop', false], ['phone', true]] as const)('stays on the new-session page when another host is picked on it (%s)', async (_, onPhone) => {
@@ -595,12 +624,15 @@ describe('Web UI mode', () => {
     expect(cwd).toHaveValue('/srv/recent')
   })
 
-  it('gives a phone one session with a back button and a menu sheet', async () => {
+  it('gives a phone one session with a back button and a menu sheet instead of the Shell top bar', async () => {
     phone()
     window.history.replaceState(null, '', '/h/host')
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
-    expect(screen.queryByRole('navigation', { name: '会话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('banner', { name: '工作台导航' })).not.toBeInTheDocument()
+    for (const name of ['会话', '切换终端']) expect(screen.queryByRole('navigation', { name })).not.toBeInTheDocument()
+    // 手机 Web UI 没有模式开关：终端在原处打开，走标题栏的「终端」或菜单的「打开终端」。
+    expect(screen.queryByRole('radiogroup', { name: '工作台模式' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '会话操作' }))
     const menu = screen.getByRole('menu')
     expect(menu).toHaveClass('context-menu-sheet')
@@ -608,11 +640,31 @@ describe('Web UI mode', () => {
 
     fireEvent.click(within(menu).getByRole('menuitem', { name: '打开终端' }))
     expect(await screen.findByTestId('terminal-pane-p1')).toHaveAttribute('data-compact', 'true')
+    expect(screen.queryByRole('banner', { name: '工作台导航' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '终端工具' })).toBeInTheDocument()
   })
 
-  it('opens the terminal of a session in place on a phone too, with the local input, keys and tools', async () => {
+  it('shows the connection indicator in the phone Shell top bar only while not connected', async () => {
     phone()
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    window.history.replaceState(null, '', '/h/host')
+    render(<WorkbenchPage hostID="host"/>)
+    const topbar = await screen.findByRole('banner', { name: '工作台导航' })
+    // 连上时顶栏留给工作区名。
+    expect(within(topbar).queryByLabelText('已连接')).not.toBeInTheDocument()
+    for (const [state, label] of [['connecting', '连接中'], ['degraded', '连接受限'], ['offline', '已断开']]) {
+      setConnection(state)
+      expect(within(topbar).getByLabelText(label)).toBeInTheDocument()
+    }
+    setConnection('ready')
+    expect(within(topbar).queryByLabelText(/连接|断开/)).not.toBeInTheDocument()
+  })
+
+  it('opens the terminal of a session in place on a phone too, with the local input, keys and tools of the Shell phone layout', async () => {
+    phone()
+    // Shell 里这个 pane 停在对话视图，不影响 Web UI 的终端。
+    writePaneViewMode('host', 'p1', 'chat')
     window.history.replaceState(null, '', '/h/host')
     render(<WorkbenchPage hostID="host"/>)
     await screen.findByRole('region', { name: '对话视图' })
@@ -634,6 +686,7 @@ describe('Web UI mode', () => {
     expect(screen.queryByRole('region', { name: '本地输入' })).not.toBeInTheDocument()
     for (const name of ['终端工具', '终端辅助键']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     expect(screen.queryByRole('toolbar', { name: '终端辅助键' })).not.toBeInTheDocument()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBeNull()
     // 再打开时终端工具是收起的。
     fireEvent.click(screen.getByRole('button', { name: '终端' }))
     expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-controls-open', 'false')
@@ -662,13 +715,59 @@ describe('Web UI mode', () => {
     expect(window.location.pathname).toBe('/h/host')
   })
 
-  it('ignores the Shell preference and mode=shell links left from before', async () => {
-    localStorage.setItem('herdrx.workbench-mode.v1', 'shell')
-    window.history.replaceState(null, '', '/h/host?mode=shell')
+  it('switches to Shell and back on the same pane without calling Herdr, and remembers the choice', async () => {
     render(<WorkbenchPage hostID="host"/>)
-    expect(await screen.findByRole('region', { name: '对话视图' })).toHaveTextContent('p1')
-    expect(screen.queryByTestId('terminal-pane-p1')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '本地输入框' })).not.toBeInTheDocument()
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    expect(screen.getByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
+    call.mockClear()
+
+    fireEvent.click(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web Shell 模式/ }))
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true'))
+    expect(screen.queryByRole('region', { name: '画面视图' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '本地输入框' })).toBeInTheDocument()
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+
+    fireEvent.click(screen.getByRole('radio', { name: /Web UI 模式/ }))
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('p2')
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('ui')
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('enters Shell from the sidebar footer on the same pane and remembers it for this device', async () => {
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    fireEvent.click(sessionRow(/^构建\s*alpha$/))
+    call.mockClear()
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Shell 工作台' }))
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p2')).toHaveAttribute('data-active', 'true'))
+    expect(localStorage.getItem(WORKBENCH_MODE_STORAGE_KEY)).toBe('shell')
+    // Shell 的侧栏没有这个入口，回 Web UI 走主机栏的开关。
+    expect(screen.queryByRole('button', { name: 'Shell 工作台' })).not.toBeInTheDocument()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('cycles through the sidebar sessions with Ctrl+B Tab, collapsed groups included, without calling Herdr', async () => {
+    twoWorkspaces()
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByRole('region', { name: '对话视图' })
+    const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.body, { key, ...init })
+    const cycle = (init: KeyboardEventInit = {}) => { press('b', { ctrlKey: true }); press('Tab', init) }
+    call.mockClear()
+    // 侧栏顺序：alpha 组按最后活跃是 新会话、Claude 会话，beta 组是 另一个，最后是「终端」组的 构建。
+    expect(sessionRow(/^空闲\s*Claude 会话/)).toHaveAttribute('aria-current', 'true')
+    cycle()
+    expect(sessionRow(/^空闲\s*另一个/)).toHaveAttribute('aria-current', 'true')
+    cycle()
+    expect(sessionRow(/^构建\s*alpha$/)).toHaveAttribute('aria-current', 'true')
+    cycle()
+    expect(sessionRow(/^空闲\s*新会话/)).toHaveAttribute('aria-current', 'true')
+    cycle({ shiftKey: true })
+    expect(sessionRow(/^构建\s*alpha$/)).toHaveAttribute('aria-current', 'true')
+    fireEvent.click(within(sessionGroup('beta')).getByRole('button', { name: 'beta', expanded: true }))
+    cycle({ shiftKey: true })
+    expect(await screen.findByRole('region', { name: '对话视图' })).toHaveTextContent('p4')
+    expect(call).not.toHaveBeenCalledWith(expect.stringMatching(/^(pane|tab|workspace)\.(focus|select)/), expect.anything())
   })
 
   it('opens the terminal of a Claude pane in place when the chat asks for the terminal', async () => {
@@ -781,7 +880,7 @@ describe('Web UI mode', () => {
     expect(vi.mocked(api.startSession).mock.calls[0][1]).toMatchObject({ target: { kind: 'workspace' } })
     const requestID = vi.mocked(api.startSession).mock.calls[0][1].request_id
 
-    // 接口结果先到，快照随后才带上新 pane（此时 pane 里还是 shell，Claude 未就绪）。
+    // 接口结果先到，快照随后才带上新 pane（此时还是 Shell，Claude 未就绪）。
     const created = pane('p9', 't2', { workspace_id: 'w2', cwd: '/srv/app', agent_status: 'unknown' })
     publish({
       ...snapshot,
@@ -816,7 +915,12 @@ describe('Web UI mode', () => {
   })
 })
 
+// 标签栏的「＋」只在 Shell 模式出现。
 describe('new menu', () => {
+  beforeEach(() => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+  })
   const openMenu = async () => {
     render(<WorkbenchPage hostID="host"/>)
     fireEvent.click(await screen.findByRole('button', { name: '新建' }))

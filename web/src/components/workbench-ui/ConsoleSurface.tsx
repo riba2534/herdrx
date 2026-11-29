@@ -19,7 +19,7 @@ import { cancelFirstMessage, useFirstMessageState } from './firstMessage'
 import type { SessionLocation } from './NewSessionComposer'
 import './workbench-ui.css'
 
-/** 用对话视图显示的 pane（v1 只支持 Claude）；其余 pane 显示只读画面。 */
+/** Web UI 模式用对话视图显示的 pane（v1 只支持 Claude）；其余 pane 显示只读画面。 */
 export const consoleShowsChat = (pane: Pane) => pane.agent === 'claude'
 
 /** 只读画面的配色：底色和正文跟随控制台，ANSI 色板按深浅外观取一套终端主题。 */
@@ -33,7 +33,7 @@ function useConsoleScreenTheme(): ITheme {
 }
 
 /**
- * 非 Claude pane 的单行命令输入：与原地终端的本地输入框共用同一份草稿和发送事务
+ * 非 Claude pane 的单行命令输入：与 Shell 模式的本地输入框共用同一份草稿和发送事务
  * （服务端读屏防护、固定的消息编号、结果不确定不重发）。Enter 发送，Shift+Enter 换行。
  */
 function ConsoleCommandInput({ hostID, paneID, connected, onOpenTerminal }: { hostID: string; paneID: string; connected: boolean; onOpenTerminal: () => void }) {
@@ -185,15 +185,15 @@ export type ConsoleSurfaceProps = {
   screen?: boolean
   /** 就地打开的终端，替换对话或画面。 */
   terminal?: ReactNode
-  /** 连接横幅与离线遮罩。 */
+  /** 连接横幅与离线遮罩，与 Shell 模式同一份。 */
   overlay?: ReactNode
   /** 断线期间对话视图只留阅读和滚动。 */
   readOnly?: boolean
 }
 
 /**
- * 工作台主区：一次显示一个会话。只读取同一份快照，不调用任何 Herdr 接口；
- * Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
+ * Web UI 模式的主区：一次显示一个会话，替换 Shell 模式的 BSP 分屏。只读取同一份快照，不调用任何
+ * Herdr 接口；Claude pane 显示对话视图，其他 pane 显示只读画面加一行命令输入。
  */
 export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationMode, closed = [], onClosedGone, compact, connected, connectionEpoch, loading, onOpenTerminal, onNewSession, onNewTerminal, onMoved, renderHeader, screen, terminal, overlay, readOnly }: ConsoleSurfaceProps) {
   const theme = useConsoleScreenTheme()
@@ -232,7 +232,7 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
     header = head?.({ items: [] })
     content = <div className="console-terminal" key={pane.pane_id}>{terminal}</div>
   } else if (consoleShowsChat(pane) && !screen) {
-    content = <ChatView key={pane.pane_id} hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenTerminal(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode} readOnly={readOnly}/>
+    content = <ChatView key={pane.pane_id} variant="console" hostID={hostID} pane={pane} client={client} compact={compact} connected={connected} onSwitchToTerminal={() => onOpenTerminal(pane.pane_id)} renderHeader={head && ((items) => head({ items }))} hibernation={hibernation} hibernationMode={hibernationMode} readOnly={readOnly}/>
   } else {
     header = head?.({ items: [], actions: <span className="console-screen-tools" ref={setScreenTools}/> })
     content = <div className="console-screen" key={pane.pane_id}>

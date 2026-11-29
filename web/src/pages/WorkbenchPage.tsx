@@ -3,12 +3,14 @@ import { useConfirm } from '../components/useConfirm'
 import { Input } from '../components/Form'
 import { Select, SelectOption } from '../components/Select'
 import { BrandIcon } from '../components/Brand'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { AlarmClock, ArrowDown, ArrowUp, Bell, Bot, ClipboardPaste, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Menu, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { AlarmClock, ArrowDown, ArrowUp, Bell, Bot, ChevronDown, ChevronRight, ClipboardPaste, Columns2, Copy, Ellipsis, Folder, FolderOpen, GitBranchPlus, Image as ImageIcon, Keyboard, Maximize2, Menu, Minimize2, MessageSquare, MessageSquarePlus, MoreHorizontal, Move, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Rows2, ScrollText, Search, Server, Settings, Square, SquareTerminal, TextSelect, Trash2, X, ZoomIn } from 'lucide-react'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { PromptDialog, type PromptState } from '../components/PromptDialog'
 import { Button, StatusDot } from '../components/ui'
 import { TerminalPane, type PaneSurfaceHandle } from '../components/TerminalPane'
+import { PaneViewToggle } from '../components/PaneViewToggle'
+import { ModeSwitch } from '../components/workbench-ui/ModeSwitch'
 import { ConsoleSurface, consoleShowsChat } from '../components/workbench-ui/ConsoleSurface'
 import { launcherStorageKey, NewSessionComposer, type SessionLocation } from '../components/workbench-ui/NewSessionComposer'
 import { SessionGroup, type SessionGroupReorder } from '../components/workbench-ui/SessionGroup'
@@ -16,15 +18,16 @@ import { SessionHeader } from '../components/workbench-ui/SessionHeader'
 import { HibernationSettingsForm } from '../components/workbench-ui/HibernationSettings'
 import { queueFirstMessage, useFirstMessages } from '../components/workbench-ui/firstMessage'
 import { createClientID } from '../lib/workbench'
-import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, prefixModeBarItems } from '../lib/keymap'
+import { isLocalInputTarget, isModifierKey, isPrefixChord, keymapHelpGroups, matchPrefixAction, prefixModeBarItems, type PrefixAction } from '../lib/keymap'
+import { ratioFromPointer, resizeModeBarItems, RESIZE_DIRECTIONS, splitHandleStyle, splitPathFromId, type LayoutSplit } from '../lib/layoutSplit'
 import { Composer } from '../components/Composer'
 import { DialogCard } from '../components/DialogCard'
 import { StartHerdrButton, type HerdrStartFeedback } from '../components/StartHerdr'
 import { DisplaySettings, DisplayToolbar } from '../components/DisplayControls'
 import { AppearanceToggle } from '../components/AppearanceToggle'
-import { AgentBadgeSync, AgentOverviewLink, refreshAgentAttention } from '../components/AgentOverviewLink'
+import { AgentBadgeSync, AgentOverviewLink, followLink, refreshAgentAttention } from '../components/AgentOverviewLink'
 import { documentFocused, useAgentSeen } from '../lib/useAgentSeen'
-import { withSeenRounds } from '../lib/agentStatus'
+import { statusPriority, withSeenRounds } from '../lib/agentStatus'
 import { useTerminalDisplay, useWorkbenchViewport } from '../lib/displayPreferences'
 import { needsHomeScreenForNotifications } from '../lib/pwa'
 import { api } from '../lib/api'
@@ -32,22 +35,25 @@ import { hibernationMode, keptAwake, paneHibernation, sessionStatusText, wakesOn
 import { wakePane } from '../lib/wake'
 import { applyModifiers, hasModifiers, herdrKeyFor, isModifiableKey, KEY_REPEAT_DELAY_MS, KEY_REPEAT_INTERVAL_MS, NO_MODIFIERS, pasteTextTooLarge, sanitizePasteText, STICKY_MODIFIER_KEYS, TERMINAL_AUXILIARY_EXTRA_KEYS, TERMINAL_AUXILIARY_KEYS, type StickyModifiers } from '../lib/terminalKeys'
 import { readPaneViewMode, subscribePaneViewModes, writePaneViewMode, type PaneViewMode } from '../lib/paneViewMode'
+import { openWorkbenchMode, readWorkbenchMode, useWorkbenchMode, type WorkbenchMode } from '../lib/workbenchMode'
 import { backPath, cameFromApp, navigate, navigateBack } from '../lib/navigation'
 import { usePaneDeepLink, workbenchPaneURL } from '../lib/workbenchDeepLink'
 import { WorkbenchClient } from '../lib/workbench'
-import { agentDisplayName, agentNotificationTitle, connectionLabel, contextMenuLabel, hostConnectionText, sessionTitle, workspaceSwitcherDetail } from '../lib/labels'
+import { agentDisplayName, agentNotificationTitle, connectionLabel, contextMenuLabel, hostConnectionText, sessionTitle, terminalCountLabel, workspaceCountLabel, workspaceSwitcherDetail } from '../lib/labels'
 import { applyAttachWindowForm, cacheWorkbenchSession, matchWorkbenchLocation, peekWorkbenchSession, workbenchClientClass, workbenchLocationFromSession, workbenchWindowForm, type WorkbenchLocation } from '../lib/workbenchSession'
 import { readWorkbenchSession, useWorkbenchSessionPersistence } from '../lib/workbenchSessionPersistence'
-import { workspaceBranchText, workspaceGroupHasChildren } from '../lib/workspaceGroups'
+import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspaceBranchText, workspaceGroupHasChildren, workspaceGroupKey, workspaceRepoKey } from '../lib/workspaceGroups'
 import { useWorkspaceBranches } from '../lib/useWorkspaceBranches'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { terminalThemes } from '../lib/themes'
-import type { HibernationStatus, HostAgentsResult, Host, HostAgent, Layout, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
+import type { Agent, HibernationStatus, HostAgentsResult, Host, HostAgent, Layout, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
 
 
 type ContextTarget =
   | { kind: 'sidebar' }
-  | { kind: 'pane'; pane: Pane }
+  | { kind: 'workspace'; workspace: Workspace }
+  | { kind: 'tab'; tab: Tab }
+  | { kind: 'pane'; pane: Pane; sourcePaneID?: string }
   | { kind: 'new' }
   | { kind: 'session'; pane: Pane }
   | { kind: 'session-group'; workspace: Workspace }
@@ -65,6 +71,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [availableHosts, setAvailableHosts] = useState<Host[]>([])
   const [hostListError, setHostListError] = useState('')
   const hostTabsRef = useRef<HTMLElement>(null)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const [tabOverflow, setTabOverflow] = useState({ left: false, right: false })
   const [herdrSnapshot, setHerdrSnapshot] = useState<Snapshot | null>(null)
   // 看过的一轮显示为空闲：服务端标记随快照下发，本页刚标记的先在本地生效，不等下一份快照。
   const [seenRounds, setSeenRounds] = useState<SeenRounds>({})
@@ -80,6 +88,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [workspaceID, setWorkspaceID] = useState('')
   const [tabID, setTabID] = useState('')
   const [paneID, setPaneID] = useState('')
+  // Web UI（默认）与 Web Shell 是看同一份 workspace / tab / pane 的两种方式：切换只换本地视图，
+  // 保留当前选中的 pane，不调用任何 Herdr 接口。
+  const [mode, setMode] = useWorkbenchMode()
+  const uiMode = mode === 'ui'
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   // 新建页面默认放进的工作区；空串是新建工作区。
   const [newSessionWorkspace, setNewSessionWorkspace] = useState('')
@@ -106,6 +118,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const [terminalTools, setTerminalTools] = useState<HTMLElement | null>(null)
   const [inputFocusRequest, setInputFocusRequest] = useState(0)
   const [prefix, setPrefix] = useState(false)
+  const [resizeMode, setResizeMode] = useState(false)
+  const surfaceRef = useRef<HTMLElement>(null)
+  const splitDragRef = useRef<{ split: LayoutSplit; path: boolean[]; ratio: number; area: Layout['area'] } | null>(null)
+  const [splitDrag, setSplitDrag] = useState<{ id: string; ratio: number } | null>(null)
   const [terminalInput, setTerminalInput] = useState<((data: string) => void) | null>(null)
   const [desktopInput, setDesktopInput] = useState({ composerOpen: false, directInput: true })
   const [mobileInput, setMobileInput] = useState({ composerOpen: true, directInput: false })
@@ -124,7 +140,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setInputFocusRequest((request) => request + 1)
     if (touchKeys && !keysDismissedRef.current) setAuxiliaryKeysOpen(true)
   }
-  // Claude 会话显示为对话还是画面，按 pane 记录，键包含登录会话与主机；刷新后保留。
+  // 对话 / 终端视图按 pane 记录，键包含登录会话与主机；刷新后保留，新 pane 默认终端。
   const [paneModes, setPaneModes] = useState<Record<string, PaneViewMode>>({})
   useEffect(() => subscribePaneViewModes(() => setPaneModes({})), [])
   const paneModeFor = (targetPaneID: string) => paneModes[targetPaneID] ?? readPaneViewMode(hostID, targetPaneID)
@@ -132,10 +148,21 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setPaneModes((current) => ({ ...current, [targetPaneID]: mode }))
     writePaneViewMode(hostID, targetPaneID, mode)
   }
-  // 只有 Claude 会话能改看只读画面（手机上按屏宽折行看宽输出）。
+  // Web UI 里只有 Claude 会话能改看只读画面（手机上按屏宽折行看宽输出），存的其他值都按默认的对话。
   const showsScreen = (pane: Pane) => consoleShowsChat(pane) && paneModeFor(pane.pane_id) === 'screen'
-  // 就地打开的终端带着工作台的 dock（本地输入框和辅助键）。
-  const uiTerminalOpen = !newSessionOpen && uiTerminalPanes.has(paneID)
+  // 对话视图自带输入框：打开时收起工作台 dock，避免两个输入框同时存在。
+  const chatOpen = !uiMode && Boolean(paneID) && paneModeFor(paneID) === 'chat'
+  // 画面视图没有可聚焦的终端：本地输入框始终显示，并且只能本地输入。
+  const screenOpen = !uiMode && Boolean(paneID) && paneModeFor(paneID) === 'screen'
+  // 就地打开的终端沿用 Shell 的 dock（本地输入框和辅助键）。
+  const uiTerminalOpen = uiMode && !newSessionOpen && uiTerminalPanes.has(paneID)
+  const togglePaneMode = (targetPaneID: string, mode: PaneViewMode) => {
+    setPaneMode(targetPaneID, mode)
+    if (targetPaneID !== paneID) return
+    setMobileToolsOpen(false)
+    // 切回终端时用显式聚焦请求恢复输入焦点；切换本身不重开终端流。
+    if (mode === 'terminal' && directInput) requestAnimationFrame(() => focusDirectInput())
+  }
   const afterSelectLocation = (fromOverlay = false) => {
     if (!directInput) return
     if (fromOverlay) requestAnimationFrame(() => focusDirectInput())
@@ -317,7 +344,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const observer = new ResizeObserver(apply)
     observer.observe(dock)
     return () => observer.disconnect()
-  }, [composerOpen, auxiliaryKeysOpen, mobile, viewportHeight, uiTerminalOpen])
+  }, [composerOpen, auxiliaryKeysOpen, mobile, viewportHeight, chatOpen, screenOpen, uiTerminalOpen])
 
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => {
@@ -349,6 +376,27 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     const timer = window.setInterval(tick, 250)
     return () => window.clearInterval(timer)
   }, [retryAt])
+
+  useEffect(() => {
+    tabsRef.current?.querySelector('.tab-active')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [tabID, workspaceID, snapshot])
+
+  useEffect(() => {
+    const scroller = tabsRef.current
+    if (!scroller) return
+    const update = () => {
+      setTabOverflow({
+        left: scroller.scrollLeft > 1,
+        right: scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
+      })
+    }
+    update()
+    scroller.addEventListener('scroll', update)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(scroller)
+    const stopWheel = attachHorizontalWheel(scroller)
+    return () => { scroller.removeEventListener('scroll', update); observer?.disconnect(); stopWheel() }
+  }, [mobile, workspaceID, snapshot])
 
   useEffect(() => {
     let disposed = false
@@ -441,6 +489,21 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setCollapsedGroups(loadCollapsedGroups(collapsedSpacesKey(hostID)))
   }, [hostID])
 
+  const worktreeFetchKey = gitWorkspaceFetchKey(snapshot?.workspaces || [])
+
+  useEffect(() => {
+    const selected = snapshot?.workspaces.find((item) => item.workspace_id === workspaceID)
+    const key = selected && isLinkedWorktree(selected) ? workspaceRepoKey(selected) : ''
+    if (!key) return
+    setCollapsedGroups((current) => {
+      if (!current.has(key)) return current
+      const next = new Set(current)
+      next.delete(key)
+      persistCollapsedGroups(collapsedSpacesKey(hostID), next)
+      return next
+    })
+  }, [workspaceID, hostID, worktreeFetchKey])
+
   useEffect(() => {
     if (!snapshot) return
     const pendingTarget = pendingLocation.current
@@ -519,7 +582,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setPaneID(target.paneID)
     if (terminal) openInPlaceTerminal(target.paneID)
   }, () => setNotice({ tone: 'warn', text: '该 Agent 所在的 pane 已关闭' }))
-  // 任务列表的「新建」带 ?new=1 进来：打开新建页面后去掉参数，刷新不会再打开。
+  // 任务列表的「新建」带 ?new=1 进来：打开新建页面后去掉参数，刷新不会再打开。新建页面属于 Web UI 模式。
   useEffect(() => {
     const fromURL = () => {
       const url = new URL(window.location.href)
@@ -527,6 +590,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       if (url.pathname !== `/h/${encodeURIComponent(hostID)}` || url.searchParams.get('new') !== '1') return
       url.searchParams.delete('new')
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+      if (readWorkbenchMode() !== 'ui') openWorkbenchMode('ui')
       setNewSessionFromList(true)
       setNewSessionWorkspace('')
       setNewSessionSeq((value) => value + 1)
@@ -544,6 +608,31 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         return
       }
       if (isModifierKey(event)) return
+      if (resizeMode) {
+        if (isPrefixChord(event)) {
+          if (event.repeat) return
+          event.preventDefault()
+          event.stopPropagation()
+          setResizeMode(false)
+          setPrefix(true)
+          return
+        }
+        if (event.key === 'Escape' || event.key === 'Enter') {
+          event.preventDefault()
+          event.stopPropagation()
+          setResizeMode(false)
+          return
+        }
+        const direction = RESIZE_DIRECTIONS[event.key]
+        if (direction && paneID) {
+          event.preventDefault()
+          event.stopPropagation()
+          void client.call('pane.resize', { pane_id: paneID, direction, amount: 0.05 }).catch((reason) => {
+            setActionError(reason instanceof Error ? reason.message : 'Herdr 操作失败')
+          })
+        }
+        return
+      }
       if (isPrefixChord(event)) {
         if (event.repeat) return
         event.preventDefault()
@@ -572,18 +661,55 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       window.removeEventListener('keydown', keydown, true)
       window.removeEventListener('focusin', focusin, true)
     }
-  }, [prefix, paneID, tabID, workspaceID, snapshot, terminalInput, directInput, client])
+  }, [prefix, resizeMode, paneID, tabID, workspaceID, snapshot, terminalInput, directInput, client])
 
-  const runPrefixAction = async (event: KeyboardEvent) => {
+  const runPrefixAction = async (eventOrKey: KeyboardEvent | string) => {
     try {
       if (!snapshot || !paneID) return
-      const match = matchPrefixAction(event)
+      if (typeof eventOrKey === 'string') {
+        if (eventOrKey === 'Escape') return
+        if (eventOrKey === 'v') await client.call('pane.split', { workspace_id: workspaceID, target_pane_id: paneID, direction: 'right', ratio: 0.5, focus: false })
+        else if (eventOrKey === '-') await client.call('pane.split', { workspace_id: workspaceID, target_pane_id: paneID, direction: 'down', ratio: 0.5, focus: false })
+        else if (eventOrKey === 'z') await client.call('pane.zoom', { pane_id: paneID })
+        else if (eventOrKey === 'x' && await confirm('关闭当前终端？其中运行的进程也会结束。', { title: '关闭终端', confirmLabel: '关闭终端' })) await client.call('pane.close', { pane_id: paneID })
+        else if (['h', 'j', 'k', 'l'].includes(eventOrKey)) focusNeighbor(eventOrKey)
+        else if (eventOrKey === 'c') await createTerminal(workspaceID)
+        else if (eventOrKey === 'b') setSidebarOpen((value) => !value)
+        else if (eventOrKey === 'w' || eventOrKey === 'g') setSwitcherOpen(true)
+        setActionError('')
+        return
+      }
+      const match = matchPrefixAction(eventOrKey)
       if (!match || !match.binding.implemented) { setActionError(''); return }
       const action = match.binding.action
-      if (action === 'close-pane' && await confirm('关闭当前终端？其中运行的进程也会结束。', { title: '关闭终端', confirmLabel: '关闭终端' })) await client.call('pane.close', { pane_id: paneID })
+      // 这些键操作的是 Shell 模式才看得见的分屏布局；Web UI 模式下不响应。
+      if (uiMode && SHELL_ONLY_PREFIX_ACTIONS.has(action)) { setActionError(''); return }
+      if (action === 'split-right') await client.call('pane.split', { workspace_id: workspaceID, target_pane_id: paneID, direction: 'right', ratio: 0.5, focus: false })
+      else if (action === 'split-down') await client.call('pane.split', { workspace_id: workspaceID, target_pane_id: paneID, direction: 'down', ratio: 0.5, focus: false })
+      else if (action === 'zoom') await client.call('pane.zoom', { pane_id: paneID })
+      else if (action === 'close-pane' && await confirm('关闭当前终端？其中运行的进程也会结束。', { title: '关闭终端', confirmLabel: '关闭终端' })) await client.call('pane.close', { pane_id: paneID })
+      else if (action === 'focus-left') focusNeighbor('h')
+      else if (action === 'focus-down') focusNeighbor('j')
+      else if (action === 'focus-up') focusNeighbor('k')
+      else if (action === 'focus-right') focusNeighbor('l')
+      else if (action === 'swap-left') await swapNeighbor('h')
+      else if (action === 'swap-down') await swapNeighbor('j')
+      else if (action === 'swap-up') await swapNeighbor('k')
+      else if (action === 'swap-right') await swapNeighbor('l')
       else if (action === 'cycle-pane-next') cyclePane(1)
       else if (action === 'cycle-pane-previous') cyclePane(-1)
-      else if (action === 'new-terminal') await createTerminal(workspaceID)
+      else if (action === 'new-tab') await createTerminal(workspaceID)
+      else if (action === 'close-tab') {
+        const tab = snapshot.tabs.find((item) => item.tab_id === tabID)
+        if (tab) await closeTab(tab)
+      }
+      else if (action === 'next-tab') cycleTab(1)
+      else if (action === 'previous-tab') cycleTab(-1)
+      else if (action === 'switch-tab' && match.tabIndex) {
+        const workspaceTabs = snapshot.tabs.filter((item) => item.workspace_id === workspaceID)
+        const next = workspaceTabs.find((item) => item.number === match.tabIndex) || workspaceTabs[match.tabIndex - 1]
+        if (next) selectTab(next)
+      }
       else if (action === 'toggle-sidebar') setSidebarOpen((value) => !value)
       else if (action === 'switcher') setSwitcherOpen(true)
       else if (action === 'new-workspace') await createWorkspace()
@@ -592,12 +718,17 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         const workspace = snapshot.workspaces.find((item) => item.workspace_id === workspaceID)
         if (workspace && await confirm(`关闭工作区“${workspace.label}”？其中运行的进程也会结束。`, { title: '关闭工作区', confirmLabel: '关闭工作区' })) await client.call('workspace.close', { workspace_id: workspace.workspace_id, close_group: true })
       }
+      else if (action === 'rename-tab') {
+        const tab = snapshot.tabs.find((item) => item.tab_id === tabID)
+        if (tab) openPrompt({ title: '重命名标签页', label: '名称', value: tab.label, submitLabel: '保存', onSubmit: async (label) => { await client.call('tab.rename', { tab_id: tab.tab_id, label }) } })
+      }
       else if (action === 'rename-pane') {
         const pane = snapshot.panes.find((item) => item.pane_id === paneID)
         if (pane) openPrompt({ title: '重命名终端', label: '名称', value: pane.label || '', submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } })
       }
       else if (action === 'help') setHelpOpen(true)
       else if (action === 'settings') setSettingsOpen(true)
+      else if (action === 'resize-mode') setResizeMode(true)
       setActionError('')
     } catch (reason) { setActionError(reason instanceof Error ? reason.message : 'Herdr 操作失败') }
   }
@@ -626,6 +757,16 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   }
   // 新建的终端是空 shell，只读画面没什么可看，直接打开原地终端。
   const createTerminal = async (targetWorkspaceID: string) => openInPlaceTerminal(await createTabFor(targetWorkspaceID))
+
+  const closeTab = async (tab: Tab) => {
+    if (!await confirm(`关闭标签页“${tab.label}”？其中运行的进程也会结束。`, { title: '关闭标签页', confirmLabel: '关闭标签页' })) return
+    try {
+      await client.call('tab.close', { tab_id: tab.tab_id })
+      const next = tabs.find((candidate) => candidate.tab_id !== tab.tab_id)
+      if (next) setTabID(next.tab_id)
+      setActionError('')
+    } catch (reason) { setActionError(reason instanceof Error ? reason.message : '无法关闭标签页') }
+  }
 
   const createWorkspace = async () => {
     if (creatingWorkspace.current) return
@@ -687,6 +828,11 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     sessionStarted(result, '', requestID)
   }
 
+  const openWorkspaceContextMenu = (event: ReactMouseEvent, workspace: Workspace) => {
+    openContextMenu(event, { kind: 'workspace', workspace })
+    loadWorkspaceBranch(workspace)
+  }
+
   // 侧栏会话组的 ⋯ 按钮：菜单贴着按钮弹出。
   const openMenuAt = (event: ReactMouseEvent<HTMLElement>, target: ContextTarget) => {
     event.stopPropagation()
@@ -701,6 +847,21 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     if (workspaceBranches[workspace.workspace_id] || state === true) return
     if (state === false && !workspace.worktree) return
     void refreshWorkspaceBranches(workspace.workspace_id)
+  }
+
+  const openAgentContextMenu = (event: ReactMouseEvent, agent: Agent) => {
+    const pane = snapshot?.panes.find((item) => item.pane_id === agent.pane_id)
+    if (!pane) {
+      openContextMenu(event, { kind: 'sidebar' })
+      return
+    }
+    const source = snapshot?.panes.find((item) => item.pane_id === paneID)
+    selectAgent(agent)
+    openContextMenu(event, {
+      kind: 'pane',
+      pane: { ...pane, right_click_passthrough: rightClickTargets[pane.pane_id] === 'pane' },
+      sourcePaneID: source?.tab_id === pane.tab_id && source.pane_id !== pane.pane_id ? source.pane_id : undefined,
+    })
   }
 
   const openPrompt = (next: PromptState) => {
@@ -793,26 +954,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     }
     items.push(
       { id: 'open-terminal', label: '打开终端', icon: <SquareTerminal size={15}/>, onSelect: () => openTerminal(pane) },
+      { id: 'open-shell', label: '在 Shell 中打开', icon: <Columns2 size={15}/>, tooltip: '切到 Web Shell 并选中这个终端：分屏、Herdr 快捷键', onSelect: () => openInShell(pane) },
       { id: 'close', label: `关闭${what}`, icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm(`关闭${what}“${title}”？其中运行的进程也会结束。`, { title: `关闭${what}`, confirmLabel: `关闭${what}` })) runAction(async () => { await client.call('pane.close', { pane_id: pane.pane_id }) }) } },
-    )
-    return items
-  }
-
-  const workspaceItems = (workspace: Workspace): ContextMenuItem[] => {
-    const hasChildren = workspaceGroupHasChildren(workspaces, workspace)
-    const isGit = Boolean(workspace.worktree || workspace.branch || gitWorkspaces[workspace.workspace_id])
-    const items: ContextMenuItem[] = [
-      { id: 'rename', label: '重命名工作区', icon: <Pencil size={15}/>, onSelect: () => openPrompt({ title: '重命名工作区', label: '名称', value: workspace.label, submitLabel: '保存', onSubmit: async (label) => { await client.call('workspace.rename', { workspace_id: workspace.workspace_id, label }) } }) },
-      { id: 'close', label: hasChildren ? '关闭工作区组' : '关闭工作区', icon: <X size={15}/>, danger: true, onSelect: async () => { if (await confirm(`关闭${hasChildren ? '工作区组' : '工作区'}“${workspace.label}”？其中运行的进程也会结束。`, { title: hasChildren ? '关闭工作区组' : '关闭工作区', confirmLabel: hasChildren ? '关闭工作区组' : '关闭工作区' })) runAction(async () => { await client.call('workspace.close', { workspace_id: workspace.workspace_id, close_group: true }) }) } },
-    ]
-    if (!isGit) return items
-    if (workspace.worktree?.is_linked_worktree) {
-      items.push({ id: 'remove-worktree', label: '删除 Worktree 检出…', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm(`删除 Worktree 检出“${workspace.worktree?.checkout_path}”？未提交的改动会阻止删除。`, { title: '删除 Worktree 检出', confirmLabel: '删除检出' })) runAction(async () => { await client.call('worktree.remove', { workspace_id: workspace.workspace_id, force: false }) }) } })
-      return items
-    }
-    items.push(
-      { id: 'new-worktree', label: '新建 Worktree…', icon: <GitBranchPlus size={15}/>, separatorBefore: true, onSelect: () => openPrompt({ title: '新建 Worktree', label: '分支名', value: '', placeholder: 'feature/my-change', submitLabel: '创建', onSubmit: async (branch) => { selectCreatedLocation(await client.call('worktree.create', { workspace_id: workspace.workspace_id, branch, focus: false })) } }) },
-      { id: 'open-worktree', label: '打开 Worktree…', icon: <FolderOpen size={15}/>, onSelect: () => openPrompt({ title: '打开 Worktree', label: '检出路径', value: '', placeholder: '/absolute/path/to/worktree', submitLabel: '打开', onSubmit: async (path) => { selectCreatedLocation(await client.call('worktree.open', { workspace_id: workspace.workspace_id, path, focus: false })) } }) },
     )
     return items
   }
@@ -821,7 +964,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     if (target.kind === 'new') return newMenuItems()
     if (target.kind === 'session') return sessionItems(target.pane)
     if (target.kind === 'session-group') {
-      const [first, ...rest] = workspaceItems(target.workspace)
+      const [first, ...rest] = contextItems({ kind: 'workspace', workspace: target.workspace })
       const index = workspaces.findIndex((item) => item.workspace_id === target.workspace.workspace_id)
       return [
         { id: 'new-session', label: '在此工作区新建会话', icon: <MessageSquarePlus size={15}/>, disabled: connection !== 'ready', onSelect: () => openNewSession(target.workspace.workspace_id) },
@@ -840,6 +983,38 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         { id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) },
       ]
     }
+    if (target.kind === 'workspace') {
+      const workspace = target.workspace
+      const groupKey = workspaceGroupKey(workspace)
+      const hasChildren = workspaceGroupHasChildren(workspaces, workspace)
+      const isGit = Boolean(workspace.worktree || workspace.branch || gitWorkspaces[workspace.workspace_id])
+      // The group holding the active workspace stays expanded, so neither entry
+      // point may offer a collapse that would hide the active row.
+      const canCollapseGroup = Boolean(groupKey) && hasChildren && groupKey !== activeWorktreeGroupKey
+      const items: ContextMenuItem[] = [
+        { id: 'rename', label: '重命名工作区', icon: <Pencil size={15}/>, onSelect: () => openPrompt({ title: '重命名工作区', label: '名称', value: workspace.label, submitLabel: '保存', onSubmit: async (label) => { await client.call('workspace.rename', { workspace_id: workspace.workspace_id, label }) } }) },
+        { id: 'close', label: hasChildren ? '关闭工作区组' : '关闭工作区', icon: <X size={15}/>, danger: true, onSelect: async () => { if (await confirm(`关闭${hasChildren ? '工作区组' : '工作区'}“${workspace.label}”？其中运行的进程也会结束。`, { title: hasChildren ? '关闭工作区组' : '关闭工作区', confirmLabel: hasChildren ? '关闭工作区组' : '关闭工作区' })) runAction(async () => { await client.call('workspace.close', { workspace_id: workspace.workspace_id, close_group: true }) }) } },
+      ]
+      if (!isGit) return items
+      if (workspace.worktree?.is_linked_worktree) {
+        items.push({ id: 'remove-worktree', label: '删除 Worktree 检出…', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm(`删除 Worktree 检出“${workspace.worktree?.checkout_path}”？未提交的改动会阻止删除。`, { title: '删除 Worktree 检出', confirmLabel: '删除检出' })) runAction(async () => { await client.call('worktree.remove', { workspace_id: workspace.workspace_id, force: false }) }) } })
+        return items
+      }
+      items.push(
+        { id: 'new-worktree', label: '新建 Worktree…', icon: <GitBranchPlus size={15}/>, separatorBefore: true, onSelect: () => openPrompt({ title: '新建 Worktree', label: '分支名', value: '', placeholder: 'feature/my-change', submitLabel: '创建', onSubmit: async (branch) => { selectCreatedLocation(await client.call('worktree.create', { workspace_id: workspace.workspace_id, branch, focus: false })) } }) },
+        { id: 'open-worktree', label: '打开 Worktree…', icon: <FolderOpen size={15}/>, onSelect: () => openPrompt({ title: '打开 Worktree', label: '检出路径', value: '', placeholder: '/absolute/path/to/worktree', submitLabel: '打开', onSubmit: async (path) => { selectCreatedLocation(await client.call('worktree.open', { workspace_id: workspace.workspace_id, path, focus: false })) } }) },
+      )
+      if (canCollapseGroup && groupKey) items.push({ id: 'toggle-group', label: collapsedGroups.has(groupKey) ? '展开 Worktree 组' : '收起 Worktree 组', icon: <PanelLeftClose size={15}/>, separatorBefore: true, onSelect: () => toggleCollapsedGroup(groupKey) })
+      return items
+    }
+    if (target.kind === 'tab') {
+      const tab = target.tab
+      return [
+        { id: 'new-tab', label: '新建标签页', icon: <Plus size={15}/>, onSelect: () => runAction(async () => { await createTabFor(tab.workspace_id) }) },
+        { id: 'rename', label: '重命名标签页', icon: <Pencil size={15}/>, onSelect: () => openPrompt({ title: '重命名标签页', label: '名称', value: tab.label, submitLabel: '保存', onSubmit: async (label) => { await client.call('tab.rename', { tab_id: tab.tab_id, label }) } }) },
+        { id: 'close', label: '关闭标签页', icon: <X size={15}/>, danger: true, separatorBefore: true, onSelect: () => void closeTab(tab) },
+      ]
+    }
     const pane = target.pane
     const surface = paneSurfaces.current.get(pane.pane_id)
     const items: ContextMenuItem[] = [
@@ -851,19 +1026,72 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       { id: 'rename', label: '重命名终端', icon: <Pencil size={15}/>, separatorBefore: true, onSelect: () => openPrompt({ title: '重命名终端', label: '名称', value: pane.label || '', submitLabel: '保存', onSubmit: async (label) => { await client.call('pane.rename', { pane_id: pane.pane_id, label }) } }) },
     ]
     if (pane.label) items.push({ id: 'clear-name', label: '清除终端名称', icon: <X size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.rename', { pane_id: pane.pane_id, label: null }) }) })
+    if (target.sourcePaneID) items.push({ id: 'swap', label: '与当前终端互换', icon: <Move size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.swap', { source_pane_id: target.sourcePaneID, target_pane_id: pane.pane_id }); setPaneID(target.sourcePaneID!) }) })
+    items.push(paneModeFor(pane.pane_id) === 'chat'
+      ? { id: 'view-terminal', label: '切换到终端视图', icon: <SquareTerminal size={15}/>, onSelect: () => { setPaneID(pane.pane_id); togglePaneMode(pane.pane_id, 'terminal') } }
+      : { id: 'view-chat', label: '切换到对话视图', icon: <MessageSquare size={15}/>, onSelect: () => { setPaneID(pane.pane_id); togglePaneMode(pane.pane_id, 'chat') } })
     items.push(
+      { id: 'split-right', label: '向右分屏', icon: <Columns2 size={15}/>, separatorBefore: true, onSelect: () => runAction(async () => { await client.call('pane.split', { workspace_id: pane.workspace_id, target_pane_id: pane.pane_id, direction: 'right', ratio: 0.5, focus: false }) }) },
+      { id: 'split-down', label: '向下分屏', icon: <Rows2 size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.split', { workspace_id: pane.workspace_id, target_pane_id: pane.pane_id, direction: 'down', ratio: 0.5, focus: false }) }) },
+      currentLayout(snapshot, pane.tab_id)?.zoomed
+        ? { id: 'zoom', label: '还原分屏', icon: <Minimize2 size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.zoom', { pane_id: pane.pane_id, mode: 'off' }) }) }
+        : { id: 'zoom', label: '最大化终端', icon: <Maximize2 size={15}/>, onSelect: () => runAction(async () => { await client.call('pane.zoom', { pane_id: pane.pane_id, mode: 'toggle' }) }) },
       { id: 'right-click', label: pane.right_click_passthrough ? '恢复 Herdrx 右键菜单' : '将右键发送给终端（Shift+右键仍打开本菜单）', icon: <Menu size={15}/>, separatorBefore: true, onSelect: () => runAction(async () => { const value = pane.right_click_passthrough ? 'herdr' : 'pane'; await client.call('pane.input.set', { pane_id: pane.pane_id, right_click: value }); setPaneRightClickTarget(pane.pane_id, value) }) },
       { id: 'close', label: '关闭终端', icon: <Trash2 size={15}/>, danger: true, separatorBefore: true, onSelect: async () => { if (await confirm('关闭这个终端？其中运行的进程也会结束。', { title: '关闭终端', confirmLabel: '关闭终端' })) runAction(async () => { await client.call('pane.close', { pane_id: pane.pane_id }) }) } },
     )
+    // 原地终端没有分屏，也不在这里切对话视图。
+    if (uiMode) return items.filter((item) => !SHELL_ONLY_PANE_ITEMS.has(item.id))
     return items
   }
 
-  // 按侧栏的顺序轮换，收起的组也算在内。
+  const neighborPaneID = (key: string) => {
+    const layout = currentLayout(snapshot, tabID)
+    const current = layout?.panes.find((item) => item.pane_id === paneID)
+    if (!layout || !current) return ''
+    const center = (rect: typeof current.rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+    const from = center(current.rect)
+    const candidates = layout.panes.filter((item) => item.pane_id !== paneID).map((item) => ({ item, point: center(item.rect) })).filter(({ point }) =>
+      key === 'h' ? point.x < from.x : key === 'l' ? point.x > from.x : key === 'k' ? point.y < from.y : point.y > from.y)
+    candidates.sort((left, right) => Math.hypot(left.point.x - from.x, left.point.y - from.y) - Math.hypot(right.point.x - from.x, right.point.y - from.y))
+    return candidates[0]?.item.pane_id || ''
+  }
+
+  const focusNeighbor = (key: string) => {
+    const next = neighborPaneID(key)
+    if (!next) return
+    setPaneID(next)
+    afterSelectLocation()
+  }
+
+  const swapNeighbor = async (key: string) => {
+    const next = neighborPaneID(key)
+    if (!next) return
+    await client.call('pane.swap', { source_pane_id: paneID, target_pane_id: next })
+    setPaneID(next)
+    afterSelectLocation()
+  }
+
   const cyclePane = (direction: 1 | -1) => {
-    const order = [...sessionGroups.flatMap((group) => group.panes), ...plainTerminals]
-    if (!order.length) return
-    const index = Math.max(0, order.findIndex((pane) => pane.pane_id === paneID))
-    selectSession(order[(index + direction + order.length) % order.length])
+    // Web UI 一次只显示一个会话：按侧栏顺序轮换会话，折叠的组也算在内。
+    if (uiMode) {
+      const order = [...sessionGroups.flatMap((group) => group.panes), ...plainTerminals]
+      if (!order.length) return
+      const index = Math.max(0, order.findIndex((pane) => pane.pane_id === paneID))
+      selectSession(order[(index + direction + order.length) % order.length])
+      return
+    }
+    const ids = currentLayout(snapshot, tabID)?.panes.map((item) => item.pane_id) || []
+    if (!ids.length) return
+    const index = Math.max(0, ids.indexOf(paneID))
+    setPaneID(ids[(index + direction + ids.length) % ids.length])
+    afterSelectLocation()
+  }
+
+  const cycleTab = (direction: 1 | -1) => {
+    const workspaceTabs = snapshot?.tabs.filter((item) => item.workspace_id === workspaceID) || []
+    if (!workspaceTabs.length) return
+    const index = Math.max(0, workspaceTabs.findIndex((item) => item.tab_id === tabID))
+    selectTab(workspaceTabs[(index + direction + workspaceTabs.length) % workspaceTabs.length])
   }
 
   const cycleWorkspace = () => {
@@ -881,6 +1109,25 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setTabID(workspace.active_tab_id)
     setSwitcherOpen(false)
     afterSelectLocation(fromSwitcher)
+  }
+  const selectTab = (tab: Tab) => { const fromSwitcher = switcherOpen; userPickedLocation.current = true; setMobileToolsOpen(false); setWorkspaceID(tab.workspace_id); setTabID(tab.tab_id); setSwitcherOpen(false); afterSelectLocation(fromSwitcher) }
+  const selectAgent = (agent: Agent) => { const fromSwitcher = switcherOpen; userPickedLocation.current = true; setMobileToolsOpen(false); setWorkspaceID(agent.workspace_id); setTabID(agent.tab_id); setPaneID(agent.pane_id); setSwitcherOpen(false); afterSelectLocation(fromSwitcher) }
+
+  const enterMode = (next: WorkbenchMode, apply: (mode: WorkbenchMode) => void) => {
+    if (next === mode) return
+    setPrefix(false)
+    setResizeMode(false)
+    setMobileToolsOpen(false)
+    apply(next)
+  }
+  // 显式切换记成设备偏好；「在 Shell 中打开」只管这一次。
+  const switchMode = (next: WorkbenchMode) => enterMode(next, setMode)
+  // 「在 Shell 中打开」：选中这个 pane 并切到 Shell 的终端视图（不停在对话或只读画面上）。只改网页视图，不调用 Herdr。
+  const openInShell = (location: SessionLocation) => {
+    goToLocation(location)
+    if (paneModeFor(location.pane_id) !== 'terminal') setPaneMode(location.pane_id, 'terminal')
+    setNewSessionOpen(false)
+    enterMode('shell', openWorkbenchMode)
   }
   const goToLocation = (location: SessionLocation) => {
     userPickedLocation.current = true
@@ -938,21 +1185,41 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
 
   const workspaces = snapshot?.workspaces || []
   const activeWorkspace = workspaces.find((workspace) => workspace.workspace_id === workspaceID)
+  const activeWorktreeGroupKey = activeWorkspace && isLinkedWorktree(activeWorkspace) ? workspaceRepoKey(activeWorkspace) : ''
+  const workspaceGroups = visibleWorkspaceGroups(workspaces, collapsedGroups, workspaceID)
+  const showWorktreeGutter = workspaceGroups.some((group) => group.collapsible)
+  const tabs = snapshot?.tabs.filter((tab) => tab.workspace_id === workspaceID) || []
+  const agents = (snapshot?.agents || []).filter((agent) => agent.workspace_id === workspaceID).sort((a, b) => statusPriority(b.agent_status) - statusPriority(a.agent_status))
   const layout = currentLayout(snapshot, tabID)
+  const panes = layout?.panes.map((entry) => snapshot?.panes.find((pane) => pane.pane_id === entry.pane_id)).filter(Boolean) as Pane[] | undefined
+  const activeTab = tabs.find((tab) => tab.tab_id === tabID)
+  const activePane = panes?.find((pane) => pane.pane_id === paneID)
+  // Herdr keeps every pane's split rect while a tab is zoomed. The desktop then
+  // shows only the selected pane, across the whole tab, as a phone always does.
+  const zoomed = !mobile && Boolean(layout?.zoomed)
+  // Web UI 模式和手机一样一次只看一个 pane。
+  const visiblePanes = mobile || zoomed || uiMode ? panes?.filter((pane) => pane.pane_id === paneID) : panes
   // 新建页盖住了会话，paneID 却还指着它，不能记成已读。
-  useAgentSeen(hostID, newSessionOpen ? [] : [paneID], snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }), refreshAgentAttention)
+  useAgentSeen(hostID, uiMode && newSessionOpen ? [] : visiblePanes?.map((pane) => pane.pane_id), snapshot?.agents, (seenPaneID, seq) => setPageSeen((current) => current[seenPaneID] === seq ? current : { ...current, [seenPaneID]: seq }), refreshAgentAttention)
+  // Take over the pane Herdr zooms, also when its zoom moves to another pane;
+  // picking a pane afterwards stays local, like every other selection here.
+  const zoomTarget = layout?.zoomed ? layout.focused_pane_id : ''
+  useEffect(() => {
+    if (!mobile && zoomTarget) setPaneID(zoomTarget)
+  }, [mobile, zoomTarget])
   const hostEntries = availableHosts.some((item) => item.id === hostID) ? availableHosts : [{ id: hostID, name: host?.name || '加载主机…' }, ...availableHosts]
   const retrySeconds = retryAt > now ? Math.max(1, Math.ceil((retryAt - now) / 1000)) : 0
   const disconnected = connection === 'degraded' || connection === 'offline'
   // Herdr did not answer over a working SSH connection: offer to start it there.
   const herdrMayBeDown = host?.transport === 'ssh' && client.errorCode() === 'snapshot_failed'
   const selectedPane = snapshot?.panes.find((pane) => pane.pane_id === paneID)
-  // 断线时内存里的对话还在：对话视图改用横幅，只留阅读和滚动；要启动 Herdr 时仍用遮罩。
+  // Web UI 断线时内存里的对话还在：对话视图改用横幅，只留阅读和滚动；要启动 Herdr 时仍用遮罩。
+  // Shell 的终端照旧用遮罩。
   // 从 ready 直接重连不加只读：inert 会让输入框失焦、收起手机键盘。
-  const chatReadOnly = offlineUntilReady && !herdrMayBeDown && !newSessionOpen && !uiTerminalOpen && Boolean(selectedPane && consoleShowsChat(selectedPane) && !showsScreen(selectedPane))
+  const chatReadOnly = uiMode && offlineUntilReady && !herdrMayBeDown && !newSessionOpen && !uiTerminalOpen && Boolean(selectedPane && consoleShowsChat(selectedPane) && !showsScreen(selectedPane))
   const showBanner = connection === 'degraded' || (connection === 'connecting' && Boolean(snapshot)) || chatReadOnly
   const showOverlay = !chatReadOnly && (connection === 'offline' || (connection === 'connecting' && !snapshot && Boolean(message)))
-  // 侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
+  // Web UI 的侧栏：按工作区列出 Agent 会话，没有 Agent 的 pane 归到最后的「终端」组。
   // 组沿用 Herdr 的工作区顺序（拖动组头调整）；state_change_seq 在同一个 Herdr 内全局递增，组内倒序即最后活跃在前。
   const agentSeqs = new Map((snapshot?.agents || []).map((agent) => [agent.pane_id, agent.state_change_seq || 0]))
   const agentPaneIDs = new Set(agentSeqs.keys())
@@ -979,13 +1246,45 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     onDragEnd: () => setGroupDrag(null),
   })
   const plainTerminals = (snapshot?.panes || []).filter((pane) => !agentPaneIDs.has(pane.pane_id))
+  const otherPaneBlocked = (snapshot?.panes || []).some((pane) => pane.pane_id !== paneID && pane.agent_status === 'blocked')
+  const beginSplitDrag = (event: ReactPointerEvent<HTMLElement>, split: LayoutSplit) => {
+    if (mobile || event.pointerType === 'touch' || !layout) return
+    event.preventDefault()
+    event.stopPropagation()
+    const session = { split, path: splitPathFromId(split.id), ratio: split.ratio, area: layout.area }
+    splitDragRef.current = session
+    setSplitDrag({ id: split.id, ratio: split.ratio })
+    const onMove = (moveEvent: PointerEvent) => {
+      const current = splitDragRef.current
+      const surface = surfaceRef.current?.getBoundingClientRect()
+      if (!current || !surface) return
+      const ratio = ratioFromPointer(current.split, current.area, surface, moveEvent.clientX, moveEvent.clientY)
+      current.ratio = ratio
+      setSplitDrag({ id: current.split.id, ratio })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      const current = splitDragRef.current
+      splitDragRef.current = null
+      setSplitDrag(null)
+      if (!current || !tabID) return
+      void client.call('layout.set_split_ratio', { tab_id: tabID, path: current.path, ratio: current.ratio }).catch((reason) => {
+        setActionError(reason instanceof Error ? reason.message : 'Herdr 操作失败')
+      })
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
 
-  // 连接横幅与离线遮罩，位于主区的最上层。
+  // 连接横幅与离线遮罩：两种模式共用，位于各自主区的最上层。
   const connectionNotices = <>
     {showBanner && <div className="connection-banner" role="status"><span>{connectionLabel(connection)}{message ? ` · ${message}` : ''}{retrySeconds ? ` · ${retrySeconds} 秒后重试` : ''}</span><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>}
-    {showOverlay && <div className={`connection-overlay${connection === 'offline' ? ' connection-overlay-offline' : ''}`}><Server size={28}/><h2>{connection === 'connecting' ? '正在连接主机' : '主机暂时不可用'}</h2><p>{message || '正在建立安全连接…'}{retrySeconds ? ` ${retrySeconds} 秒后重试` : ''}</p><div className="connection-overlay-actions"><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>{herdrMayBeDown && host && <><p className="connection-overlay-hint">远程主机上的 Herdr 可能没有运行。</p><StartHerdrButton host={host} className="button-secondary" onStarted={(feedback) => { setNotice(feedback); client.retryNow() }}/><Button className="button-secondary" onClick={() => openNewSession('')}><MessageSquarePlus size={15}/>新建会话</Button></>}</div>}
+    {showOverlay && <div className={`connection-overlay${connection === 'offline' ? ' connection-overlay-offline' : ''}`}><Server size={28}/><h2>{connection === 'connecting' ? '正在连接主机' : '主机暂时不可用'}</h2><p>{message || '正在建立安全连接…'}{retrySeconds ? ` ${retrySeconds} 秒后重试` : ''}</p><div className="connection-overlay-actions"><Button className="button-primary" onClick={() => client.retryNow()}>立即重连</Button><Button className="button-secondary" onClick={() => navigate('/')}>返回主机</Button></div>{herdrMayBeDown && host && <><p className="connection-overlay-hint">远程主机上的 Herdr 可能没有运行。</p><StartHerdrButton host={host} className="button-secondary" onStarted={(feedback) => { setNotice(feedback); client.retryNow() }}/>{uiMode && <Button className="button-secondary" onClick={() => openNewSession('')}><MessageSquarePlus size={15}/>新建会话</Button>}</>}</div>}
   </>
-  // 原地终端的辅助键、本地输入和终端工具，放在会话标题栏。
+  // 终端的辅助键、本地输入和终端工具：Shell 放在顶栏或标签栏，Web UI 就地打开的终端放在会话标题栏。
   const mobileTerminalButtons = <>
     <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => {
       const next = !open
@@ -999,7 +1298,8 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const desktopTerminalButtons = <>
     {coarse && <Button className="tool-button" aria-label="终端辅助键" aria-expanded={auxiliaryKeysOpen} aria-controls="terminal-auxiliary-keys" data-tooltip="Esc、Ctrl、方向键等辅助键" onPointerDown={(event) => event.preventDefault()} onClick={() => setAuxiliaryKeysOpen((open) => { keysDismissedRef.current = open; return !open })}><Keyboard size={16}/></Button>}
     <Button className="tool-button" aria-label="本地输入框" aria-pressed={composerOpen} data-tooltip="在本地编辑后再整段发送" onClick={() => setDesktopInput((current) => ({ composerOpen: !current.composerOpen, directInput: current.composerOpen }))}>本地输入</Button>
-    <span className="console-terminal-tools" ref={setTerminalTools}/>
+    {/* Web UI 原地终端的工具按钮挂在这里；Shell 分屏的 pane 自己画 header。 */}
+    {uiMode && <span className="console-terminal-tools" ref={setTerminalTools}/>}
   </>
   const sessionHeader = (pane: Pane | undefined, extra: { items: ContextMenuItem[]; actions?: ReactNode }) => {
     if (!pane) return mobile ? <SessionHeader title={host?.name || '工作台'} compact back={back} items={[{ id: 'settings', label: '工作台设置', icon: <Settings size={15}/>, onSelect: () => setSettingsOpen(true) }]}/> : null
@@ -1032,12 +1332,14 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     onControlsOpenChange={mobile ? setMobileToolsOpen : undefined}
     toolsTarget={mobile ? undefined : terminalTools}
     client={client}
+    hostID={hostID}
     pane={uiTerminalPane}
     onContextMenu={(event) => openContextMenu(event, { kind: 'pane', pane: uiTerminalPane })}
     title={paneTitle(selectedPane)}
     connectionEpoch={connectionEpoch}
     active
     connected={connection === 'ready'}
+    onPasteImages={(files) => void pasteImagesTo(selectedPane.pane_id, files)}
     sourceCols={layout?.panes.find((item) => item.pane_id === selectedPane.pane_id)?.rect.width}
     sourceRows={layout?.panes.find((item) => item.pane_id === selectedPane.pane_id)?.rect.height}
     layoutVersion={sidebarOpen ? 1 : 0}
@@ -1068,17 +1370,30 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       <button type="button" className="session-more" aria-label={`${title} 的操作`} aria-haspopup="menu" onClick={(event) => openMenuAt(event, { kind: 'session', pane })}><Ellipsis size={15} aria-hidden="true"/></button>
     </div>
   }
-  const sidebarFooter = <div className="sidebar-footer"><span>herdrx</span><span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
+  // Web UI 的侧栏底部多一个进 Shell 的入口（和主机栏的开关一样按设备记住）；Shell 侧栏底部写产品名。
+  const sidebarFooter = <div className="sidebar-footer">{uiMode ? <button type="button" className="session-shell" data-tooltip="完整终端：分屏、Herdr 快捷键" onClick={() => switchMode('shell')}><SquareTerminal size={13}/>Shell 工作台</button> : <span>herdrx</span>}<span className="sidebar-footer-actions"><button data-tooltip="快捷键" onClick={() => setHelpOpen(true)}><Keyboard size={13}/>快捷键</button><button data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={13}/>设置</button></span></div>
   const openSessionGroupMenu = (event: ReactMouseEvent<HTMLElement>, workspace: Workspace, atPointer: boolean) => {
     if (atPointer) openContextMenu(event, { kind: 'session-group', workspace })
     else openMenuAt(event, { kind: 'session-group', workspace })
     loadWorkspaceBranch(workspace)
   }
-  return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} workbench-ui ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
+  return <div ref={workbenchRef} className={`workbench ${mobile ? 'workbench-compact' : ''} ${uiMode ? 'workbench-ui' : ''} ${shortWorkbench ? 'workbench-short' : ''} ${keyboardOpen ? 'workbench-keyboard' : ''} ${!mobile && !sidebarOpen ? 'workbench-sidebar-closed' : ''}`} data-window-form={attachForm} style={{ '--workbench-height': `${viewportHeight}px`, '--workbench-offset-top': `${viewportOffsetTop}px`, '--terminal': terminalTheme.background, '--terminal-ink': terminalTheme.foreground, '--terminal-cursor': terminalTheme.cursor } as CSSProperties}>
     <h1 className="workbench-title">{host?.name || '工作台'}</h1>
-    {/* 手机靠返回键回任务列表，没有任务入口，计数照常同步到应用图标。 */}
-    {mobile && <AgentBadgeSync/>}
-    {!mobile && <header className="hostbar" aria-label="主机导航">
+    {/* 手机 Web UI 靠返回键回任务列表，没有任务入口，计数照常同步到应用图标。 */}
+    {mobile && uiMode && <AgentBadgeSync/>}
+    {mobile ? !uiMode && <header className="mobile-topbar mobile-topbar-shell" aria-label="工作台导航">
+      <AgentOverviewLink compact/>
+      <button className="mobile-location" aria-label="切换工作区或终端" aria-haspopup="dialog" onClick={() => setSwitcherOpen(true)}>
+        <span className={`mobile-menu-wrap${otherPaneBlocked ? ' mobile-menu-blocked' : ''}`}><Menu size={18}/></span>
+        <StatusDot status={activePane?.agent_status || 'unknown'}/>
+        <span><strong>{activeWorkspace?.label || '工作区'}</strong><small>{host?.name || '连接中…'} · {activeTab?.label || '终端'}{(panes?.length || 0) > 1 ? ` · ${activePane ? paneTitle(activePane) : `${(panes?.findIndex((pane) => pane.pane_id === paneID) || 0) + 1}/${panes?.length}`}` : ''}</small></span>
+      </button>
+      {/* 连上是常态，这时把宽度留给工作区名。 */}
+      {connection !== 'ready' && <div className={`connection connection-${connection}`} aria-label={connectionLabel(connection)} data-tooltip={connectionLabel(connection)}><span/><span>{connectionLabel(connection)}</span></div>}
+      <ModeSwitch mode={mode} onChange={switchMode}/>
+      {paneID && <PaneViewToggle className="mobile-view-toggle" mode={paneModeFor(paneID)} onChange={(mode) => togglePaneMode(paneID, mode)}/>}
+      {mobileTerminalButtons}
+    </header> : <header className="hostbar" aria-label="主机导航">
       <button className="hostbar-home" aria-label="返回主机列表" data-tooltip="管理主机" onClick={() => navigate('/')}><BrandIcon/><span>herdrx</span></button>
       <Button className="tool-button" aria-label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'} data-tooltip="切换侧边栏 · Ctrl+B B" onClick={() => setSidebarOpen((value) => !value)}>{sidebarOpen ? <PanelLeftClose size={14}/> : <PanelLeftOpen size={14}/>}</Button>
       <nav className="host-tabs" ref={hostTabsRef} aria-label="选择主机">
@@ -1089,10 +1404,13 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
         }}>{item.name}</a>)}
       </nav>
       <Button className="tool-button" aria-label="重命名当前主机" data-tooltip="重命名当前主机" disabled={!host} onClick={() => { if (host) openPrompt({ title: '重命名主机', label: '主机名称', value: host.name, submitLabel: '保存名称', onSubmit: async (name) => { const result = await api.renameHost(hostID, name); setHost(result.host); setAvailableHosts((current) => current.map((item) => item.id === hostID ? result.host : item)) } }) }}><Pencil size={13}/></Button>
-      <div className={`connection connection-${connection}`} data-tooltip={hostListError || undefined}><span/><span>{hostConnectionText(connection, host?.transport, hostListError)}</span><Button className="tool-button" aria-label="工作台设置" data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={14}/></Button><Button className="tool-button hostbar-reconnect" aria-label="重新连接" data-tooltip="重新连接" onClick={() => client.retryNow()}><RefreshCw size={13}/></Button></div>
+      <div className={`connection connection-${connection}`} data-tooltip={hostListError || undefined}><span/><span>{hostConnectionText(connection, host?.transport, hostListError)}</span>{!uiMode && <Button className="tool-button hostbar-switcher" aria-label="切换工作区或终端" data-tooltip={`切换工作区或终端 · ${activeWorkspace?.label || ""} / ${activeTab?.label || ""} · Ctrl+B W`} onClick={() => setSwitcherOpen(true)}><Menu size={14}/></Button>}<Button className="tool-button" aria-label="工作台设置" data-tooltip="工作台设置" onClick={() => setSettingsOpen(true)}><Settings size={14}/></Button><Button className="tool-button hostbar-reconnect" aria-label="重新连接" data-tooltip="重新连接" onClick={() => client.retryNow()}><RefreshCw size={13}/></Button></div>
+      {/* 放在连接状态右边：Shell 多出的切换按钮和状态文字的长短都不会挪动它。 */}
+      <ModeSwitch mode={mode} onChange={switchMode}/>
       <AgentOverviewLink compact className="hostbar-agents"/>
     </header>}
-    {!mobile && <aside className="workbench-sidebar session-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
+    {mobile && !uiMode && (panes?.length || 0) > 1 && <nav className="mobile-pane-chips" aria-label="切换终端">{panes!.map((pane) => <button type="button" key={pane.pane_id} className={`mobile-pane-chip${pane.pane_id === paneID ? ' mobile-pane-chip-active' : ''}`} aria-pressed={pane.pane_id === paneID} onClick={() => { setPaneID(pane.pane_id); afterSelectLocation() }}><StatusDot status={pane.agent_status || 'unknown'}/>{paneTitle(pane)}</button>)}</nav>}
+    {!mobile && uiMode && <aside className="workbench-sidebar session-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
       <div className="session-sidebar-top"><button type="button" className="session-new" disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={15} aria-hidden="true"/>新建会话</button><button type="button" className="session-new session-new-menu" aria-label="新建" aria-haspopup="menu" aria-expanded={contextMenu?.target.kind === 'new'} data-tooltip="新建终端、Agent 或工作区" onClick={openNewMenu}><Plus size={15} aria-hidden="true"/></button></div>
       <nav className="session-list" aria-label="会话">
         {sessionGroups.map(({ workspace, panes: groupPanes }, index) => <SessionGroup key={workspace.workspace_id} label={workspace.label} icon={<Folder size={13}/>} detail={workspaceBranchText(workspace, workspaceBranches)} collapsed={collapsedGroups.has(`session:${workspace.workspace_id}`)} onToggle={() => toggleCollapsedGroup(`session:${workspace.workspace_id}`)} onMenu={(event, atPointer) => openSessionGroupMenu(event, workspace, atPointer)} reorder={groupReorder(workspace, index)}>
@@ -1104,20 +1422,59 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       </nav>
       {sidebarFooter}
     </aside>}
+    {!mobile && !uiMode && <aside className="workbench-sidebar" onContextMenu={(event) => openContextMenu(event, { kind: 'sidebar' })}>
+      <SidebarSection title="工作区" action={<button className="workspace-create" aria-label="新建工作区" disabled={workspaceBusy || connection !== 'ready'} onClick={() => void createWorkspace()}><Plus size={14}/><span>{workspaceBusy ? '创建中…' : '新建'}</span></button>}>
+        {workspaceGroups.map((group) => {
+          // `group.key` is a repo path and need not be unique, so the React key and
+          // the DOM id come from the parent workspace, which is emitted once.
+          const groupID = `workspace-group-${group.parent.workspace_id}`
+          const activeChildInGroup = group.children.some((workspace) => workspace.workspace_id === workspaceID)
+          return <div className="workspace-group" key={group.parent.workspace_id} id={groupID}>
+            {workspaceSidebarItem(group.parent, { selected: group.parent.workspace_id === workspaceID, child: false, gutter: showWorktreeGutter, groupID, toggleDisabled: activeChildInGroup, branch: workspaceBranchText(group.parent, workspaceBranches), collapsed: group.collapsed, collapsible: group.collapsible, onSelect: selectWorkspace, onContextMenu: openWorkspaceContextMenu, onToggle: group.collapsible ? () => toggleCollapsedGroup(group.key) : undefined })}
+            {group.children.map((workspace) => workspaceSidebarItem(workspace, { selected: workspace.workspace_id === workspaceID, child: true, gutter: showWorktreeGutter, branch: workspaceBranchText(workspace, workspaceBranches), onSelect: selectWorkspace, onContextMenu: openWorkspaceContextMenu }))}
+          </div>
+        })}
+      </SidebarSection>
+      <SidebarSection title="Agent 状态">
+        {agents.length === 0 ? <p className="sidebar-empty">当前工作区暂无 Agent</p> : agents.map((agent) => <button className={`sidebar-row agent-row ${agent.pane_id === paneID ? 'sidebar-row-active' : ''}`} key={agent.pane_id} data-tooltip={`${agentDisplayName(agent, snapshot?.panes)} · ${tabName(tabs, agent.tab_id)} · ${sessionStatusLabel(agent)}`} aria-current={agent.pane_id === paneID ? 'true' : undefined} onClick={() => selectAgent(agent)} onContextMenu={(event) => openAgentContextMenu(event, agent)}><StatusDot status={agent.agent_status}/><span className="agent-meta"><strong>{agentDisplayName(agent, snapshot?.panes)}</strong><small>{tabName(tabs, agent.tab_id)}</small></span><span className="agent-state">{sessionStatusLabel(agent)}</span></button>)}
+      </SidebarSection>
+      {sidebarFooter}
+    </aside>}
 
     <main className="workbench-main">
-      {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
-      {newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : selectedPane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenTerminal={openTerminal}/>
-        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenTerminal={openPaneTerminal} onNewSession={() => openNewSession('')} onNewTerminal={createFirstTerminal} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices} readOnly={chatReadOnly}/>}
+      {!mobile && !uiMode && <header className="tabbar">
+        <div className={`tabs-scroller${tabOverflow.left ? ' tabs-overflow-left' : ''}${tabOverflow.right ? ' tabs-overflow-right' : ''}`}><div className="tabs" ref={tabsRef}>{tabs.map((tab) => <div className={tab.tab_id === tabID ? 'tab tab-active' : 'tab'} key={tab.tab_id} onContextMenu={(event) => openContextMenu(event, { kind: 'tab', tab })}><button className="tab-select" aria-pressed={tab.tab_id === tabID} data-tooltip={tab.label} onClick={() => selectTab(tab)}><StatusDot status={tab.agent_status}/>{tab.label !== String(tab.number) && <small className="tab-number">{tab.number}</small>}<span>{tab.label}{layout?.zoomed && tab.tab_id === tabID ? ' Z' : ''}</span></button><button className="tab-close" aria-label={`关闭标签页 ${tab.label}`} data-tooltip="关闭标签页" onClick={() => void closeTab(tab)}><X size={12}/></button></div>)}<button className="tab-add" aria-label="新建" aria-haspopup="menu" aria-expanded={contextMenu?.target.kind === 'new'} data-tooltip="新建终端、Agent 或工作区" onClick={openNewMenu}><Plus size={14}/></button></div></div>
+        <span className="tabbar-summary" data-tooltip={activeWorkspace?.label}>{activeWorkspace?.label} · {terminalCountLabel(panes?.length || 0)}</span>
+        {desktopTerminalButtons}
+      </header>}
 
-      {prefix && <div className="mode-bar"><strong>前缀模式 PREFIX</strong>{prefixModeBarItems().map((item) => <span key={item}>{item}</span>)}</div>}
+      {/* 从任务列表直接进新建页面时快照可能还没到：位置和目录的默认值都来自快照，先显示加载。 */}
+      {uiMode ? newSessionOpen && snapshot ? <NewSessionComposer hostID={hostID} hosts={hostEntries} onHostChange={(id) => navigate(`/h/${encodeURIComponent(id)}?new=1`, { replace: true })} snapshot={snapshot} workspaceID={newSessionWorkspace} openSeq={newSessionSeq} defaultCwd={newSessionFromList ? undefined : selectedPane?.cwd} compact={mobile} onClose={mobile ? backToTasks : () => setNewSessionOpen(false)} onStarted={sessionStarted} onOpenTerminal={openTerminal}/>
+        : <ConsoleSurface hostID={hostID} client={client} pane={selectedPane} hibernation={selectedPane && paneHibernation(hibernation, selectedPane.pane_id)} hibernationMode={selectedPane && hibernationMode(hibernation, selectedPane.pane_id)} closed={hibernation?.closed} onClosedGone={(closedPaneID) => setHibernation((current) => current && withoutClosed(current, closedPaneID))} compact={mobile} connected={connection === 'ready'} connectionEpoch={connectionEpoch} loading={!snapshot && !message} onOpenTerminal={openPaneTerminal} onNewSession={() => openNewSession('')} onNewTerminal={createFirstTerminal} onMoved={goToLocation} renderHeader={sessionHeader} screen={Boolean(selectedPane && showsScreen(selectedPane))} terminal={uiTerminal || undefined} overlay={connectionNotices} readOnly={chatReadOnly}/>
+        : <section className="terminal-surface" aria-label="终端工作区" ref={surfaceRef}>
+        {connectionNotices}
+        {visiblePanes?.map((pane) => {
+          const interactivePane = { ...pane, right_click_passthrough: rightClickTargets[pane.pane_id] === 'pane' }
+          // Herdr resizes only the zoomed pane to the whole area; another pane
+          // picked here keeps its split size.
+          const sourceRect = zoomed && pane.pane_id === layout?.focused_pane_id ? layout.area : layout?.panes.find((item) => item.pane_id === pane.pane_id)?.rect
+          return <div className="pane-position" key={`${connectionEpoch}:${pane.pane_id}`} style={mobile ? undefined : paneStyle(layout!, pane.pane_id)}>
+            <TerminalPane inputFocusRequest={inputFocusRequest} externalControlsTrigger={mobile ? mobileToolsTrigger : undefined} compact={mobile} controlsOpen={mobile ? mobileToolsOpen : undefined} onControlsOpenChange={mobile ? setMobileToolsOpen : undefined} client={client} hostID={hostID} pane={interactivePane} title={paneTitle(pane)} connectionEpoch={connectionEpoch} active={pane.pane_id === paneID} connected={connection === 'ready'} viewMode={paneModeFor(pane.pane_id)} onViewModeChange={(mode) => togglePaneMode(pane.pane_id, mode)} onPasteImages={(files) => void pasteImagesTo(pane.pane_id, files)} hibernation={paneHibernation(hibernation, pane.pane_id)} hibernationMode={hibernationMode(hibernation, pane.pane_id)} sourceCols={sourceRect?.width} sourceRows={sourceRect?.height} layoutVersion={sidebarOpen ? 1 : 0} onFocus={() => setPaneID(pane.pane_id)} onContextMenu={(event) => { const sourcePaneID = paneID && paneID !== pane.pane_id ? paneID : undefined; setPaneID(pane.pane_id); openContextMenu(event, { kind: 'pane', pane: interactivePane, sourcePaneID }) }} onControlReady={pane.pane_id === paneID ? handleControlReady : undefined} onSurfaceReady={(handle) => { if (handle) paneSurfaces.current.set(pane.pane_id, handle); else paneSurfaces.current.delete(pane.pane_id) }} theme={terminalTheme} enhancedContrast={enhancedContrast} optionAsMeta={optionAsMeta} screenReaderMode={screenReaderMode} display={display} onFontSizeChange={pane.pane_id === paneID ? setActualFontSize : undefined} onDisplayChange={updateDisplay} headerControls={!mobile && pane.pane_id === paneID ? <DisplayToolbar display={display} actualFontSize={actualFontSize} onChange={updateDisplay} onSettings={() => setSettingsOpen(true)}/> : undefined} directInput={directInput} onDirectInput={focusDirectInput} keyboardInset={keyboardInset} transformInput={touchKeys && pane.pane_id === paneID ? consumeModifiers : undefined}/>
+          </div>
+        })}
+        {!snapshot && !message && <div className="terminal-loading"><i/><span>加载 Herdr 会话…</span></div>}
+        {!mobile && !layout?.zoomed && layout?.splits.map((split) => <div key={split.id} role="separator" aria-orientation={split.direction === 'right' ? 'vertical' : 'horizontal'} aria-label={split.direction === 'right' ? '左右调整分屏' : '上下调整分屏'} className={`split-resize-handle split-resize-handle-${split.direction}${splitDrag?.id === split.id ? ' split-resize-handle-active' : ''}`} style={splitHandleStyle(layout, split, splitDrag?.id === split.id ? splitDrag.ratio : undefined)} onPointerDown={(event) => beginSplitDrag(event, split)}/>)}
+      </section>}
+
+      {resizeMode && <div className="mode-bar"><strong>调整分屏 RESIZE</strong>{resizeModeBarItems().map((item) => <span key={item}>{item}</span>)}</div>}
+      {prefix && !resizeMode && <div className="mode-bar"><strong>前缀模式 PREFIX</strong>{prefixModeBarItems().map((item) => <span key={item}>{item}</span>)}</div>}
       {notice && !actionError && !switcherOpen && <div className={`action-toast action-toast-${notice.tone}`} role="status"><span>{notice.text}</span><button aria-label="关闭提示" onClick={() => setNotice(null)}><X size={14}/></button></div>}
       {actionError && !switcherOpen && <div className="action-toast" role="alert"><span>{actionError}</span><button aria-label="关闭错误提示" onClick={() => setActionError('')}><X size={14}/></button></div>}
       {/* 当前 pane 的 Agent 在等选择时，浮出对话框答题卡片（认不出的对话框不出卡片）。 */}
-      {/* Claude 会话的对话视图自己显示交互卡片。 */}
-      {selectedPane?.agent_status === 'blocked' && connection === 'ready' && !newSessionOpen && !(consoleShowsChat(selectedPane) && !showsScreen(selectedPane)) && <div className="workbench-dialog-card"><DialogCard key={`${hostID}\n${paneID}`} primary hostID={hostID} paneID={paneID}/></div>}
-      {uiTerminal && (composerOpen || mobile || (touchKeys && auxiliaryKeysOpen)) && <div className="workbench-dock" ref={dockRef}>
-      <Composer compact={mobile} hostID={hostID} paneID={paneID} visible={composerOpen} directInput={directInput} sendDisabled={connection !== 'ready'} placeholder={disconnected ? '主机未连接，暂不能发送' : undefined} onDirectInput={focusDirectInput} onLocalInput={() => patchInput({ composerOpen: true, directInput: false })} onPasteImages={(files) => void pasteImages(files)}/>
+      {/* Claude pane 的对话视图（Web UI 模式和 Shell 的对话视图）自己显示交互卡片。 */}
+      {selectedPane?.agent_status === 'blocked' && connection === 'ready' && !(uiMode && newSessionOpen) && !((uiMode || chatOpen) && consoleShowsChat(selectedPane) && !showsScreen(selectedPane)) && <div className="workbench-dialog-card"><DialogCard key={`${hostID}\n${paneID}`} primary hostID={hostID} paneID={paneID}/></div>}
+      {(!uiMode || uiTerminal) && ((!chatOpen && (composerOpen || mobile || screenOpen)) || (touchKeys && auxiliaryKeysOpen)) && <div className="workbench-dock" ref={dockRef}>
+      {!chatOpen && <Composer compact={mobile} hostID={hostID} paneID={paneID} visible={composerOpen || screenOpen} directInput={directInput && !screenOpen} localOnly={screenOpen} sendDisabled={connection !== 'ready'} placeholder={disconnected ? '主机未连接，暂不能发送' : undefined} onDirectInput={focusDirectInput} onLocalInput={() => patchInput({ composerOpen: true, directInput: false })} onPasteImages={(files) => void pasteImages(files)}/>}
       {touchKeys && auxiliaryKeysOpen && <div id="terminal-auxiliary-keys" className="keybar" onPointerDown={(event) => { if ((event.target as HTMLElement).closest('button')) event.preventDefault() }} role="toolbar" aria-label="终端辅助键">
         {[...TERMINAL_AUXILIARY_KEYS, ...TERMINAL_AUXILIARY_EXTRA_KEYS].map((key) => <Fragment key={key.id}>
           {key.id === 'ctrlC' && STICKY_MODIFIER_KEYS.map((modifier) => <button key={modifier.id} className={stickyModifiers[modifier.id] ? 'key-active' : undefined} aria-label={modifier.aria} aria-pressed={stickyModifiers[modifier.id]} disabled={!terminalInput} onClick={() => updateStickyModifiers({ ...stickyModifiersRef.current, [modifier.id]: !stickyModifiersRef.current[modifier.id] })}>{modifier.label}</button>)}
@@ -1130,13 +1487,15 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     </main>
 
     {switcherOpen && <Modal title="切换工作区或终端" className="switcher" closeLabel="关闭切换位置" onClose={() => setSwitcherOpen(false)}>
-      <SwitcherGroup title="工作区"><button disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={16}/><span><strong>新建会话</strong><small>在远程主机的目录里启动 Claude 或 Codex</small></span></button><button disabled={workspaceBusy || connection !== 'ready'} onClick={() => void createWorkspace()}><Plus size={16}/><span><strong>新建工作区</strong></span></button>{workspaces.map((workspace) => <button aria-current={workspace.workspace_id === workspaceID ? 'true' : undefined} key={workspace.workspace_id} onClick={() => selectWorkspace(workspace)}><StatusDot status={workspace.agent_status}/><span><strong>{workspace.number} · {workspace.label}</strong><small>{workspaceSwitcherDetail(workspace.pane_count, workspaceBranchText(workspace, workspaceBranches))}</small></span></button>)}</SwitcherGroup>
-      <SwitcherGroup title="终端">{snapshot?.panes.filter((pane) => pane.workspace_id === workspaceID).map((pane) => <button key={pane.pane_id} aria-pressed={pane.pane_id === paneID} onClick={() => { selectSession(pane); setSwitcherOpen(false); afterSelectLocation(true) }}><StatusDot status={pane.agent_status || 'unknown'}/><span><strong>{paneTitle(pane)}</strong><small>{pane.cwd}</small></span></button>)}</SwitcherGroup>
-      <SwitcherGroup title="主机"><a className="switcher-host-manage" href="/" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate('/') }}><Server size={16}/><span><strong>管理主机</strong></span></a>{hostEntries.map((item) => <a key={item.id} href={`/h/${encodeURIComponent(item.id)}`} className={item.id === hostID ? 'host-tab-active' : ''} aria-current={item.id === hostID ? 'page' : undefined} onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); setSwitcherOpen(false); navigate(`/h/${encodeURIComponent(item.id)}`) }}><Server size={16}/><span><strong>{item.name}</strong></span></a>)}</SwitcherGroup>
-      <SwitcherGroup title="操作"><button onClick={() => { setSwitcherOpen(false); setSettingsOpen(true) }}><Settings size={16}/><span><strong>设置</strong></span></button></SwitcherGroup>
+      <SwitcherGroup title="工作区">{uiMode && <button disabled={connection !== 'ready'} onClick={() => openNewSession('')}><MessageSquarePlus size={16}/><span><strong>新建会话</strong><small>在远程主机的目录里启动 Claude 或 Codex</small></span></button>}<button disabled={workspaceBusy || connection !== 'ready'} onClick={() => void createWorkspace()}><Plus size={16}/><span><strong>新建工作区</strong></span></button>{workspaces.map((workspace) => <button aria-current={workspace.workspace_id === workspaceID ? 'true' : undefined} key={workspace.workspace_id} onClick={() => selectWorkspace(workspace)}><StatusDot status={workspace.agent_status}/><span><strong>{workspace.number} · {workspace.label}</strong><small>{workspaceSwitcherDetail(workspace.pane_count, workspaceBranchText(workspace, workspaceBranches))}</small></span></button>)}</SwitcherGroup>
+      {!uiMode && <SwitcherGroup title="标签页"><button onClick={() => { setSwitcherOpen(false); runAction(async () => { await createTabFor(workspaceID) }) }}><Plus size={16}/><span><strong>新建标签页</strong></span></button>{tabs.map((tab) => <button aria-pressed={tab.tab_id === tabID} key={tab.tab_id} onClick={() => selectTab(tab)}><StatusDot status={tab.agent_status}/><span><strong>{tab.number} · {tab.label}</strong><small>{terminalCountLabel(tab.pane_count)}</small></span></button>)}</SwitcherGroup>}
+      <SwitcherGroup title="终端">{(uiMode ? snapshot?.panes.filter((pane) => pane.workspace_id === workspaceID) : panes)?.map((pane) => <button key={pane.pane_id} aria-pressed={pane.pane_id === paneID} onClick={() => { if (uiMode) selectSession(pane); else setPaneID(pane.pane_id); setSwitcherOpen(false); afterSelectLocation(true) }}><StatusDot status={pane.agent_status || 'unknown'}/><span><strong>{paneTitle(pane)}</strong><small>{pane.cwd}</small></span></button>)}</SwitcherGroup>
+      {!uiMode && agents.length > 0 && <SwitcherGroup title="Agent">{agents.map((agent) => <button key={agent.pane_id} onClick={() => selectAgent(agent)}><StatusDot status={agent.agent_status}/><span><strong>{agentDisplayName(agent, snapshot?.panes)}</strong><small>{tabName(tabs, agent.tab_id)} · {sessionStatusLabel(agent)}</small></span></button>)}</SwitcherGroup>}
+      <SwitcherGroup title="主机"><a className="switcher-host-manage" href="/" onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate('/') }}><Server size={16}/><span><strong>管理主机</strong></span></a>{mobile && !uiMode && <a className="switcher-host-manage" href="/agents" onClick={followLink('/agents')}><Bot size={16}/><span><strong>任务</strong></span></a>}{hostEntries.map((item) => <a key={item.id} href={`/h/${encodeURIComponent(item.id)}`} className={item.id === hostID ? 'host-tab-active' : ''} aria-current={item.id === hostID ? 'page' : undefined} onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); setSwitcherOpen(false); navigate(`/h/${encodeURIComponent(item.id)}`) }}><Server size={16}/><span><strong>{item.name}</strong></span></a>)}</SwitcherGroup>
+      <SwitcherGroup title="操作">{!uiMode && <>{paneID && <button aria-pressed={paneModeFor(paneID) === 'chat'} onClick={() => { togglePaneMode(paneID, paneModeFor(paneID) === 'chat' ? 'terminal' : 'chat'); setSwitcherOpen(false) }}>{paneModeFor(paneID) === 'chat' ? <SquareTerminal size={16}/> : <MessageSquare size={16}/>}<span><strong>{paneModeFor(paneID) === 'chat' ? '切换到终端视图' : '切换到对话视图'}</strong><small>{paneModeFor(paneID) === 'chat' ? '回到完整终端' : '读取终端文本并发送输入'}</small></span></button>}{paneID && <button aria-pressed={paneModeFor(paneID) === 'screen'} onClick={() => { togglePaneMode(paneID, paneModeFor(paneID) === 'screen' ? 'terminal' : 'screen'); setSwitcherOpen(false) }}>{paneModeFor(paneID) === 'screen' ? <SquareTerminal size={16}/> : <ScrollText size={16}/>}<span><strong>{paneModeFor(paneID) === 'screen' ? '切换到终端视图' : '切换到画面视图'}</strong><small>{paneModeFor(paneID) === 'screen' ? '回到完整终端' : '按屏幕宽度重排终端文字，不改远端尺寸'}</small></span></button>}{mobile && <button onClick={() => { patchInput({ composerOpen: !composerOpen }); setSwitcherOpen(false) }}><Keyboard size={16}/><span><strong>{composerOpen ? '收起输入框' : '打开输入框'}</strong></span></button>}<button onClick={() => void runPrefixAction('v')}><Columns2 size={16}/><span><strong>左右分屏</strong></span></button><button onClick={() => void runPrefixAction('-')}><Rows2 size={16}/><span><strong>上下分屏</strong></span></button><button onClick={() => void runPrefixAction('z')}><ZoomIn size={16}/><span><strong>聚焦当前终端</strong></span></button></>}<button onClick={() => { setSwitcherOpen(false); setSettingsOpen(true) }}><Settings size={16}/><span><strong>设置</strong></span></button></SwitcherGroup>
       {actionError && <div className="switcher-feedback" role="alert"><span>{actionError}</span><button aria-label="关闭错误提示" onClick={() => setActionError('')}><X size={16}/></button></div>}
     </Modal>}
-    {settingsOpen && <Modal title="工作台设置" className="settings-modal" closeLabel="关闭设置" onClose={() => setSettingsOpen(false)}><div className="form-stack"><div className="setting-row"><span><strong>界面外观</strong><small>导航与弹窗配色；网站和终端主题单独设置。</small></span><AppearanceToggle scope="workbench"/></div><details className="setup-details" open={settingsOpen === 'terminal'}><summary>终端显示</summary><div className="form-stack">{terminalSettings}</div></details><div className="setting-row"><span><strong>Agent 通知</strong><small>{notificationHint}</small></span><Button className="button-secondary" disabled={iosWithoutNotification || notificationPermission === 'denied'} onClick={async () => { setNotificationPermission(await enablePushNotifications()); pushStatusRef.current = null }}><Bell size={15}/>{notificationButtonLabel}</Button></div><HibernationSettingsForm hostID={hostID}/><Button className="button-primary" onClick={() => setSettingsOpen(false)}>完成</Button></div></Modal>}
+    {settingsOpen && <Modal title="工作台设置" className="settings-modal" closeLabel="关闭设置" onClose={() => setSettingsOpen(false)}><div className="form-stack"><div className="setting-row"><span><strong>界面外观</strong><small>导航与弹窗配色；网站和终端主题单独设置。</small></span><AppearanceToggle scope="workbench"/></div>{uiMode ? <details className="setup-details" open={settingsOpen === 'terminal'}><summary>终端显示</summary><div className="form-stack">{terminalSettings}</div></details> : terminalSettings}<div className="setting-row"><span><strong>Agent 通知</strong><small>{notificationHint}</small></span><Button className="button-secondary" disabled={iosWithoutNotification || notificationPermission === 'denied'} onClick={async () => { setNotificationPermission(await enablePushNotifications()); pushStatusRef.current = null }}><Bell size={15}/>{notificationButtonLabel}</Button></div><HibernationSettingsForm hostID={hostID}/><Button className="button-primary" onClick={() => setSettingsOpen(false)}>完成</Button></div></Modal>}
     {helpOpen && <Modal title="快捷键" className="keymap-modal" closeLabel="关闭快捷键" onClose={() => setHelpOpen(false)}><div className="keymap-help">{keymapHelpGroups().map((group) => <section key={group.id} className="keymap-group"><h3>{group.title}</h3><ul>{group.entries.map((entry) => <li key={entry.chord} className={entry.implemented ? undefined : 'keymap-unimplemented'}><kbd>{entry.chord}</kbd><span>{entry.label}</span></li>)}</ul></section>)}</div></Modal>}
     {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} sheet={mobile} label={contextMenuLabel(contextMenu.target.kind)} items={contextItems(contextMenu.target)} onClose={() => setContextMenu(null)}/>}
     {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)}/>}
@@ -1144,11 +1503,68 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   </div>
 }
 
+function workspaceSidebarItem(workspace: Workspace, options: {
+  selected: boolean
+  child: boolean
+  gutter: boolean
+  branch: string
+  collapsed?: boolean
+  collapsible?: boolean
+  groupID?: string
+  toggleDisabled?: boolean
+  onSelect: (workspace: Workspace) => void
+  onContextMenu: (event: ReactMouseEvent, workspace: Workspace) => void
+  onToggle?: () => void
+}) {
+  const tooltip = `${workspace.label}${options.branch ? ` · ${options.branch}` : ''} · ${workspaceCountLabel(workspace.pane_count, workspace.tab_count)}`
+  const collapseLabel = options.collapsed ? '展开' : '收起'
+  return <div className={`workspace-item${options.child ? ' workspace-item-child' : ''}`} key={workspace.workspace_id} onContextMenu={(event) => options.onContextMenu(event, workspace)}>
+    {options.gutter ? options.collapsible
+      ? <button type="button" className="workspace-group-toggle" aria-expanded={!options.collapsed} aria-controls={options.groupID} aria-label={`${collapseLabel} ${workspace.label} 的 Worktree 组`} aria-disabled={options.toggleDisabled || undefined} data-tooltip={options.toggleDisabled ? '当前工作区在此组内' : undefined} onClick={(event) => { event.stopPropagation(); if (options.toggleDisabled) return; options.onToggle?.() }}>{options.collapsed ? <ChevronRight size={14} aria-hidden="true"/> : <ChevronDown size={14} aria-hidden="true"/>}</button>
+      : <span className="workspace-group-spacer" aria-hidden="true"/>
+    : null}
+    <button type="button" className={`sidebar-row workspace-row${options.child ? ' workspace-row-child' : ''}${options.selected ? ' sidebar-row-active' : ''}`} aria-current={options.selected ? 'true' : undefined} data-tooltip={tooltip} onClick={() => options.onSelect(workspace)} onContextMenu={(event) => options.onContextMenu(event, workspace)}>
+      <StatusDot status={workspace.agent_status}/>
+      <span className="workspace-number">{workspace.number}</span>
+      <span className="workspace-copy"><strong>{workspace.label}</strong>{options.branch ? <small className="workspace-branch">{options.branch}</small> : null}</span>
+      {workspace.tab_count > 1 && <small className="workspace-count">{workspace.tab_count}</small>}
+    </button>
+  </div>
+}
+
+// Web UI 模式一次只看一个会话，没有分屏。
+const SHELL_ONLY_PREFIX_ACTIONS = new Set<PrefixAction>(['split-right', 'split-down', 'zoom', 'resize-mode', 'swap-left', 'swap-down', 'swap-up', 'swap-right'])
+const SHELL_ONLY_PANE_ITEMS = new Set(['view-terminal', 'view-chat', 'split-right', 'split-down', 'swap', 'zoom'])
+
+function SidebarSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return <section className="sidebar-section"><div className="sidebar-section-title"><span>{title}</span>{action}</div><div className="sidebar-list">{children}</div></section>
+}
+
 function SwitcherGroup({ title, children }: { title: string; children: ReactNode }) {
   return <section className="switcher-group"><h3>{title}</h3><div>{children}</div></section>
 }
 
+function tabName(tabs: Tab[], id: string) { return tabs.find((tab) => tab.tab_id === id)?.label || id }
 function currentLayout(snapshot: Snapshot | null, tabID: string): Layout | undefined { return snapshot?.layouts.find((layout) => layout.tab_id === tabID) }
+function paneStyle(layout: Layout, paneID: string) {
+  const pane = layout.panes.find((item) => item.pane_id === paneID)
+  if (!pane || !layout.area.width || !layout.area.height) return {}
+  if (layout.zoomed) return { left: 0, top: 0, width: '100%', height: '100%' }
+  // Herdr's layout includes terminal-cell-sized separator gaps. Let each web
+  // pane meet its neighbour; the CSS border supplies a single-pixel divider.
+  const right = Math.min(layout.area.x + layout.area.width, ...layout.panes
+    .filter((item) => item.rect.x >= pane.rect.x + pane.rect.width && item.rect.y < pane.rect.y + pane.rect.height && item.rect.y + item.rect.height > pane.rect.y)
+    .map((item) => item.rect.x))
+  const bottom = Math.min(layout.area.y + layout.area.height, ...layout.panes
+    .filter((item) => item.rect.y >= pane.rect.y + pane.rect.height && item.rect.x < pane.rect.x + pane.rect.width && item.rect.x + item.rect.width > pane.rect.x)
+    .map((item) => item.rect.y))
+  return {
+    left: `${((pane.rect.x - layout.area.x) / layout.area.width) * 100}%`,
+    top: `${((pane.rect.y - layout.area.y) / layout.area.height) * 100}%`,
+    width: `${((right - pane.rect.x) / layout.area.width) * 100}%`,
+    height: `${((bottom - pane.rect.y) / layout.area.height) * 100}%`,
+  }
+}
 
 // 和推送的完成延迟一样（push_monitor.go 的 pushDoneDelay）。
 const PAGE_DONE_DELAY_MS = 60_000

@@ -38,6 +38,8 @@ export const multiActionLabels = {
 
 const contextMenuLabels = {
   sidebar: '侧栏右键菜单',
+  workspace: '工作区右键菜单',
+  tab: '标签页右键菜单',
   pane: '终端右键菜单',
   new: '新建菜单',
   session: '会话操作',
@@ -84,6 +86,14 @@ export function agentDisplayName(agent: { name?: string; agent: string; pane_id:
 
 export function terminalCountLabel(count: number) {
   return `${count} 个终端`
+}
+
+export function tabCountLabel(count: number) {
+  return `${count} 个标签页`
+}
+
+export function workspaceCountLabel(paneCount: number, tabCount: number) {
+  return `${terminalCountLabel(paneCount)} · ${tabCountLabel(tabCount)}`
 }
 
 export function workspaceBranchLine(branch?: string | null) {

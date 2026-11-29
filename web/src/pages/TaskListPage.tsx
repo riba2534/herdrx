@@ -15,6 +15,7 @@ import { backPath, navigate } from '../lib/navigation'
 import { useLongPress } from '../lib/useLongPress'
 import { useVisiblePoll } from '../lib/useVisiblePoll'
 import { workbenchPaneURL } from '../lib/workbenchDeepLink'
+import { withWorkbenchMode } from '../lib/workbenchMode'
 import { lastWorkbenchHost } from '../lib/workbenchSession'
 import type { AgentOverview, AgentOverviewClosed, AgentOverviewHost, AgentOverviewItem, AgentOverviewTerminal, WakeResult } from '../types'
 import './TaskListPage.css'
@@ -162,8 +163,8 @@ export function TaskListPage() {
     setFilter(value)
   }
 
-  // 「打开」进对话或画面，「打开终端」原地打开它的终端。
-  const go = (task: Task, terminal: boolean) => navigate(workbenchPaneURL(task.item.host_id, task.item.pane_id, terminal))
+  // 「打开」进对话或画面，「打开终端」原地打开它的终端；都在 Web UI 里，只管这一次，不改设备上记的模式。
+  const go = (task: Task, terminal: boolean) => navigate(withWorkbenchMode(workbenchPaneURL(task.item.host_id, task.item.pane_id, terminal), 'ui'))
   const open = (task: Task) => go(task, false)
 
   const run = (action: () => Promise<unknown>) => {
@@ -277,7 +278,7 @@ export function TaskListPage() {
       {closedSessions.length > 0 && <section className="task-group" aria-labelledby="tasks-closed">
         <h2 id="tasks-closed">终端已关闭的会话<span className="task-count">{closedSessions.length}</span></h2>
         <ul className="task-list">{closedSessions.map((session) => <ClosedSessionRow key={`${session.host_id}:${session.pane_id}`} session={session} showHost={showHost}
-          onResumed={(location) => navigate(workbenchPaneURL(session.host_id, location.pane_id))}
+          onResumed={(location) => navigate(withWorkbenchMode(workbenchPaneURL(session.host_id, location.pane_id), 'ui'))}
           onDismissed={() => void load()}/>)}</ul>
       </section>}
       {overview && failedHosts.length > 0 && <section className="task-group" aria-labelledby="tasks-failed">

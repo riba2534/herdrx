@@ -225,6 +225,7 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench .button-secondary { border-color: var(--ui-control-border); background: transparent; }
 .workbench .input { background: var(--ui-input); border-color: var(--ui-control-border); }
 .workbench .input:focus { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.workbench .tab-active { background: var(--ui-background); }
 .workbench .keybar button { background: var(--ui-input); border-color: var(--ui-control-border); }
 .workbench .keybar .key-active { background: var(--ui-accent); color: var(--ui-accent-ink); }
 .workbench .composer-input { background: var(--ui-input); border-color: var(--ui-control-border); color: var(--ui-text); }
@@ -233,14 +234,23 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .workbench .composer-modes > .composer-mode-active { background: var(--ui-selected); color: var(--ui-text); border-color: var(--ui-accent); }
 .workbench .display-font { font-family: var(--ui-font); }
 .workbench .terminal-title small { font-family: "JetBrains Mono", ui-monospace, Menlo, "Roboto Mono", "SFMono-Regular", Consolas, monospace; }
-.workbench-sidebar { grid-template-rows: auto minmax(0,1fr) 32px; }
+.workbench-sidebar { grid-template-rows: auto minmax(0,1fr) 32px; --workspace-gutter: 20px; }
+.sidebar-section-title { min-height: 32px; font-size: 12px; padding-left: 12px; }
+.sidebar-list { padding-inline: 6px; }
+.workspace-row { min-height: 32px; }
+.workspace-group-toggle { border-radius: 5px; }
+.sidebar-row { border-radius: 5px; }
+.sidebar-row strong { font-size: 13px; }
+.sidebar-row small, .agent-state, .workspace-branch { font-size: 12px; }
 .hostbar-home { font-family: var(--ui-font); font-weight: 500; }
+.tab-select { font-family: var(--ui-font); }
 .terminal-titlebar { font-family: var(--ui-font); }
 .switcher-group h3 { font-family: var(--ui-font); letter-spacing: 0; font-size: 12px; }
-/* The denser sidebar footer above is for pointers; touch screens keep a footer row
-   as tall as its buttons, so nothing spills under the home indicator. */
+/* The denser sidebar above is for pointers; touch screens keep 44 px rows and a
+   footer row as tall as its buttons, so nothing spills under the home indicator. */
 @media (pointer: coarse) {
   .workbench-sidebar { grid-template-rows: auto minmax(0,1fr) 44px; }
+  .sidebar-section-title, .workspace-row { min-height: 44px; }
 }
 
 @media (max-width: 900px) {
@@ -282,6 +292,7 @@ button, input, select, textarea { -webkit-tap-highlight-color: transparent; }
   .admin-user-row .admin-row-actions { grid-column: auto; }
   .admin-user-state p { flex-basis: auto; }
   .admin-pager { justify-content: center; }
+  .workbench-compact .hostbar .hostbar-switcher { display: inline-flex; }
   .workbench-compact .hostbar .connection { gap: 2px; }
   .workbench-compact .hostbar > .tool-button, .workbench-compact .hostbar .tool-button { min-width: 44px; min-height: 44px; padding: 0 6px; }
   .workbench-compact .host-tab { min-width: 80px; max-width: 180px; padding-inline: 10px; }
