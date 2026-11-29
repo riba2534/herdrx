@@ -225,9 +225,32 @@ func failure(err error) string {
 	return "read_failed"
 }
 
+// ReplyBegin and ReplyEnd frame what a python reader prints on a basic SSH
+// host. The login shell there runs its startup files (.zshenv, a .bashrc that
+// sshd sources) before python3 starts, and they print to the same stdout; an
+// exit trap can print after it ends. Only the bytes between the frames are the
+// reply. JSON escapes every control character, so the record separators in the
+// frames never occur inside a reply.
+const (
+	ReplyBegin = "\x1eherdrx-reply\x1e"
+	ReplyEnd   = "\x1eherdrx-end\x1e"
+)
+
+// Unframe returns the reply between the first ReplyBegin and the ReplyEnd
+// after it, and false when either is missing.
+func Unframe(data []byte) ([]byte, bool) {
+	_, rest, found := bytes.Cut(data, []byte(ReplyBegin))
+	if !found {
+		return nil, false
+	}
+	reply, _, found := bytes.Cut(rest, []byte(ReplyEnd))
+	return reply, found
+}
+
 // pythonReader is Serve for basic SSH hosts. Keep the two in step:
 // TestPythonReaderMatchesServe compares them. The alarm ends a listing stuck
-// on a dead mount after the workbench has stopped waiting.
+// on a dead mount after the workbench has stopped waiting. The frames are
+// ReplyBegin and ReplyEnd.
 const pythonReader = `import json, os, signal, sys
 
 MAX_ENTRIES = 1000
@@ -323,7 +346,7 @@ def listing():
 
 
 signal.alarm(10)
-sys.stdout.write(json.dumps(listing()))
+sys.stdout.write("\x1eherdrx-reply\x1e" + json.dumps(listing()) + "\x1eherdrx-end\x1e")
 `
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.

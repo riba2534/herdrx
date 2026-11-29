@@ -101,6 +101,14 @@ func (e *SSHEndpoint) Directories(ctx context.Context, request dirlist.Request) 
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}
 	var listing dirlist.Listing
+	if !tailcat {
+		// The login shell's startup files print to the same stdout before
+		// python3 starts: only the framed reply counts.
+		var ok bool
+		if data, ok = dirlist.Unframe(data); !ok {
+			return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
+		}
+	}
 	if json.Unmarshal(data, &listing) != nil {
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}

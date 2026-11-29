@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/riba2534/herdrx/internal/dirlist"
 )
 
 const notes = "# 标题\n\n正文 <b>&\n"
@@ -134,8 +136,12 @@ func runPython(t *testing.T, raw []byte) File {
 	if err != nil {
 		t.Fatalf("python reader: %v", err)
 	}
+	reply, ok := dirlist.Unframe(output)
+	if !ok {
+		t.Fatalf("unframed reply %.200q", output)
+	}
 	var file File
-	if err := json.Unmarshal(output, &file); err != nil {
+	if err := json.Unmarshal(reply, &file); err != nil {
 		t.Fatalf("decode %.200q: %v", output, err)
 	}
 	return file
@@ -166,8 +172,8 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 }
 
 func TestSSHCommandIsOneQuotedWord(t *testing.T) {
-	inner := strings.TrimSuffix(strings.TrimPrefix(SSHCommand, "python3 -B -c '"), "'")
-	if strings.ContainsAny(inner, "'$`\\") {
+	inner, ok := strings.CutPrefix(SSHCommand, "python3 -B -c '")
+	if !ok || !strings.HasSuffix(inner, "'") || strings.ContainsAny(strings.TrimSuffix(inner, "'"), "'$`\\") {
 		t.Fatal("the base64 command carries shell syntax")
 	}
 }

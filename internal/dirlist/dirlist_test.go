@@ -102,8 +102,12 @@ func runPython(t *testing.T, raw []byte) Listing {
 	if err != nil {
 		t.Fatalf("python reader: %v", err)
 	}
+	reply, ok := Unframe(output)
+	if !ok {
+		t.Fatalf("unframed reply %q", output)
+	}
 	var listing Listing
-	if err := json.Unmarshal(output, &listing); err != nil {
+	if err := json.Unmarshal(reply, &listing); err != nil {
 		t.Fatalf("decode %q: %v", output, err)
 	}
 	if listing.Entries == nil {
@@ -132,8 +136,27 @@ func TestPythonReaderMatchesServe(t *testing.T) {
 }
 
 func TestSSHCommandIsOneQuotedWord(t *testing.T) {
-	inner := strings.TrimSuffix(strings.TrimPrefix(SSHCommand, "python3 -B -c '"), "'")
-	if strings.ContainsAny(inner, "'$`\\") {
+	inner, ok := strings.CutPrefix(SSHCommand, "python3 -B -c '")
+	if !ok || !strings.HasSuffix(inner, "'") || strings.ContainsAny(strings.TrimSuffix(inner, "'"), "'$`\\") {
 		t.Fatal("the base64 command carries shell syntax")
+	}
+}
+
+// Startup files of the login shell print around the reader; only the framed
+// reply counts, whatever the noise looks like.
+func TestUnframeSkipsWhatTheShellPrinted(t *testing.T) {
+	reply := `{"path":"/srv","home":"/home/u","entries":[]}`
+	for _, output := range []string{
+		ReplyBegin + reply + ReplyEnd,
+		`welcome {"path":"/etc","entries":[{"name":"x"}]}` + "\n" + ReplyBegin + reply + ReplyEnd + "bye\n" + ReplyBegin + "{}" + ReplyEnd,
+	} {
+		if got, ok := Unframe([]byte(output)); !ok || string(got) != reply {
+			t.Fatalf("%q: %q %v", output, got, ok)
+		}
+	}
+	for _, output := range []string{reply, ReplyBegin + reply, reply + ReplyEnd, ReplyEnd + reply + ReplyBegin} {
+		if got, ok := Unframe([]byte(output)); ok {
+			t.Fatalf("%q: framed %q", output, got)
+		}
 	}
 }

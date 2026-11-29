@@ -176,7 +176,8 @@ func failure(err error) string {
 
 // pythonReader is Serve for basic SSH hosts. Keep the two in step:
 // TestPythonReaderMatchesServe compares them. The decoder is not final on a
-// truncated file, so it drops a split character as dropSplitRune does.
+// truncated file, so it drops a split character as dropSplitRune does. The
+// reply is framed by dirlist.ReplyBegin and dirlist.ReplyEnd.
 const pythonReader = `import codecs, json, os, signal, stat, sys
 
 MAX_CONTENT = 1048576
@@ -267,7 +268,7 @@ def preview():
 
 
 signal.alarm(10)
-sys.stdout.buffer.write(json.dumps(preview(), ensure_ascii=False).encode("utf-8"))
+sys.stdout.buffer.write(b"\x1eherdrx-reply\x1e" + json.dumps(preview(), ensure_ascii=False).encode("utf-8") + b"\x1eherdrx-end\x1e")
 `
 
 // SSHCommand runs pythonReader through the login shell of a basic SSH host.

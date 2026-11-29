@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/fileview"
 )
 
@@ -101,6 +102,14 @@ func (e *SSHEndpoint) File(ctx context.Context, request fileview.Request) (filev
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
 	var file fileview.File
+	if !tailcat {
+		// The login shell's startup files print to the same stdout before
+		// python3 starts: only the framed reply counts.
+		var ok bool
+		if data, ok = dirlist.Unframe(data); !ok {
+			return fileview.Unsupported(fileview.ReasonReadFailed), nil
+		}
+	}
 	if json.Unmarshal(data, &file) != nil {
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}

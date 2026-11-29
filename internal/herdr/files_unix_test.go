@@ -4,12 +4,19 @@ package herdr
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/riba2534/herdrx/internal/fileview"
+	"github.com/riba2534/herdrx/internal/secure"
+	"github.com/riba2534/herdrx/internal/store"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestFileOverEachTransport(t *testing.T) {
@@ -50,6 +57,113 @@ func TestFileWithoutPython(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	result, err := endpoint.File(context.Background(), fileview.Request{Path: "~/notes.md"})
 	if err != nil || result != fileview.Unsupported(fileview.ReasonPythonUnavailable) {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+}
+
+// dialFakeSSH connects an endpoint of the given transport to an SSH server
+// that hands every exec request to answer, without the socket discovery a
+// real dial runs first. answer replies to the request; the channel closes
+// when it returns.
+func dialFakeSSH(t *testing.T, transport string, answer func(conn *ssh.ServerConn, channel ssh.Channel, request *ssh.Request, command string)) *SSHEndpoint {
+	t.Helper()
+	hostPrivate, _, err := secure.GenerateSSHKey("fake-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := ssh.ParsePrivateKey(hostPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{NoClientAuth: true}
+	config.AddHostKey(hostKey)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				server, channels, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				defer server.Close()
+				go ssh.DiscardRequests(requests)
+				for newChannel := range channels {
+					channel, requests, err := newChannel.Accept()
+					if err != nil {
+						continue
+					}
+					go func() {
+						defer channel.Close()
+						for request := range requests {
+							var payload struct{ Command string }
+							if request.Type != "exec" || ssh.Unmarshal(request.Payload, &payload) != nil {
+								_ = request.Reply(false, nil)
+								continue
+							}
+							answer(server, channel, request, payload.Command)
+							return
+						}
+					}()
+				}
+			}()
+		}
+	}()
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return &SSHEndpoint{host: store.Host{Transport: transport}, client: cryptoSSHClient{client}}
+}
+
+func sendFakeExit(channel ssh.Channel, status uint32) {
+	payload := make([]byte, 4)
+	binary.BigEndian.PutUint32(payload, status)
+	_, _ = channel.SendRequest("exit-status", false, payload)
+}
+
+// noisyLoginShell runs the command like sshd with a login shell whose startup
+// files print to stdout before it, including text that looks like a reply,
+// and whose exit trap prints after it.
+func noisyLoginShell(_ *ssh.ServerConn, channel ssh.Channel, request *ssh.Request, command string) {
+	_ = request.Reply(true, nil)
+	shell := exec.Command("/bin/sh", "-c", `printf '%s\n' 'Welcome {"path":"/etc","home":"/","entries":[{"name":"etc"}]}'; trap 'echo "bye {}"' EXIT; `+command)
+	shell.Stdin, shell.Stdout, shell.Stderr = channel, channel, channel.Stderr()
+	status := uint32(0)
+	var exit *exec.ExitError
+	if err := shell.Run(); errors.As(err, &exit) {
+		status = uint32(exit.ExitCode())
+	} else if err != nil {
+		status = 255
+	}
+	sendFakeExit(channel, status)
+}
+
+func TestFileOverANoisyLoginShell(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "# 标题\n"
+	if err := os.WriteFile(filepath.Join(home, "notes.md"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	result, err := dialFakeSSH(t, "ssh", noisyLoginShell).File(context.Background(), fileview.Request{Path: "~/notes.md"})
+	want := fileview.Result{Supported: true, File: fileview.File{Path: filepath.Join(home, "notes.md"), Size: int64(len(content)), Content: content}}
+	if err != nil || result != want {
 		t.Fatalf("result %+v err %v", result, err)
 	}
 }
