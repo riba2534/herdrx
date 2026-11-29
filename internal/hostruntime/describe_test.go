@@ -29,7 +29,8 @@ func TestDescribeErrorExplainsOfflineCauses(t *testing.T) {
 		{"refused", "host_unreachable", "SSH 服务", errors.New("dial SSH 192.0.2.1:22: dial tcp 192.0.2.1:22: connect: connection refused")},
 		// A dial i/o timeout also matches context.DeadlineExceeded; it keeps the SSH port hint.
 		{"io-timeout", "host_unreachable", "SSH 端口", ioTimeout},
-		{"dial-timeout", "host_unavailable", "连接远程主机超时", context.DeadlineExceeded},
+		// A bare deadline is the caller's own; only the dial says the host timed out (see TestDialTimeoutExplainsWhatToCheck).
+		{"caller-deadline", "host_unavailable", "", context.DeadlineExceeded},
 		{"other", "host_unavailable", "", errors.New("something else")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
