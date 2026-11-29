@@ -66,7 +66,8 @@ type Dialog struct {
 	// CursorUnsure：带预览的提问框里最后一项和“Chat about this”同时带 ❯（光标移到 Chat 上时最后一项的
 	// ❯ 还留着）。Selected 按光标在 Chat 上算，但单看这一屏分不清，作答前要先移一格核对。
 	CursorUnsure bool `json:"-"`
-	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
+	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。单选题的自由填写项要求
+	// 标签还是“Type something.”之类的占位文字，打了字、标签被换掉后为 0。
 	FreeIndex int `json:"free_index,omitempty"`
 	ChatIndex int `json:"chat_index,omitempty"`
 }
@@ -958,7 +959,9 @@ func (d *Dialog) classify(plan bool) *Dialog {
 			break
 		}
 		d.FreeText = !d.Multiple && (freeLabel || (cursor == last-1 && d.Options[cursor].Description == ""))
-		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) || (!d.Multiple && free.Description == "") {
+		// 编号只认标签还是占位文字的那一项：没有说明的真实选项（或会话记录对不上时打过字的那一项）
+		// 标成自由项，卡片就会把选它当成填字。打过字的自由项由前端按会话记录认。
+		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) {
 			d.FreeIndex = free.Index
 		}
 	case d.Numbered && last == 1 && d.Options[0].Label == "Submit answers" && d.Options[1].Label == "Cancel" && (d.Title == reviewHeading || slices.Contains(d.Lines, reviewHeading)):

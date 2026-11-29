@@ -392,6 +392,23 @@ func TestParseDialogDoesNotPullAgentListsIntoTheDialog(t *testing.T) {
 	}
 }
 
+// 自由填写项的编号只给标签还是占位文字的那一项：没有说明的真实选项、打过字的自由项都不标，
+// 卡片不会把选它们当成填字。
+func TestFreeIndexNeedsThePlaceholderLabel(t *testing.T) {
+	if dialog := ParseDialog(askQuestion); dialog == nil || dialog.FreeIndex != 3 || dialog.ChatIndex != 4 {
+		t.Fatalf("placeholder: %+v", dialog)
+	}
+	for name, text := range map[string]string{
+		"undescribed option": strings.NewReplacer("     Bright background for daytime\r\n", "", "     Low-glare background\r\n", "", "  3. Type something.", "  3. System").Replace(askQuestion),
+		"typed":              strings.Replace(askQuestion, "  3. Type something.", "  3. Solarized", 1),
+	} {
+		dialog := ParseDialog(text)
+		if dialog == nil || dialog.Kind != KindQuestion || dialog.FreeIndex != 0 || dialog.ChatIndex != 4 {
+			t.Fatalf("%s: %+v", name, dialog)
+		}
+	}
+}
+
 // 多选题不能用一次按键作答；光标停在自由输入项上时，键入的文字进入对话框自己的输入框。
 func TestParseDialogMarksMultiSelectAndFreeText(t *testing.T) {
 	multi := ParseDialog(screen(rule, " Which toppings?", " ❯ 1. [ ] Cheese", "   2. [x] Basil", "   3. [ ] Olives", "", " Enter to select · Space to toggle · Esc to cancel"))

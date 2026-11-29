@@ -122,13 +122,18 @@ export function optionRole(dialog: PaneDialog, index: number): OptionRole {
 }
 
 /**
- * 题目的选项：标签、编号、角色取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目
- * 选项逐一相同，补上对话记录里的说明。
+ * 题目的选项：标签、编号取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目选项逐一
+ * 相同，一律是普通选项，补上对话记录里的说明；紧随其后、不是 `Chat about this` 的一项是自由填写
+ * （电脑上打过字时标签原地变成那段文字，服务端不给它编号）。对不上时自由填写项和 `Chat about this`
+ * 按服务端读屏认出的编号。
  */
 export function questionOptions(dialog: PaneDialog, question?: AskQuestion): OptionView[] {
   return dialog.options.map((option, position) => {
-    const description = question?.options[position]?.description || option.description
-    return { index: option.index, label: option.label, ...(description ? { description } : {}), role: optionRole(dialog, option.index) }
+    const known = question?.options[position]
+    let role: OptionRole = 'answer'
+    if (!known) role = question && position === question.options.length && option.index !== dialog.chat_index ? 'free' : optionRole(dialog, option.index)
+    const description = known?.description || option.description
+    return { index: option.index, label: option.label, ...(description ? { description } : {}), role }
   })
 }
 

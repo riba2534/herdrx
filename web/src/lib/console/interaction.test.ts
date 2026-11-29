@@ -129,6 +129,18 @@ describe('questionOptions', () => {
     expect(questionOptions(dialog('?', ['a', 'Type something.', 'Chat about this'])).map((option) => option.role)).toEqual(['answer', 'answer', 'answer'])
   })
 
+  it('keeps every option of the matched question an answer, and finds the typed free item after them', () => {
+    const question = { question: '输出格式', multiSelect: false, options: [{ label: 'json' }, { label: 'yaml' }] }
+    // 服务端把没有说明的最后一个真实选项当成了自由项：对上会话记录时它仍是普通选项。
+    const misread = { ...dialog('输出格式', ['json', 'yaml', 'Chat about this']), free_index: 2, chat_index: 3 }
+    expect(questionOptions(misread, question).map((option) => option.role)).toEqual(['answer', 'answer', 'chat'])
+    // 电脑上打过字，服务端不给自由项编号：紧跟在题目选项后面的那一项就是它。
+    const typed = { ...dialog('输出格式', ['json', 'yaml', ['toml', true], 'Chat about this']), chat_index: 4 }
+    expect(questionOptions(typed, question).map((option) => option.role)).toEqual(['answer', 'answer', 'free', 'chat'])
+    // 对不上会话记录时只按编号。
+    expect(questionOptions(typed).map((option) => option.role)).toEqual(['answer', 'answer', 'answer', 'chat'])
+  })
+
   it('uses only the screen text when the question does not match', () => {
     const screen: PaneDialog = { ...dialog('q', ['pytest', 'Type something.', 'Chat about this']), free_index: 2, chat_index: 3, options: [{ index: 1, label: 'pytest', selected: true, description: '屏幕上的说明' }, { index: 2, label: 'Type something.', selected: false }, { index: 3, label: 'Chat about this', selected: false }] }
     expect(questionOptions(screen)).toEqual([

@@ -105,10 +105,14 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			if !reflect.DeepEqual(dialog.Options, tc.options) {
 				t.Fatalf("options=%+v", dialog.Options)
 			}
-			// 提问框夹具的末两项都是自由填写项和“Chat about this”；打过字的自由填写项照样认。
+			// 提问框夹具的末两项都是自由填写项和“Chat about this”。打过字的自由填写项标签换成了打的字，
+			// 和没有说明的真实选项分不开，不给编号（光标在它上面时照样放行发送）。
 			free, chat := 0, 0
 			if tc.kind == KindQuestion {
-				free, chat = len(tc.options)-1, len(tc.options)
+				chat = len(tc.options)
+				if freeTextPattern.MatchString(tc.options[chat-2].Label) {
+					free = chat - 1
+				}
 			}
 			if dialog.FreeIndex != free || dialog.ChatIndex != chat {
 				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
