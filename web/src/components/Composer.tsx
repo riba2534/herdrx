@@ -98,7 +98,7 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
   </div>
 }
 
-export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued }: {
+export function Composer({ hostID, paneID, visible, directInput, compact = false, variant = 'dock', sendDisabled, placeholder, onDirectInput, onLocalInput, onPasteImages, mediaHost, skills, onSendQueued, working = false }: {
   hostID: string
   paneID: string
   visible: boolean
@@ -119,8 +119,10 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
   mediaHost?: ComposerMediaHost
   /** 给了就在开头或句中的 / 后面补全这个会话能用的 skill；session 是对话视图拿着的会话令牌。 */
   skills?: SkillTarget
-  /** Claude 会话：Ctrl/Cmd+Enter 立即发送、不排队；输入框空着时改为调用它，把已排队的消息立即发出去。 */
+  /** Claude 会话：Claude 工作时 Ctrl/Cmd+Enter 立即发送、不排队；输入框空着时改为调用它，把已排队的消息立即发出去。 */
   onSendQueued?: () => void
+  /** Claude 正在工作，Enter 发的消息会排队。只有这时 Ctrl/Cmd+Enter 才立即发送，空闲时和普通发送一样。 */
+  working?: boolean
 }) {
   const chat = variant === 'chat'
   const [value, setValue] = useState(() => readComposerDraft(hostID, paneID))
@@ -237,7 +239,8 @@ export function Composer({ hostID, paneID, visible, directInput, compact = false
         if (!sendDisabled) onSendQueued()
         return
       }
-      sendNow({ now: Boolean(onSendQueued) })
+      // 「立即发送」只在排队成立时有意义；Claude 空闲时按普通发送，不把 Ctrl+Enter 送进它的输入框。
+      sendNow({ now: Boolean(onSendQueued) && working })
       return
     }
     // 对话视图：Enter 发送；Shift+Enter 以及带其他修饰键的组合保持换行。手机的回车只换行，用发送按钮发出。

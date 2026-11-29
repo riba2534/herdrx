@@ -452,6 +452,7 @@ export function ChatView({ hostID, pane, client, compact, connected, onSwitchToT
               readSend={readComposerSend}
               skills={pane.agent === 'claude' && !dshSelected ? { hostID, paneID, session: state.session ?? '' } : undefined}
               onSendQueued={pane.agent === 'claude' ? sendQueued : undefined}
+              working={pane.agent_status === 'working'}
               voice={
                 <VoiceInput
                   hostID={hostID}

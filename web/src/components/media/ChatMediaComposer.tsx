@@ -155,6 +155,7 @@ export function ChatMediaComposer(props: ChatMediaComposerProps) {
       mediaHost={mediaHost}
       skills={props.skills}
       onSendQueued={props.onSendQueued}
+      working={props.working}
     />
   </div>
 }
