@@ -26,7 +26,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function readWakeState(hostID: string, paneID: string) {
+function readWakeState(hostID: string, paneID: string) {
   return states.get(key(hostID, paneID)) || idle
 }
 

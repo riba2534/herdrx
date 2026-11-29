@@ -172,7 +172,7 @@ describe('composer guarded send', () => {
     let finish: (value: { state: 'awake'; pane_id: string }) => void = () => {}
     const wake = vi.spyOn(api, 'wake').mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     void wakePane('host', 'p1')
-    writeComposerDraft('host', 'p1', '聚焦时已在唤醒')
+    writeComposerDraft('host', 'p1', '唤醒途中发送')
     const sent = runComposerPrompt('host', 'p1')
     await Promise.resolve()
     expect(prompt).not.toHaveBeenCalled()

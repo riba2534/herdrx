@@ -239,7 +239,6 @@ export function ConsoleSurface({ hostID, client, pane, hibernation, hibernationM
     {overlay}
     {header}
     {!renderHeader && banner}
-    {/* 聚焦输入框、打开终端都不恢复休眠的会话：只有点「恢复」或在会话里发消息才恢复。 */}
     <div className="console-main">{content}</div>
   </section>
 }

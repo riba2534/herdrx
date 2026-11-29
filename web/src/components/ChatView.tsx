@@ -43,12 +43,6 @@ export type ChatViewProps = {
   variant?: 'pane' | 'console'
   /** pane 变体里是「切回终端视图」；console 变体里是在原处打开这个 pane 的终端。 */
   onSwitchToTerminal: () => void
-  /**
-   * 终端视图的整页拖放入口（`inject=true`，会把路径打进终端）。对话视图**不再使用**它：
-   * 图片一律走 `stageImage`（`inject=false`，只落盘、返回远端路径，由发送时合成）。
-   * 保留该 prop 只为调用方无需区分视图模式。
-   */
-  onPasteImages?: (files: File[]) => void
   onFocus?: () => void
   /** console 变体：由工作台画标题栏，会话记录的操作（重选、默认源、刷新）作为菜单项交给它。 */
   renderHeader?: (items: ContextMenuItem[]) => ReactNode

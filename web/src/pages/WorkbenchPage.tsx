@@ -279,20 +279,19 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   })
   useEffect(() => stopKeyRepeat, [stopKeyRepeat])
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const pasteImagesTo = async (targetPaneID: string, files: File[]) => {
-    if (!host || !targetPaneID || !files.length) return
+  const pasteImages = async (files: File[]) => {
+    if (!host || !paneID || !files.length) return
     if (files.some((file) => file.size > 20 * 1024 * 1024)) {
       setActionError('图片大小超过 20MB 限制')
       return
     }
     try {
-      for (const file of files) await api.pasteImage(host.id, targetPaneID, file, true)
+      for (const file of files) await api.pasteImage(host.id, paneID, file, true)
       setActionError('')
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '图片上传失败')
     }
   }
-  const pasteImages = (files: File[]) => pasteImagesTo(paneID, files)
 
   // 粘贴按钮把剪贴板正文整段送进点击那一刻选中的终端，**不追加回车**。
   // 分帧由 herdr 的 pane.send_input 按目标 pane 当前的 bracketed-paste 状态决定
@@ -1379,7 +1378,6 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     connectionEpoch={connectionEpoch}
     active
     connected={connection === 'ready'}
-    onPasteImages={(files) => void pasteImagesTo(selectedPane.pane_id, files)}
     sourceCols={layout?.panes.find((item) => item.pane_id === selectedPane.pane_id)?.rect.width}
     sourceRows={layout?.panes.find((item) => item.pane_id === selectedPane.pane_id)?.rect.height}
     layoutVersion={sidebarOpen ? 1 : 0}
@@ -1499,7 +1497,7 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
           // picked here keeps its split size.
           const sourceRect = zoomed && pane.pane_id === layout?.focused_pane_id ? layout.area : layout?.panes.find((item) => item.pane_id === pane.pane_id)?.rect
           return <div className="pane-position" key={`${connectionEpoch}:${pane.pane_id}`} style={mobile ? undefined : paneStyle(layout!, pane.pane_id)}>
-            <TerminalPane inputFocusRequest={inputFocusRequest} externalControlsTrigger={mobile ? mobileToolsTrigger : undefined} compact={mobile} controlsOpen={mobile ? mobileToolsOpen : undefined} onControlsOpenChange={mobile ? setMobileToolsOpen : undefined} client={client} hostID={hostID} pane={interactivePane} title={paneTitle(pane)} connectionEpoch={connectionEpoch} active={pane.pane_id === paneID} connected={connection === 'ready'} viewMode={paneModeFor(pane.pane_id)} onViewModeChange={(mode) => togglePaneMode(pane.pane_id, mode)} onPasteImages={(files) => void pasteImagesTo(pane.pane_id, files)} hibernation={paneHibernation(hibernation, pane.pane_id)} hibernationMode={hibernationMode(hibernation, pane.pane_id)} sourceCols={sourceRect?.width} sourceRows={sourceRect?.height} layoutVersion={sidebarOpen ? 1 : 0} onFocus={() => setPaneID(pane.pane_id)} onContextMenu={(event) => { const sourcePaneID = paneID && paneID !== pane.pane_id ? paneID : undefined; setPaneID(pane.pane_id); openContextMenu(event, { kind: 'pane', pane: interactivePane, sourcePaneID }) }} onControlReady={pane.pane_id === paneID ? handleControlReady : undefined} onSurfaceReady={(handle) => { if (handle) paneSurfaces.current.set(pane.pane_id, handle); else paneSurfaces.current.delete(pane.pane_id) }} theme={terminalTheme} enhancedContrast={enhancedContrast} optionAsMeta={optionAsMeta} screenReaderMode={screenReaderMode} display={display} onFontSizeChange={pane.pane_id === paneID ? setActualFontSize : undefined} onDisplayChange={updateDisplay} headerControls={!mobile && pane.pane_id === paneID ? <DisplayToolbar display={display} actualFontSize={actualFontSize} onChange={updateDisplay} onSettings={() => setSettingsOpen(true)}/> : undefined} directInput={directInput} onDirectInput={focusDirectInput} keyboardInset={keyboardInset} transformInput={touchKeys && pane.pane_id === paneID ? consumeModifiers : undefined}/>
+            <TerminalPane inputFocusRequest={inputFocusRequest} externalControlsTrigger={mobile ? mobileToolsTrigger : undefined} compact={mobile} controlsOpen={mobile ? mobileToolsOpen : undefined} onControlsOpenChange={mobile ? setMobileToolsOpen : undefined} client={client} hostID={hostID} pane={interactivePane} title={paneTitle(pane)} connectionEpoch={connectionEpoch} active={pane.pane_id === paneID} connected={connection === 'ready'} viewMode={paneModeFor(pane.pane_id)} onViewModeChange={(mode) => togglePaneMode(pane.pane_id, mode)} hibernation={paneHibernation(hibernation, pane.pane_id)} hibernationMode={hibernationMode(hibernation, pane.pane_id)} sourceCols={sourceRect?.width} sourceRows={sourceRect?.height} layoutVersion={sidebarOpen ? 1 : 0} onFocus={() => setPaneID(pane.pane_id)} onContextMenu={(event) => { const sourcePaneID = paneID && paneID !== pane.pane_id ? paneID : undefined; setPaneID(pane.pane_id); openContextMenu(event, { kind: 'pane', pane: interactivePane, sourcePaneID }) }} onControlReady={pane.pane_id === paneID ? handleControlReady : undefined} onSurfaceReady={(handle) => { if (handle) paneSurfaces.current.set(pane.pane_id, handle); else paneSurfaces.current.delete(pane.pane_id) }} theme={terminalTheme} enhancedContrast={enhancedContrast} optionAsMeta={optionAsMeta} screenReaderMode={screenReaderMode} display={display} onFontSizeChange={pane.pane_id === paneID ? setActualFontSize : undefined} onDisplayChange={updateDisplay} headerControls={!mobile && pane.pane_id === paneID ? <DisplayToolbar display={display} actualFontSize={actualFontSize} onChange={updateDisplay} onSettings={() => setSettingsOpen(true)}/> : undefined} directInput={directInput} onDirectInput={focusDirectInput} keyboardInset={keyboardInset} transformInput={touchKeys && pane.pane_id === paneID ? consumeModifiers : undefined}/>
           </div>
         })}
         {!snapshot && !message && <div className="terminal-loading"><i/><span>加载 Herdr 会话…</span></div>}
