@@ -128,6 +128,8 @@ func migrate(pool *sql.DB) error {
 	if version > 3 {
 		return fmt.Errorf("database schema %d is newer than supported schema 3", version)
 	}
+	// user_version 只在改动会让旧版本读错数据时才升。只加表、加索引、加带默认值的列是加法，旧版本照常可用，
+	// 版本号不变。已发布过的表补列用 ensureColumn；从没发布过的表和列直接写进下面的 CREATE TABLE。
 	const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -292,15 +294,9 @@ CREATE TABLE IF NOT EXISTS agent_launches (
   terminal_id TEXT NOT NULL DEFAULT '',
   launcher TEXT NOT NULL,
   bypass INTEGER NOT NULL DEFAULT 0,
+  allow_bypass INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   PRIMARY KEY(host_id, session_id)
-);
-CREATE TABLE IF NOT EXISTS host_hibernation (
-  host_id TEXT PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
-  enabled INTEGER NOT NULL DEFAULT 0,
-  idle_minutes INTEGER NOT NULL DEFAULT 60 CHECK(idle_minutes > 0),
-  allow_unknown_launcher INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agent_hibernations (
   host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -314,6 +310,7 @@ CREATE TABLE IF NOT EXISTS agent_hibernations (
   allow_bypass INTEGER NOT NULL DEFAULT 0,
   permission_mode TEXT NOT NULL DEFAULT '',
   shell_prompt TEXT NOT NULL DEFAULT '',
+  pane_label TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   agent_status TEXT NOT NULL DEFAULT '',
@@ -322,12 +319,6 @@ CREATE TABLE IF NOT EXISTS agent_hibernations (
   error_code TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY(host_id, pane_id)
-);
-CREATE TABLE IF NOT EXISTS agent_keep_awake (
-  host_id TEXT NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
-  pane_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
   PRIMARY KEY(host_id, pane_id)
 );
 CREATE TABLE IF NOT EXISTS user_workbench_writers (
@@ -360,21 +351,10 @@ CREATE TABLE IF NOT EXISTS user_workbench_writers (
 			return err
 		}
 	}
-	if err := ensureColumn(db, "host_hibernation", "collab_hours", `ALTER TABLE host_hibernation ADD COLUMN collab_hours INTEGER NOT NULL DEFAULT 24 CHECK(collab_hours > 0)`); err != nil {
-		return err
-	}
-	if err := ensureColumn(db, "agent_hibernations", "claude_pid", `ALTER TABLE agent_hibernations ADD COLUMN claude_pid INTEGER NOT NULL DEFAULT 0`); err != nil {
-		return err
-	}
-	if err := ensureColumn(db, "agent_hibernations", "pane_label", `ALTER TABLE agent_hibernations ADD COLUMN pane_label TEXT NOT NULL DEFAULT ''`); err != nil {
-		return err
-	}
-	if err := ensureColumn(db, "agent_hibernations", "prefill_prompt", `ALTER TABLE agent_hibernations ADD COLUMN prefill_prompt TEXT NOT NULL DEFAULT ''`); err != nil {
-		return err
-	}
 	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS invites_created ON invites(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at, id);
 CREATE INDEX IF NOT EXISTS audit_actor ON audit_log(user_id, id);
+CREATE INDEX IF NOT EXISTS audit_target_action ON audit_log(target_type, target_id, action, id);
 PRAGMA user_version=3;`)
 	if err != nil {
 		return err

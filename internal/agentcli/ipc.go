@@ -75,7 +75,6 @@ type IPCServer struct {
 	formalServer         *tunnel.PermanentTailcatServer
 	formalClientNode     string
 	twoPhaseState        *tunnel.TwoPhaseState
-	wake                 agent.WakeRelay // 两种受控端监听共用：herdrx wake 经它找工作台连接
 	mu                   sync.Mutex
 }
 
@@ -174,7 +173,6 @@ func (s *IPCServer) Start() error {
 	mux.HandleFunc("/endpoint", s.handleRefreshEndpoint)
 	mux.HandleFunc("/unpair", s.handleUnpair)
 	mux.HandleFunc("/legacy/pair", s.handleLegacyPair)
-	mux.HandleFunc("/wake", s.handleWake)
 	s.httpServer = &http.Server{Handler: mux}
 
 	// Restore endpoints before publishing the control socket so callers
@@ -295,7 +293,6 @@ func (s *IPCServer) formalStarter(hostSigner ssh.Signer) func(key.NodePublic) (s
 			freshCfg.HerdrBin,
 			formalNode,
 			regionFromConfig(freshCfg),
-			&s.wake,
 		)
 		if fErr != nil {
 			// Construction failed: leave any already-reserved endpoint running.
@@ -358,7 +355,6 @@ func (s *IPCServer) restoreFromStore() error {
 			cfg.HerdrBin,
 			formalNode,
 			regionFromConfig(cfg),
-			&s.wake,
 		)
 		if ferr != nil {
 			return fmt.Errorf("restore permanent formal server: %w", ferr)
@@ -1014,9 +1010,9 @@ func clientCallIPCContext(ctx context.Context, socketPath, method, endpoint, exp
 	}
 	defer transport.CloseIdleConnections()
 
-	client := &http.Client{Transport: transport}
-	if _, ok := ctx.Deadline(); !ok {
-		client.Timeout = 30 * time.Second // 唤醒要等工作台，由调用方给更长的期限
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Second,
 	}
 
 	var reqBody io.Reader

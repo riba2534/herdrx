@@ -72,10 +72,10 @@ type API struct {
 	transcriptSnapshots transcriptSnapshots
 	// agentActivity orders the Agent overview by last activity (agents.go).
 	agentActivity agentActivity
-	// viewers counts open screen views and terminals per pane; watched panes are not hibernated (hibernate.go).
-	viewers paneViewers
-	// resumeChecks 记着当场对账没对上的 pane，30 秒内交给休眠循环（hibernate.go）。
-	resumeChecks resumeChecks
+	// resumeChecks 记着对账后没对上的 pane，30 秒内不再查（hibernate.go）；
+	// hibernationLogs 记着手动休眠读会话记录读到了哪里（hibernate_activity.go）。
+	resumeChecks    resumeChecks
+	hibernationLogs hibernationLogs
 }
 
 func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets fs.FS, logger *slog.Logger) (*API, error) {
@@ -93,7 +93,6 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 		enrollmentRunning: make(map[string]bool),
 		cliReleases:       newCLIReleaseCache(),
 	}
-	hosts.Wake = api.wakeFromHost
 	// Voice is off unless HERDRX_VOICE_ENABLED is set and both the upstream
 	// origin and the credential are configured. A half-configured deployment
 	// that asked for voice fails loudly here instead of silently disabling it,
@@ -156,7 +155,6 @@ func New(cfg config.Config, dataStore *store.Store, vault *secure.Vault, assets 
 	background, cancel := context.WithCancel(context.Background())
 	api.stopBackground = cancel
 	go api.monitorPush(background)
-	go api.monitorHibernation(background)
 	return api, nil
 }
 

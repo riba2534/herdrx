@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/config"
 	"github.com/riba2534/herdrx/internal/dirlist"
@@ -42,9 +41,6 @@ type Factory struct {
 	// tunnel.DefaultSSRFValidator and dialTailcatSSH.
 	ssrf        *tunnel.SSRFValidator
 	dialTailcat func(context.Context, string, key.NodePrivate) (*tailcat.Client, net.Conn, error)
-	// Wake answers wake requests a Tailcat daemon relays over a connection
-	// dialed here; hostID is the dialed host, never anything the request names.
-	Wake func(ctx context.Context, hostID string, request agent.WakeRequest) agent.WakeReply
 }
 
 type sharedEndpoint struct {
@@ -173,14 +169,7 @@ func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endp
 		}
 		host.AuthMethod = "private_key"
 		host.Username = "herdrx"
-		options := herdr.SSHOptions{Host: host, Secret: []byte(tailcatSecret.SSHPrivate), Timeout: 15 * time.Second}
-		if f.Wake != nil {
-			hostID := host.ID
-			options.Wake = func(ctx context.Context, request agent.WakeRequest) agent.WakeReply {
-				return f.Wake(ctx, hostID, request)
-			}
-		}
-		endpoint, err := herdr.DialSSHOnConn(ctx, connection, "tailcat-agent", options, client)
+		endpoint, err := herdr.DialSSHOnConn(ctx, connection, "tailcat-agent", herdr.SSHOptions{Host: host, Secret: []byte(tailcatSecret.SSHPrivate), Timeout: 15 * time.Second}, client)
 		if err != nil {
 			return nil, err
 		}

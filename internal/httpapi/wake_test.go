@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/store"
 )
@@ -27,7 +26,6 @@ type wakeTestPane struct {
 	quitIn    int      // process reads before a crashing Claude returns to the prompt
 	drawAfter int      // process reads before an inline Claude draws ready
 	rcLeft    int      // process reads before Claude starts after the shell's rc
-	pending   string   // typed at the prompt without Enter, as a prefill leaves it
 }
 
 // wakeTestEndpoint plays the hibernated pane w1:p2, its zsh (pid 41) back at
@@ -38,9 +36,7 @@ type wakeTestPane struct {
 // leaves the typed line on screen until it draws ready a few reads later,
 // "rc" first has a command from the shell's rc hold the foreground and exit,
 // and only then starts Claude, which draws ready, "late" starts nothing until
-// the test does. Enter runs what is pending at the prompt followed by the text
-// sent with it; an empty line only draws the prompt again. Ctrl-U empties the
-// line at the prompt unless keepLine is set.
+// the test does. An empty line only draws the prompt again.
 // The started Claude's argv is the typed line with the launcher expanded.
 // tab.create opens w1:p5 at its prompt in the requested directory.
 type wakeTestEndpoint struct {
@@ -51,7 +47,6 @@ type wakeTestEndpoint struct {
 	ready       string
 	rejectInput bool
 	loseInput   bool
-	keepLine    bool
 	calls       []promptCall
 }
 
@@ -121,11 +116,8 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 			return nil, errors.New("connection lost")
 		}
 		text, _ := values["text"].(string)
-		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running {
-			text, pane.pending = pane.pending+text, ""
-			if text == "" {
-				pane.screen += "\n" + hibernateTestPrompt
-			}
+		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running && text == "" {
+			pane.screen += "\n" + hibernateTestPrompt
 		}
 		if keys, _ := values["keys"].([]string); slices.Contains(keys, "Enter") && !pane.running && strings.Contains(text, " --resume ") {
 			pane.argv = append([]string{"claude"}, strings.Fields(text)[1:]...)
@@ -142,13 +134,6 @@ func (e *wakeTestEndpoint) Call(ctx context.Context, method string, params any) 
 				pane.running, pane.screen, pane.drawAfter = true, pane.screen+text+"\n", 3
 			case "rc":
 				pane.screen, pane.rcLeft = pane.screen+text+"\n", 5
-			}
-		}
-		return json.RawMessage(`{}`), nil
-	case "pane.send_keys":
-		if keys, _ := values["keys"].([]string); slices.Contains(keys, "ctrl+u") && !pane.running && !e.keepLine {
-			if prompt := strings.LastIndex(pane.screen, hibernateTestPrompt); prompt >= 0 {
-				pane.screen, pane.pending = pane.screen[:prompt]+hibernateTestPrompt, ""
 			}
 		}
 		return json.RawMessage(`{}`), nil
@@ -266,9 +251,9 @@ func TestWakeResumesInPlaceWithTheLauncherAndModeItHad(t *testing.T) {
 		allowBypass bool
 		mode, line  string
 	}{
-		"started here":     {"xcc", true, "acceptEdits", wakeTestLine},
-		"unknown launcher": {"", false, "manual", "claude --permission-mode manual --resume " + hibernateTestSession},
-		"bypassed":         {"xcc", true, "bypassPermissions", "xcc --allow-dangerously-skip-permissions --permission-mode bypassPermissions --resume " + hibernateTestSession},
+		"started here":       {"xcc", true, "acceptEdits", wakeTestLine},
+		"bypass not allowed": {"xcc", false, "manual", "xcc --permission-mode manual --resume " + hibernateTestSession},
+		"bypassed":           {"xcc", true, "bypassPermissions", "xcc --allow-dangerously-skip-permissions --permission-mode bypassPermissions --resume " + hibernateTestSession},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWakeFixture(t)
@@ -320,10 +305,8 @@ func TestWakeTypesNothingIntoAShellThatMayNotTakeTheLine(t *testing.T) {
 			f.endpoint.snapshot.Panes[0].CWD, f.endpoint.snapshot.Panes[0].ForegroundCWD = "/srv", "/srv"
 		}},
 		"another terminal": {"terminal_changed", func(f *wakeFixture, _ *testing.T) { f.endpoint.snapshot.Panes[0].TerminalID = "term_9" }},
-		"prefilled line edited": {"prompt_changed", func(f *wakeFixture, t *testing.T) {
-			f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(hibernateTestPrompt + wakeTestLine) })
-			f.endpoint.panes["w1:p2"].screen += strings.Replace(wakeTestLine, "acceptEdits", "auto", 1)
-		}},
+		// Typed but not run: Enter would run that line, not the one the wake would type.
+		"resume line typed by hand": {"prompt_changed", func(f *wakeFixture, _ *testing.T) { f.endpoint.panes["w1:p2"].screen += wakeTestLine }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newWakeFixture(t)
@@ -335,127 +318,12 @@ func TestWakeTypesNothingIntoAShellThatMayNotTakeTheLine(t *testing.T) {
 			if typed := f.endpoint.typed(); len(typed) != 0 {
 				t.Fatalf("typed %q", typed)
 			}
-			if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
-				t.Fatalf("row %+v, %v", row, err)
-			}
-		})
-	}
-}
-
-// The line prefilled at hibernation still waits at the prompt, on one row or wrapped: only Enter goes in.
-func TestWakeOnThePrefilledLinePressesOnlyEnter(t *testing.T) {
-	for name, rows := range map[string]string{
-		"one row": hibernateTestPrompt + wakeTestLine,
-		"wrapped": hibernateTestPrompt + wakeTestLine[:40] + "\n" + wakeTestLine[40:],
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(rows) })
-			f.endpoint.panes["w1:p2"].screen, f.endpoint.panes["w1:p2"].pending = "● Done.\n"+rows, wakeTestLine
-			if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p2" {
-				t.Fatalf("reply %v", got)
-			}
-			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2||["Enter"]`}) {
-				t.Fatalf("typed %q", typed)
-			}
-			if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("row stayed: %v", err)
-			}
-			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefilled"] != true {
-				t.Fatalf("audits %v", audits)
-			}
-		})
-	}
-}
-
-// The prefilled line was cleared (Ctrl-C leaves it above a fresh prompt): the empty prompt takes the whole line.
-func TestWakeTypesTheWholeLineWhenThePrefillWasCleared(t *testing.T) {
-	f := newWakeFixture(t)
-	f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(hibernateTestPrompt + wakeTestLine) })
-	f.endpoint.panes["w1:p2"].screen += wakeTestLine + "\n" + hibernateTestPrompt
-	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" {
-		t.Fatalf("reply %v", got)
-	}
-	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
-		t.Fatalf("typed %q", typed)
-	}
-	if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefilled"] != nil {
-		t.Fatalf("audits %v", audits)
-	}
-}
-
-// The screen still shows the prefilled line but the shell no longer holds it (a restored screen over a new
-// shell): Enter runs nothing, the wake fails, and only the explicit retry types the whole line.
-func TestWakeOnAPrefillTheShellLostWaitsForARetry(t *testing.T) {
-	f := newWakeFixture(t)
-	rows := hibernateTestPrompt + wakeTestLine
-	f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(rows) })
-	f.endpoint.panes["w1:p2"].screen = "● Done.\n" + rows
-	if got := f.wake(t, map[string]any{}, 502); got["code"] != "wake_failed" {
-		t.Fatalf("reply %v", got)
-	}
-	if row, err := f.row(t); err != nil || row.State != store.HibernationWakeFailed || row.ErrorCode != "resume_failed" {
-		t.Fatalf("row %+v, %v", row, err)
-	}
-	if got := f.wake(t, map[string]any{"retry": true}, 200); got["state"] != "awake" {
-		t.Fatalf("reply %v", got)
-	}
-	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2||["Enter"]`, "w1:p2|" + wakeTestLine + `|["Enter"]`}) {
-		t.Fatalf("typed %q", typed)
-	}
-}
-
-// The resume line waits at the prompt but its rows were not recorded (an autosuggestion or echo the prefill did
-// not expect): it is cleared, and back at the recorded prompt the whole line goes in.
-func TestWakeClearsAResumeLineItDidNotRecordBeforeTypingIt(t *testing.T) {
-	f := newWakeFixture(t)
-	shortenHibernationWaits(t, 300*time.Millisecond)
-	old := f.endpoint.panes["w1:p2"]
-	old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
-	if got := f.wake(t, map[string]any{}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p2" {
-		t.Fatalf("reply %v", got)
-	}
-	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`, "w1:p2|" + wakeTestLine + `|["Enter"]`}) {
-		t.Fatalf("typed %q", typed)
-	}
-	if want := append([]string{"claude"}, strings.Fields(wakeTestLine)[1:]...); !slices.Equal(old.argv, want) {
-		t.Fatalf("argv %q", old.argv)
-	}
-	if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != true || audits[0]["prefilled"] != nil {
-		t.Fatalf("audits %v", audits)
-	}
-}
-
-// The unrecorded resume line will not clear, or clearing it shows a prompt other than the recorded one:
-// nothing more goes in, and the session waits for a new tab.
-func TestWakeSendsAResumeLineItCannotClearToANewTab(t *testing.T) {
-	for name, test := range map[string]struct {
-		setup func(*wakeFixture, *testing.T)
-		audit string
-	}{
-		"line stays": {func(f *wakeFixture, _ *testing.T) { f.endpoint.keepLine = true }, "prefill_left"},
-		"prompt changed": {func(f *wakeFixture, t *testing.T) {
-			f.put(t, func(row *store.AgentHibernation) { row.ShellPrompt = promptHash("user@host ~/proj 10:42 $") })
-		}, "prefill_cleared"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			shortenHibernationWaits(t, 300*time.Millisecond)
-			test.setup(f, t)
-			old := f.endpoint.panes["w1:p2"]
-			old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
-			got := f.wake(t, map[string]any{}, 409)
-			if details, _ := got["details"].(map[string]any); got["code"] != "wake_needs_new_tab" || details["reason"] != "prompt_changed" {
-				t.Fatalf("reply %v", got)
-			}
-			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`}) {
-				t.Fatalf("typed %q", typed)
+			// A new tab opens only when the request asks for one.
+			if created := f.endpoint.called("tab.create"); len(created) != 0 {
+				t.Fatalf("tab.create %v", created)
 			}
 			if row, err := f.row(t); err != nil || row.State != store.HibernationHibernated {
 				t.Fatalf("row %+v, %v", row, err)
-			}
-			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "needs_new_tab" || audits[0][test.audit] != true {
-				t.Fatalf("audits %v", audits)
 			}
 		})
 	}
@@ -482,82 +350,6 @@ func TestWakeInANewTabLeavesTheOldShellAlone(t *testing.T) {
 	}
 	if audits := f.audits(t); len(audits) != 1 || audits[0]["new_tab"] != true || audits[0]["target_pane_id"] != "w1:p5" || audits[0]["result"] != "awake" {
 		t.Fatalf("audits %v", audits)
-	}
-}
-
-// The resume line still at the old prompt, recorded or not, is cleared before the new tab opens: Enter there
-// would start the same session a second time.
-func TestWakeInANewTabFirstClearsTheResumeLineAtTheOldPrompt(t *testing.T) {
-	for name, test := range map[string]struct {
-		rows     string
-		recorded bool
-	}{
-		"prefilled":    {hibernateTestPrompt + wakeTestLine, true},
-		"wrapped":      {hibernateTestPrompt + wakeTestLine[:40] + "\n" + wakeTestLine[40:], true},
-		"not recorded": {hibernateTestPrompt + wakeTestLine, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			shortenHibernationWaits(t, 300*time.Millisecond)
-			if test.recorded {
-				f.put(t, func(row *store.AgentHibernation) { row.PrefillPrompt = promptHash(test.rows) })
-			}
-			old := f.endpoint.panes["w1:p2"]
-			old.screen, old.pending = "● Done.\n"+test.rows, wakeTestLine
-			if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
-				t.Fatalf("reply %v", got)
-			}
-			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{`w1:p2|<nil>|["ctrl+u"]`, "w1:p5|" + wakeTestLine + `|["Enter"]`}) {
-				t.Fatalf("typed %q", typed)
-			}
-			var methods []string
-			for _, call := range f.endpoint.calls {
-				methods = append(methods, call.method)
-			}
-			if slices.Index(methods, "pane.send_keys") > slices.Index(methods, "tab.create") {
-				t.Fatalf("calls %q", methods)
-			}
-			if old.pending != "" || old.screen != "● Done.\n"+hibernateTestPrompt {
-				t.Fatalf("old pane %q, pending %q", old.screen, old.pending)
-			}
-			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != true || audits[0]["prefill_left"] != nil {
-				t.Fatalf("audits %v", audits)
-			}
-		})
-	}
-}
-
-// Keys go to the old prompt only while it is the same shell with nothing running; a line that will not clear
-// stays, the session still resumes in the new tab, and the audit says the line may be left.
-func TestWakeInANewTabClearsOnlyALineItCanConfirm(t *testing.T) {
-	for name, test := range map[string]struct {
-		setup func(*wakeFixture)
-		typed []string
-		left  bool
-	}{
-		"line stays":       {func(f *wakeFixture) { f.endpoint.keepLine = true }, []string{`w1:p2|<nil>|["ctrl+u"]`}, true},
-		"another terminal": {func(f *wakeFixture) { f.endpoint.snapshot.Panes[0].TerminalID = "term_9" }, nil, false},
-		"a program in the foreground": {func(f *wakeFixture) {
-			f.endpoint.panes["w1:p2"].running, f.endpoint.panes["w1:p2"].argv = true, []string{"less", "notes.md"}
-		}, nil, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			shortenHibernationWaits(t, 300*time.Millisecond)
-			old := f.endpoint.panes["w1:p2"]
-			old.screen, old.pending = "● Done.\n"+hibernateTestPrompt+wakeTestLine, wakeTestLine
-			test.setup(f)
-			if got := f.wake(t, map[string]any{"new_tab": true}, 200); got["state"] != "awake" || got["pane_id"] != "w1:p5" {
-				t.Fatalf("reply %v", got)
-			}
-			if typed := f.endpoint.typed(); !slices.Equal(typed, append(test.typed, "w1:p5|"+wakeTestLine+`|["Enter"]`)) {
-				t.Fatalf("typed %q", typed)
-			}
-			audits := f.audits(t)
-			if len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["prefill_cleared"] != nil || (audits[0]["prefill_left"] == true) != test.left {
-				t.Fatalf("audits %v", audits)
-			}
-		})
 	}
 }
 
@@ -658,9 +450,9 @@ func TestWakeInANewTabThatFailsKeepsASessionWhosePaneClosed(t *testing.T) {
 			if err != nil || row.State != store.HibernationFailed || row.ErrorCode != hibernationPaneClosed {
 				t.Fatalf("row %+v, %v", row, err)
 			}
-			// The next round keeps it among the sessions whose terminal closed.
-			if !f.api.reconcileHibernation(context.Background(), f.owner, f.endpoint, f.endpoint.snapshot, nil, row) {
-				t.Fatal("reconcile dropped the session")
+			// The next view keeps it among the sessions whose terminal closed.
+			if f.api.reconcileHibernation(context.Background(), f.owner, f.endpoint, f.endpoint.snapshot, row) {
+				t.Fatal("reconcile changed the session")
 			}
 			audits := f.audits(t)
 			if len(audits) != 1 || audits[0]["result"] != "wake_failed" || audits[0]["new_tab"] != true || audits[0]["target_pane_id"] != "w1:p5" {
@@ -933,191 +725,5 @@ func TestWakeOfASessionThatIsNotHibernated(t *testing.T) {
 	other := f.addMemberHost(t)
 	if got := requestJSON(t, f.client, "POST", f.url(other, "/panes/"+url.PathEscape("w1:p2")+"/wake"), f.csrf, map[string]any{}, 404); got["code"] != "host_not_found" {
 		t.Fatalf("other host: %v", got)
-	}
-}
-
-func TestWakeFromHostResumesTheSessionNamedByIDOrOldPID(t *testing.T) {
-	for name, request := range map[string]agent.WakeRequest{
-		"session id": {SessionID: hibernateTestSession},
-		"old pid":    {PID: 52},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
-			if reply := f.api.wakeFromHost(context.Background(), "session-host", request); reply != (agent.WakeReply{SessionID: hibernateTestSession}) {
-				t.Fatalf("reply %+v", reply)
-			}
-			if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
-				t.Fatalf("typed %q", typed)
-			}
-			if _, err := f.row(t); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("row stayed: %v", err)
-			}
-			if audits := f.audits(t); len(audits) != 1 || audits[0]["result"] != "awake" || audits[0]["via"] != "cli" || audits[0]["new_tab"] != false {
-				t.Fatalf("audits %v", audits)
-			}
-		})
-	}
-}
-
-// The host comes from the connection the request arrived on, never from the request.
-func TestWakeFromHostOnlyFindsSessionsOnThatHost(t *testing.T) {
-	f := newWakeFixture(t)
-	ctx := context.Background()
-	if err := f.db.CreateHost(ctx, store.Host{ID: "other-host", OwnerID: f.owner, Name: "Other", Transport: "ssh", Port: 22}); err != nil {
-		t.Fatal(err)
-	}
-	const otherSession = "9b2f8f4e-5c1d-4a57-9d3e-2f0c6a7b8e11"
-	other := store.AgentHibernation{HostID: "other-host", PaneID: "w1:p2", TerminalID: "term_2", WorkspaceID: "w1", TabID: "w1:t2", SessionID: otherSession, CWD: "/srv/proj",
-		Launcher: "xcc", PermissionMode: "acceptEdits", ShellPrompt: promptHash("user@host ~/proj $"), ClaudePID: 77, State: store.HibernationHibernated}
-	if err := f.db.PutAgentHibernation(ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	f.db.Audit(ctx, f.owner, "agent.hibernate", "host", "other-host", "", `{"pane_id":"w1:p3","session_id":"`+otherSession+`","result":"hibernated","claude_pid":78}`)
-	for _, request := range []agent.WakeRequest{{SessionID: otherSession}, {PID: 77}, {PID: 78}, {}} {
-		if reply := f.api.wakeFromHost(ctx, "session-host", request); reply.Code != "not_hibernated" || reply.SessionID != "" {
-			t.Fatalf("%+v: reply %+v", request, reply)
-		}
-	}
-	if typed := f.endpoint.typed(); len(typed) != 0 {
-		t.Fatalf("typed %q", typed)
-	}
-	if row, err := f.db.AgentHibernation(ctx, "other-host", "w1:p2"); err != nil || row.State != store.HibernationHibernated {
-		t.Fatalf("other row %+v, %v", row, err)
-	}
-	if audits := f.audits(t); len(audits) != 0 {
-		t.Fatalf("audits %v", audits)
-	}
-}
-
-func TestWakeFromHostAnswersAtOnceWhenNothingIsHibernated(t *testing.T) {
-	f := newWakeFixture(t)
-	if err := f.db.DeleteAgentHibernation(context.Background(), "session-host", "w1:p2"); err != nil {
-		t.Fatal(err)
-	}
-	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{SessionID: hibernateTestSession}); reply.Code != "not_hibernated" || reply.Message == "" {
-		t.Fatalf("reply %+v", reply)
-	}
-	if calls := f.endpoint.called("pane.process_info"); len(calls) != 0 {
-		t.Fatalf("read the pane %v", calls)
-	}
-}
-
-func TestWakeFromHostAsksForTheSessionIDWhenAnOldPIDIsShared(t *testing.T) {
-	f := newWakeFixture(t)
-	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
-	f.put(t, func(row *store.AgentHibernation) {
-		row.PaneID, row.TerminalID, row.SessionID, row.ClaudePID = "w1:p3", "term_3", "0d6f3c1a-7b2e-4f5d-8a9c-1e2d3f4a5b6c", 52
-	})
-	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply.Code != "ambiguous" {
-		t.Fatalf("reply %+v", reply)
-	}
-	if typed := f.endpoint.typed(); len(typed) != 0 {
-		t.Fatalf("typed %q", typed)
-	}
-}
-
-// hibernateAudit turns hibernation on and records w1:p2's session as hibernated from Claude pid.
-func (f *wakeFixture) hibernateAudit(t *testing.T, sessionID string, pid int) {
-	t.Helper()
-	if _, err := f.db.SetHibernationSettings(context.Background(), f.owner, "session-host", hibernateOn); err != nil {
-		t.Fatal(err)
-	}
-	f.db.Audit(context.Background(), f.owner, "agent.hibernate", "host", "session-host", "", fmt.Sprintf(`{"pane_id":"w1:p2","session_id":%q,"result":"hibernated","claude_pid":%d}`, sessionID, pid))
-}
-
-// Waking from the web page drops the row; the old address still names the session through its hibernate audit.
-func TestWakeFromHostFindsTheSessionOfAnOldAddressWokenElsewhere(t *testing.T) {
-	f := newWakeFixture(t)
-	ctx := context.Background()
-	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 52 })
-	f.hibernateAudit(t, hibernateTestSession, 52)
-	f.wake(t, map[string]any{}, 200)
-	if reply := f.api.wakeFromHost(ctx, "session-host", agent.WakeRequest{PID: 52}); reply != (agent.WakeReply{SessionID: hibernateTestSession, Code: "awake"}) {
-		t.Fatalf("reply %+v", reply)
-	}
-	if typed := f.endpoint.typed(); len(typed) != 1 {
-		t.Fatalf("typed %q", typed)
-	}
-	if audits := f.audits(t); len(audits) != 1 || audits[0]["via"] != nil {
-		t.Fatalf("audits %v", audits)
-	}
-	if reply := f.api.wakeFromHost(ctx, "session-host", agent.WakeRequest{PID: 53}); reply.Code != "not_hibernated" {
-		t.Fatalf("unknown pid: %+v", reply)
-	}
-}
-
-func TestWakeFromHostWakesAnOldAddressWhoseSessionHibernatedAgain(t *testing.T) {
-	f := newWakeFixture(t)
-	f.put(t, func(row *store.AgentHibernation) { row.ClaudePID = 60 })
-	f.hibernateAudit(t, hibernateTestSession, 52)
-	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply != (agent.WakeReply{SessionID: hibernateTestSession}) {
-		t.Fatalf("reply %+v", reply)
-	}
-	if typed := f.endpoint.typed(); !slices.Equal(typed, []string{"w1:p2|" + wakeTestLine + `|["Enter"]`}) {
-		t.Fatalf("typed %q", typed)
-	}
-}
-
-func TestWakeFromHostAsksForTheSessionIDWhenAnOldAddressHadSeveralSessions(t *testing.T) {
-	f := newWakeFixture(t)
-	if err := f.db.DeleteAgentHibernation(context.Background(), "session-host", "w1:p2"); err != nil {
-		t.Fatal(err)
-	}
-	f.hibernateAudit(t, hibernateTestSession, 52)
-	f.hibernateAudit(t, "0d6f3c1a-7b2e-4f5d-8a9c-1e2d3f4a5b6c", 52)
-	if reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{PID: 52}); reply.Code != "ambiguous" || reply.SessionID != "" || reply.Message == "" {
-		t.Fatalf("reply %+v", reply)
-	}
-}
-
-func TestWakeFromHostSendsWhatItCannotResumeInPlaceToTheWebPage(t *testing.T) {
-	for name, test := range map[string]struct {
-		setup func(*wakeFixture, *testing.T)
-		code  string
-	}{
-		"typed after the prompt": {func(f *wakeFixture, _ *testing.T) { f.endpoint.panes["w1:p2"].screen += "git sta" }, "wake_needs_new_tab"},
-		"pane gone": {func(f *wakeFixture, _ *testing.T) {
-			f.endpoint.snapshot.Panes = nil
-			delete(f.endpoint.panes, "w1:p2")
-		}, "wake_needs_new_tab"},
-		"pane closed": {func(f *wakeFixture, t *testing.T) {
-			f.put(t, func(row *store.AgentHibernation) {
-				row.State, row.ErrorCode = store.HibernationFailed, hibernationPaneClosed
-			})
-		}, "wake_needs_new_tab"},
-		"still hibernating": {func(f *wakeFixture, t *testing.T) {
-			f.put(t, func(row *store.AgentHibernation) { row.State = store.HibernationHibernating })
-		}, "pane_hibernating"},
-		"last wake unconfirmed": {func(f *wakeFixture, t *testing.T) {
-			f.put(t, func(row *store.AgentHibernation) {
-				row.State, row.ErrorCode = store.HibernationWakeFailed, "resume_failed"
-			})
-		}, "wake_failed"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newWakeFixture(t)
-			test.setup(f, t)
-			before, err := f.row(t)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reply := f.api.wakeFromHost(context.Background(), "session-host", agent.WakeRequest{SessionID: hibernateTestSession})
-			if reply.Code != test.code || reply.SessionID != "" {
-				t.Fatalf("reply %+v", reply)
-			}
-			if test.code == "wake_needs_new_tab" && reply.Message != "请在 HerdRx 网页上唤醒，会开新标签页" {
-				t.Fatalf("message %q", reply.Message)
-			}
-			if typed := f.endpoint.typed(); len(typed) != 0 {
-				t.Fatalf("typed %q", typed)
-			}
-			if created := f.endpoint.called("tab.create"); len(created) != 0 {
-				t.Fatalf("tab.create %v", created)
-			}
-			if row, err := f.row(t); err != nil || row.State != before.State || row.ErrorCode != before.ErrorCode {
-				t.Fatalf("row %+v, %v", row, err)
-			}
-		})
 	}
 }

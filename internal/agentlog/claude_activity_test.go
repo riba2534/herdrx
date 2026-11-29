@@ -90,7 +90,10 @@ func TestClaudeActivityCron(t *testing.T) {
 			toolResult("t1", "Scheduled one-shot job 1234abcd.", `{"id":"1234abcd","recurring":false,"nextFireAt":1795185000000}`, false)}, time.UnixMilli(1795185000000).Add(-time.Minute), true},
 		{"one-shot fired", []string{cronCreate("t1", `{"cron":"30 14 20 11 *","prompt":"x","recurring":false}`),
 			toolResult("t1", "Scheduled one-shot job 1234abcd.", `{"id":"1234abcd","recurring":false,"nextFireAt":1795185000000}`, false)}, time.UnixMilli(1795185000000).Add(time.Minute), false},
-		{"one-shot unknown time", []string{cronCreate("t1", `{"cron":"30 14 20 11 *","prompt":"x","recurring":false}`), toolResult("t1", "Scheduled one-shot job 1234abcd.", `null`, false)}, created.Add(30 * 24 * time.Hour), true},
+		{"one-shot unknown time", []string{cronCreate("t1", `{"cron":"30 14 20 11 *","prompt":"x","recurring":false}`), toolResult("t1", "Scheduled one-shot job 1234abcd.", `null`, false)}, created.Add(6 * 24 * time.Hour), true},
+		// 不知道何时触发的一次性任务和循环任务一样 7 天后算过期，免得会话永远不能休眠。
+		{"one-shot unknown time expired", []string{cronCreate("t1", `{"cron":"30 14 20 11 *","prompt":"x","recurring":false}`), toolResult("t1", "Scheduled one-shot job 1234abcd.", `null`, false)}, created.Add(7*24*time.Hour + time.Second), false},
+		{"one-shot without result expired", []string{cronCreate("t1", `{"cron":"30 14 20 11 *","prompt":"x","recurring":false}`)}, created.Add(7*24*time.Hour + time.Second), false},
 	}
 	for _, test := range cases {
 		if got := scanActivity(test.lines...).Scheduled(test.now); got != test.want {
@@ -125,6 +128,21 @@ func TestClaudeActivityWakeup(t *testing.T) {
 		if got := scanActivity(test.lines...).Scheduled(test.now); got != test.want {
 			t.Errorf("%s: Scheduled = %v, want %v", test.name, got, test.want)
 		}
+	}
+}
+
+// 会话记录里绝大多数行和协作、定时无关，不做 JSON 解析。
+func TestClaudeActivitySkipsUnrelatedLinesWithoutDecoding(t *testing.T) {
+	line := []byte(`{"type":"assistant","timestamp":"2026-11-20T10:00:00.000Z","message":{"content":[{"type":"text","text":"` + strings.Repeat("ok ", 2000) + `"}]}}`)
+	var activity ClaudeActivity
+	if allocs := testing.AllocsPerRun(20, func() { activity.Scan(line) }); allocs != 0 {
+		t.Fatalf("an unrelated line was decoded: %v allocations", allocs)
+	}
+	// 还在等结果的调用：它的 tool_result 照样要读。
+	activity.Scan([]byte(cronCreate("t1", `{"cron":"0 9 * * *","prompt":"x"}`)))
+	activity.Scan([]byte(toolResult("t1", "invalid cron", `null`, true)))
+	if activity.Scheduled(time.Date(2026, 11, 20, 11, 0, 0, 0, time.UTC)) {
+		t.Fatal("the failed CronCreate was not matched with its result")
 	}
 }
 

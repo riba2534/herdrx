@@ -3,20 +3,24 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/riba2534/herdrx/internal/agentlog"
 	"github.com/riba2534/herdrx/internal/herdr"
-	"github.com/riba2534/herdrx/internal/store"
 )
 
+// 读一个会话的记录最多花这么久；没读完时不休眠，进度留着，下次接着读。只有测试会缩短。
+var hibernationScanBudget = 10 * time.Second
+
 const (
-	// 读一个候选会话的记录最多花这么久；没读完的下一轮接着读，读完之前不休眠。
-	hibernationScanBudget     = 10 * time.Second
-	hibernationMaxCollabHours = 7 * 24
+	// 和其他会话互发消息后这么久内不休眠，免得收不到回信。
+	hibernationCollabWindow = 24 * time.Hour
+	// 最多记着这么多个 pane 的读取进度；满了全部丢掉，只是下次从头读。
+	hibernationLogsMax = 64
 )
 
 // hibernationLog 记着一个会话的记录读到了哪里，以及已经扫出的协作和定时信号；之后只读新增的部分。
@@ -71,63 +75,66 @@ func (l *hibernationLog) scan(ctx context.Context, reader herdr.ClaudeLogEndpoin
 	}
 }
 
+// hibernationLogs 记着各 pane 的会话记录读到了哪里，按主机和 pane。只在内存里，重启清空。
+type hibernationLogs struct {
+	mu   sync.Mutex
+	logs map[string]*hibernationLog
+}
+
+// take 取走 pane 上这个会话的读取进度，没有时从头读；读完用 keep 放回。取走期间同一 pane 的另一次请求从头读，两边不共用。
+func (c *hibernationLogs) take(key, sessionID string) *hibernationLog {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if log := c.logs[key]; log != nil && log.sessionID == sessionID {
+		delete(c.logs, key)
+		return log
+	}
+	return &hibernationLog{sessionID: sessionID}
+}
+
+func (c *hibernationLogs) keep(key string, log *hibernationLog) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.logs == nil || len(c.logs) >= hibernationLogsMax {
+		c.logs = make(map[string]*hibernationLog)
+	}
+	c.logs[key] = log
+}
+
 // hibernationActivity 在拿 pane 锁之前读会话记录：Claude 退出后会收不到其他会话的回信、或错过自己排的
-// 定时任务时跳过。返回跳过的原因和退避到期时刻；原因为空表示继续核对。读记录可能要好几秒，不能占着锁。
-func (a *API) hibernationActivity(ctx context.Context, state *hibernationState, host store.Host, settings store.HibernationSettings, endpoint herdr.Endpoint, snapshot herdr.Snapshot, candidate herdr.Agent, now time.Time) (string, time.Time) {
-	pane, agent := hibernationTarget(snapshot, candidate.PaneID)
-	if pane == nil || agent == nil {
-		return "", time.Time{}
-	}
-	sessionID := hibernationSessionID(*pane, *agent)
-	if sessionID == "" {
-		return "", time.Time{} // hibernatePane 会以 no_session 跳过
-	}
-	key := hibernationKey(host.ID, candidate.PaneID)
-	log := state.logs[key]
-	if log == nil || log.sessionID != sessionID {
-		log = &hibernationLog{sessionID: sessionID}
-		state.logs[key] = log
-	}
+// 定时任务时不休眠，读不到记录时也不休眠（没有记录的会话 --resume 不回来）。refused 为 false 表示继续核对。
+// 读记录可能要好几秒，不能占着锁。
+func (a *API) hibernationActivity(ctx context.Context, hostID string, endpoint herdr.Endpoint, pane herdr.Pane, sessionID string, now time.Time) (reply hibernateReply, refused bool) {
 	reader, ok := herdr.AsClaudeLogEndpoint(endpoint)
 	if !ok {
-		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_unsupported"), now.Add(hibernationBackoff)
+		return hibernateRefused(pane.ID, sessionID, "log_unsupported"), true
 	}
 	// 和对话视图一样按前台 cwd 找项目目录。
 	cwd := strings.TrimSpace(pane.ForegroundCWD)
 	if cwd == "" {
 		cwd = strings.TrimSpace(pane.CWD)
 	}
+	key := hibernationKey(hostID, pane.ID)
+	log := a.hibernationLogs.take(key, sessionID)
 	scanCtx, cancel := context.WithTimeout(ctx, hibernationScanBudget)
 	done, err := log.scan(scanCtx, reader, cwd)
 	cancel()
+	a.hibernationLogs.keep(key, log)
 	switch {
 	case errors.Is(err, herdr.ErrClaudeLogUnsupported):
-		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_unsupported"), now.Add(hibernationBackoff)
+		return hibernateRefused(pane.ID, sessionID, "log_unsupported"), true
 	case errors.Is(err, herdr.ErrClaudeLogMissing):
-		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "log_missing"), now.Add(hibernationBackoff) // 没有记录的会话 --resume 不回来
+		return hibernateRefused(pane.ID, sessionID, "log_missing"), true
 	case err != nil:
-		return a.auditLogUnavailable(ctx, host, candidate.PaneID, sessionID, "read_failed"), now.Add(hibernationBackoff)
+		return hibernateFailed(http.StatusBadGateway, pane.ID, sessionID, "log_read_failed", "读取会话记录失败，什么都没有输入。请检查主机连接后重试"), true
 	case !done:
-		return "scanning", time.Time{}
-	}
-	details := map[string]any{"pane_id": candidate.PaneID, "session_id": sessionID}
-	until := log.activity.LastPeer.Add(time.Duration(settings.CollabHours) * time.Hour)
-	switch {
-	case now.Before(until):
-		details["result"], details["last_peer"] = "collaborating", log.activity.LastPeer
+		return hibernateRefused(pane.ID, sessionID, "log_scanning"), true
+	case now.Before(log.activity.LastPeer.Add(hibernationCollabWindow)):
+		reply = hibernateRefused(pane.ID, sessionID, "collaborating")
+		reply.details["last_peer"] = log.activity.LastPeer
+		return reply, true
 	case log.activity.Scheduled(now):
-		details["result"], until = "scheduled", now.Add(hibernationBackoff)
-	default:
-		return "", time.Time{}
+		return hibernateRefused(pane.ID, sessionID, "scheduled"), true
 	}
-	encoded, _ := json.Marshal(details)
-	a.store.Audit(ctx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
-	return details["result"].(string), until
-}
-
-// auditLogUnavailable 记下因为拿不到会话记录而跳过，原样返回原因。跳过的会话进退避，一个退避周期最多一条。
-func (a *API) auditLogUnavailable(ctx context.Context, host store.Host, paneID, sessionID, reason string) string {
-	encoded, _ := json.Marshal(map[string]any{"pane_id": paneID, "session_id": sessionID, "result": "log_unavailable", "error_code": reason})
-	a.store.Audit(ctx, host.OwnerID, "agent.hibernate", "host", host.ID, "", string(encoded))
-	return reason
+	return hibernateReply{}, false
 }

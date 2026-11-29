@@ -627,10 +627,9 @@ type PermanentTailcatServer struct {
 	closed      bool
 	mu          sync.Mutex
 	activeConns map[net.Conn]struct{}
-	wake        *agent.WakeRelay
 }
 
-func StartPermanentServer(nodeKey key.NodePrivate, psk tailcat.PresharedKey, state *TwoPhaseState, agentID string, hostSigner ssh.Signer, herdrBin string, allowedNode key.NodePublic, region *tailcfg.DERPRegion, wake *agent.WakeRelay) (*PermanentTailcatServer, error) {
+func StartPermanentServer(nodeKey key.NodePrivate, psk tailcat.PresharedKey, state *TwoPhaseState, agentID string, hostSigner ssh.Signer, herdrBin string, allowedNode key.NodePublic, region *tailcfg.DERPRegion) (*PermanentTailcatServer, error) {
 	s := &PermanentTailcatServer{
 		nodeKey:     nodeKey,
 		psk:         psk,
@@ -639,7 +638,6 @@ func StartPermanentServer(nodeKey key.NodePrivate, psk tailcat.PresharedKey, sta
 		hostSigner:  hostSigner,
 		herdrBin:    herdrBin,
 		activeConns: make(map[net.Conn]struct{}),
-		wake:        wake,
 	}
 
 	tcSrv := &tailcat.Server{
@@ -790,22 +788,9 @@ func (s *PermanentTailcatServer) handleSSH(netConn net.Conn) {
 	defer cancel()
 	go func() { _ = srvConn.Wait(); cancel() }()
 	go func() {
-		var unregister func()
-		defer func() {
-			if unregister != nil {
-				unregister()
-			}
-		}()
 		for req := range reqs {
 			snap, err := s.state.Snapshot()
 			ok := err == nil && !snap.Revoked && snap.Paired && snap.Status == "active" && srvConn.Permissions != nil && srvConn.Permissions.Extensions["role"] == "active" && srvConn.Permissions.Extensions["epoch"] == fmt.Sprint(snap.Epoch)
-			if ok && req.Type == agent.WakeRegisterRequest && s.wake != nil {
-				if unregister == nil {
-					unregister = s.wake.Register(srvConn)
-				}
-				_ = req.Reply(true, nil)
-				continue
-			}
 			_ = req.Reply(ok && req.Type == "keepalive@herdrx", nil)
 		}
 	}()

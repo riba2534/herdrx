@@ -93,7 +93,6 @@ type workbenchMessage struct {
 	ResizeSeq         uint64          `json:"resize_seq,omitempty"`
 	Transfer          bool            `json:"transfer,omitempty"`
 	Lines             int             `json:"lines,omitempty"`
-	IdleMS            *int64          `json:"idle_ms,omitempty"`
 }
 
 type workbenchSession struct {
@@ -112,7 +111,6 @@ type workbenchSession struct {
 	snapshotMu sync.Mutex
 	snapshot   herdr.Snapshot
 	events     *snapshotEvents
-	lastUse    viewerActivity // 页面最近一次有人操作的时刻，这个连接开着的画面和终端都按它算在不在看
 
 	screenMu     sync.Mutex
 	screens      map[string]*screenWatch
@@ -213,8 +211,6 @@ func (a *API) workbench(writer http.ResponseWriter, request *http.Request) {
 		ctx: ctx, access: lease, streams: make(map[uint32]*terminalStream), events: newSnapshotEvents(),
 		controlV2: hello.Capabilities["terminal_control"] == 1 && hello.Capabilities["terminal_resize_v2"] == 1,
 	}
-	session.lastUse.set(time.Now()) // 旧页面不报 idle_ms，按连接建立的时刻算
-	session.reportIdle(hello.IdleMS)
 	defer session.closeStreams()
 	defer session.closeScreens()
 	if err := socketWriter.JSON(ctx, map[string]any{
@@ -348,12 +344,9 @@ func (s *workbenchSession) sendSnapshot() error {
 	s.updateGeometrySnapshot(snapshot)
 	s.events.observe(snapshot)
 	s.refreshViewports()
-	view, overlaid := s.api.overlayHibernations(ctx, s.hostID, snapshot)
-	if s.api.reconcileResumed(ctx, s.owner, s.endpoint, snapshot, overlaid) {
-		view, overlaid = s.api.overlayHibernations(ctx, s.hostID, snapshot)
-	}
+	view, overlaid := s.api.reconciledOverlay(ctx, s.owner, s.hostID, s.endpoint, snapshot)
 	view, _, finished := s.api.observeAgents(s.hostID, view, time.Now())
-	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.owner, s.hostID, overlaid), "seen": s.seenRounds(ctx), "finished_in_idle": finished, "at": time.Now().UTC()})
+	return s.writer.JSON(s.ctx, map[string]any{"t": "snapshot", "snapshot": view, "hibernation": s.api.hibernationStatus(ctx, s.hostID, overlaid), "seen": s.seenRounds(ctx), "finished_in_idle": finished, "at": time.Now().UTC()})
 }
 
 // seenRounds maps each pane of this host to the state_change_seq the user last
@@ -573,20 +566,12 @@ func (s *workbenchSession) pollSnapshots() {
 	}
 }
 
-// reportIdle 按页面报的闲置时长改写最近一次操作的时刻，可以往回改；负数按刚操作过算。
-func (s *workbenchSession) reportIdle(idleMS *int64) {
-	if idleMS != nil {
-		s.lastUse.set(time.Now().Add(-time.Duration(max(*idleMS, 0)) * time.Millisecond))
-	}
-}
-
 func (s *workbenchSession) handleText(message workbenchMessage) {
 	switch message.Type {
 	case "ping":
 		_ = s.writer.JSON(s.ctx, map[string]any{"t": "pong", "at": time.Now().UnixMilli()})
 	case "presence":
 		// Presence is retained for connection liveness; pane input is intentionally multi-writer.
-		s.reportIdle(message.IdleMS)
 	case "terminal.open":
 		s.openTerminal(message)
 	case "terminal.close":
@@ -792,7 +777,6 @@ func readTerminalSource(scanner *bufio.Scanner, sources chan<- terminalSource, s
 }
 
 func (s *workbenchSession) forwardTerminal(stream *terminalStream) {
-	defer s.api.viewers.enter(s.hostID, stream.paneID, &s.lastUse)()
 	scanner := bufio.NewScanner(stream.process.Stdout())
 	scanner.Buffer(make([]byte, 64*1024), 16<<20)
 	sources := make(chan terminalSource)
@@ -964,8 +948,8 @@ func (s *workbenchSession) call(message workbenchMessage) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
-	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.paneHibernated(ctx, s.hostID, paneID) {
-		s.writeRequestError(message.RequestID, "pane_hibernated", hibernatedInputMessage)
+	if paneID := screenInputPane(message.Method, params); paneID != "" && s.api.terminalInputBlocked(ctx, s.hostID, paneID) {
+		s.writeRequestError(message.RequestID, "pane_hibernated", hibernationTransitionMessage)
 		return
 	}
 	result, err := s.endpoint.Call(ctx, message.Method, params)

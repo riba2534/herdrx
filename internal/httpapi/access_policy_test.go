@@ -132,6 +132,10 @@ func TestLocalAndRemoteHostHTTPAuthorization(t *testing.T) {
 		requestJSON(t, member, "PATCH", root, mcsrf, map[string]any{"name": "Intruder"}, 404)
 		requestJSON(t, member, "POST", root+"/trust-host-key", mcsrf, map[string]any{}, 404)
 		requestJSON(t, member, "POST", root+"/panes/w1G:p1/paste-image", mcsrf, map[string]any{}, 404)
+		requestJSON(t, member, "POST", root+"/panes/w1G:p1/hibernate", mcsrf, map[string]any{}, 404)
+		requestJSON(t, member, "POST", root+"/panes/w1G:p1/wake", mcsrf, map[string]any{"new_tab": true}, 404)
+		requestJSON(t, member, "GET", root+"/sessions/4720c859-4662-4415-ad2d-8cb5e4ff2ecc/hibernations", "", nil, 404)
+		requestJSON(t, member, "DELETE", root+"/panes/w1G:p1/hibernation", mcsrf, nil, 404)
 		requestJSON(t, member, "POST", root+"/file", mcsrf, map[string]any{"path": "/etc/hosts"}, 404)
 		requestJSON(t, member, "DELETE", root, mcsrf, nil, 404)
 	}
