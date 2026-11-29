@@ -80,6 +80,8 @@ describe('ConsoleStatusBar', () => {
     fireEvent.change(search, { target: { value: 'x' } })
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(onInterrupt).not.toHaveBeenCalled()
+    // 焦点不在输入框里，但开着补全列表、确认框或下拉层：Esc 归它们。
+    search.blur()
     for (const attribute of [['role', 'listbox'], ['role', 'alertdialog'], ['data-ui-overlay', 'select']]) {
       const layer = document.createElement('div')
       layer.setAttribute(attribute[0], attribute[1])
