@@ -44,7 +44,7 @@ import { gitWorkspaceFetchKey, isLinkedWorktree, visibleWorkspaceGroups, workspa
 import { useWorkspaceBranches } from '../lib/useWorkspaceBranches'
 import { loadCollapsedGroups, persistCollapsedGroups } from '../lib/collapsedGroups'
 import { terminalThemes } from '../lib/themes'
-import type { Agent, HibernationStatus, HostAgentsResult, Host, HostAgent, Layout, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
+import type { Agent, HibernationStatus, HostAgentsResult, Host, HostAgent, Layout, LaunchersResult, Pane, SeenRounds, Snapshot, StartSessionResult, Tab, Workspace } from '../types'
 
 
 type ContextTarget =
@@ -188,8 +188,12 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const notificationHint = iosWithoutNotification ? '请先添加到主屏幕后再开启通知' : notificationPermission === 'granted' ? '页面关闭后仍可接收等待确认 / 已完成推送' : '需要浏览器授权'
   const notificationButtonLabel = iosWithoutNotification ? '请先添加到主屏幕后再开启通知' : notificationPermission === 'granted' ? '已启用' : '启用'
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; target: ContextTarget } | null>(null)
-  const [hostAgents, setHostAgents] = useState<{ hostID: string; result: HostAgentsResult } | null>(null)
+  // retry：这次检测没成（超时、读取失败），照样显示，下次打开「＋」再查一次。
+  const [hostAgents, setHostAgents] = useState<{ hostID: string; result: HostAgentsResult; retry: boolean } | null>(null)
   const agentsRequest = useRef('')
+  // 「＋」里 Claude Code 用的启动器是不是免授权：要看远程主机上 alias 的正文，跟安装状态一样按主机在本页缓存。
+  const [hostLaunchers, setHostLaunchers] = useState<{ hostID: string; result: LaunchersResult; retry: boolean } | null>(null)
+  const launchersRequest = useRef('')
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [workspaceBusy, setWorkspaceBusy] = useState(false)
   const creatingWorkspace = useRef(false)
@@ -800,21 +804,34 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   const openNewMenu = (event: ReactMouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     setContextMenu({ x: rect.left, y: rect.bottom + 4, target: { kind: 'new' } })
-    // 安装状态按主机在本页缓存：每次探测都要在远程主机上跑一次 shell。
-    if (hostAgents?.hostID === hostID || agentsRequest.current === hostID) return
-    agentsRequest.current = hostID
-    void api.hostAgents(hostID)
-      .then((result) => setHostAgents({ hostID, result }))
-      .catch(() => setHostAgents({ hostID, result: { agents: [], supported: false, reason: 'read_failed' } }))
-      .finally(() => { if (agentsRequest.current === hostID) agentsRequest.current = '' })
+    // 安装状态按主机在本页缓存：每次探测都要在远程主机上跑一次 shell。没查成的不缓存，下次打开再查。
+    if ((hostAgents?.hostID !== hostID || hostAgents.retry) && agentsRequest.current !== hostID) {
+      agentsRequest.current = hostID
+      if (hostAgents?.retry) setHostAgents(null)
+      void api.hostAgents(hostID)
+        .then((result) => setHostAgents({ hostID, result, retry: transientProbeFailure(result) }))
+        .catch(() => setHostAgents({ hostID, result: { agents: [], supported: false, reason: 'read_failed' }, retry: true }))
+        .finally(() => { if (agentsRequest.current === hostID) agentsRequest.current = '' })
+    }
+    if ((hostLaunchers?.hostID !== hostID || hostLaunchers.retry) && launchersRequest.current !== hostID) {
+      launchersRequest.current = hostID
+      void api.launchers(hostID)
+        .then((result) => setHostLaunchers({ hostID, result, retry: transientProbeFailure(result) }))
+        .catch(() => setHostLaunchers({ hostID, result: { launchers: [], supported: false, reason: 'read_failed' }, retry: true }))
+        .finally(() => { if (launchersRequest.current === hostID) launchersRequest.current = '' })
+    }
+  }
+
+  // 快速启动沿用这台主机上次在新建会话里选的启动器，没选过就用 Agent 自己的命令。
+  const quickLauncher = (agent: HostAgent) => {
+    try { return localStorage.getItem(launcherStorageKey(hostID, agent.kind)) || agent.command } catch { return agent.command }
   }
 
   const startAgent = async (agent: HostAgent) => {
     const pane = snapshot?.panes.find((item) => item.pane_id === paneID)
     const cwd = pane?.cwd || pane?.foreground_cwd || ''
     if (!cwd.startsWith('/')) throw new Error('当前终端没有可用的目录。用「新建会话」填写目录后启动。')
-    let launcher = agent.command
-    try { launcher = localStorage.getItem(launcherStorageKey(hostID, agent.kind)) || launcher } catch { /* storage unavailable */ }
+    const launcher = quickLauncher(agent)
     const requestID = createClientID()
     const result = await api.startSession(hostID, {
       request_id: requestID,
@@ -904,11 +921,18 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
       const known = result.supported ? result.agents : result.agents.filter((agent) => agent.kind === 'claude' || agent.kind === 'codex')
       const installed = result.supported ? known.filter((agent) => agent.installed) : known
       const missing = result.supported ? known.filter((agent) => !agent.installed).slice(0, 2) : []
-      installed.forEach((agent, index) => items.push({
-        id: `agent-${agent.kind}`, label: agent.name, icon: <Bot size={15}/>, disabled: !ready,
-        hint: index < 9 ? String(index + 1) : undefined, accessKey: index < 9 ? String(index + 1) : undefined,
-        onSelect: () => runAction(() => startAgent(agent)),
-      }))
+      const launchers = hostLaunchers?.hostID === hostID ? hostLaunchers.result.launchers : []
+      installed.forEach((agent, index) => {
+        // Claude Code 写明用哪个启动器、它是不是免授权：点下去就启动，没有再确认的一步。
+        const launcher = agent.kind === 'claude' ? quickLauncher(agent) : ''
+        const bypass = Boolean(launcher && launchers.find((item) => item.name === launcher)?.bypass)
+        items.push({
+          id: `agent-${agent.kind}`, label: launcher ? `${agent.name}（${launcher}${bypass ? ' · 免授权' : ''}）` : agent.name, icon: <Bot size={15}/>, disabled: !ready,
+          tooltip: launcher ? `用远程主机上的 ${launcher} 启动${bypass ? '；这个启动器自带免授权，Claude 执行命令、修改文件前不再询问' : ''}` : undefined,
+          hint: index < 9 ? String(index + 1) : undefined, accessKey: index < 9 ? String(index + 1) : undefined,
+          onSelect: () => runAction(() => startAgent(agent)),
+        })
+      })
       missing.forEach((agent) => items.push({ id: `agent-${agent.kind}`, label: agent.name, hint: '未安装', icon: <Bot size={15}/>, disabled: true, tooltip: `远程主机的登录 shell 里找不到 ${agent.command} 命令`, onSelect: () => {} }))
       if (!result.supported) items.push({ id: 'agents-unknown', label: '未检测安装状态', icon: <Bot size={15}/>, disabled: true, tooltip: agentsUnavailableText(result.reason), onSelect: () => {} })
       if (items.length > 1) items[1].heading = heading
@@ -1657,8 +1681,13 @@ function collapsedSpacesKey(hostID: string) {
   return `herdrx.collapsed-spaces.${hostID}`
 }
 
+// 超时和读取失败多半是一时的（登录 shell 加载慢、连接抖动）：不缓存，下次打开菜单再查。
+function transientProbeFailure(result: { supported: boolean; reason?: string }) {
+  return !result.supported && (result.reason === 'timeout' || result.reason === 'read_failed')
+}
+
 function agentsUnavailableText(reason?: HostAgentsResult['reason']) {
-  if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent；升级受控端后刷新页面即可检测。'
+  if (reason === 'unsupported_agent') return '这台主机的受控端版本较旧，查不了已安装的 Agent；在远程主机执行 herdrx update 升级受控端后刷新页面即可检测。'
   if (reason === 'shell_unavailable') return '远程主机上没有可用的登录 shell。'
   if (reason === 'timeout') return '检测超时（登录 shell 加载较慢）。'
   return '检测失败。'

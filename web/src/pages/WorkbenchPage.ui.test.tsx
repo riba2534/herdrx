@@ -12,6 +12,7 @@ import { cacheWorkbenchSession, resetWorkbenchSessionCache } from '../lib/workbe
 import { resetFirstMessagesForTest } from '../components/workbench-ui/firstMessage'
 import { resetWakesForTest } from '../lib/wake'
 import { rememberDirectory } from '../components/workbench-ui/DirectoryField'
+import { launcherStorageKey } from '../components/workbench-ui/NewSessionComposer'
 
 const { call, snapshotListeners, stateListeners } = vi.hoisted(() => ({ call: vi.fn().mockResolvedValue({}), snapshotListeners: [] as Array<(value: Snapshot, seen: SeenRounds, hibernation?: HibernationStatus) => void>, stateListeners: [] as Array<(state: string) => void> }))
 let snapshot: Snapshot
@@ -402,7 +403,7 @@ describe('Web UI mode', () => {
     fireEvent.click(screen.getByRole('button', { name: '新建' }))
     const menu = screen.getByRole('menu', { name: '新建菜单' })
     await within(menu).findByRole('menuitem', { name: /Claude Code/ })
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['终端Ctrl+B C', 'Claude Code1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['终端Ctrl+B C', 'Claude Code（claude）1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
     fireEvent.click(within(menu).getByRole('menuitem', { name: /终端/ }))
     await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
     publish({ ...snapshot, tabs: [...snapshot.tabs, { tab_id: 't2', workspace_id: 'w1', label: '2', number: 2, pane_count: 1, agent_status: 'unknown', focused: false }], panes: [...snapshot.panes, pane('p3', 't2', { cwd: '/srv/app' })], layouts: [...snapshot.layouts, layout('t2', ['p3'])] })
@@ -943,7 +944,7 @@ describe('new menu', () => {
   it('lists installed agents with number keys and the first two missing ones greyed out', async () => {
     const menu = await openMenu()
     const names = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
-    expect(names).toEqual(['终端Ctrl+B C', 'Claude Code1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
+    expect(names).toEqual(['终端Ctrl+B C', 'Claude Code（claude）1', 'Codex2', 'OpenCode3', 'Pi未安装', 'Cursor未安装', '新建工作区', '新建 Worktree…', '打开 Worktree…'])
     expect(within(menu).getByText('启动 Agent')).toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: /Pi/ })).toBeDisabled()
     // alpha 不是 Git 仓库。
@@ -982,7 +983,47 @@ describe('new menu', () => {
     expect(within(menu).getByRole('menuitem', { name: /Codex/ })).toBeEnabled()
     expect(within(menu).queryByRole('menuitem', { name: /Pi/ })).not.toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toBeDisabled()
-    expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toHaveAttribute('data-tooltip', '这台主机的受控端版本较旧，查不了已安装的 Agent；升级受控端后刷新页面即可检测。')
+    expect(within(menu).getByRole('menuitem', { name: '未检测安装状态' })).toHaveAttribute('data-tooltip', '这台主机的受控端版本较旧，查不了已安装的 Agent；在远程主机执行 herdrx update 升级受控端后刷新页面即可检测。')
+  })
+
+  it('names the launcher of the Claude Code quick start and marks a bypass launcher', async () => {
+    localStorage.setItem(launcherStorageKey('host'), 'xcc')
+    vi.mocked(api.startSession).mockResolvedValue({ workspace_id: 'w1', tab_id: 't1', pane_id: 'p2', session_id: 's', launcher: 'xcc' })
+    const menu = await openMenu()
+    const claude = await within(menu).findByRole('menuitem', { name: /Claude Code（xcc · 免授权）/ })
+    expect(claude).toHaveAttribute('data-tooltip', expect.stringContaining('免授权'))
+    fireEvent.click(claude)
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.startSession).mock.calls[0][1]).toMatchObject({ launcher: 'xcc' })
+  })
+
+  it('leaves out the bypass mark for a launcher that asks before acting', async () => {
+    localStorage.setItem(launcherStorageKey('host'), 'ccplain')
+    vi.mocked(api.launchers).mockResolvedValue({ supported: true, launchers: [{ name: 'xcc', bypass: true, fullscreen: true, teammate: true }, { name: 'ccplain', bypass: false, fullscreen: false, teammate: false }] })
+    const menu = await openMenu()
+    await waitFor(() => expect(api.launchers).toHaveBeenCalledTimes(1))
+    expect(within(menu).getByRole('menuitem', { name: /Claude Code（ccplain）/ })).toBeInTheDocument()
+    expect(within(menu).queryByText(/免授权/)).not.toBeInTheDocument()
+  })
+
+  it('checks the installed agents again on the next open after a timeout or a failed read, but not after a result', async () => {
+    vi.mocked(api.hostAgents).mockReset()
+      .mockResolvedValueOnce({ supported: false, reason: 'timeout', agents: [] })
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValue({ supported: true, agents: [{ kind: 'claude', name: 'Claude Code', command: 'claude', installed: true }] })
+    render(<WorkbenchPage hostID="host"/>)
+    const open = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: '新建' }))
+      return screen.getByRole('menu', { name: '新建菜单' })
+    }
+    expect(await within(await open()).findByRole('menuitem', { name: '未检测安装状态' })).toHaveAttribute('data-tooltip', '检测超时（登录 shell 加载较慢）。')
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(await within(await open()).findByRole('menuitem', { name: '未检测安装状态' })).toHaveAttribute('data-tooltip', '检测失败。')
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(await within(await open()).findByRole('menuitem', { name: /Claude Code/ })).toBeEnabled()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    await open()
+    expect(api.hostAgents).toHaveBeenCalledTimes(3)
   })
 
   it('still opens a plain terminal tab', async () => {
