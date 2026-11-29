@@ -219,16 +219,9 @@ func (s *SSHServer) handleSession(newChannel ssh.NewChannel, isPairedAtAuth bool
 			}
 		case "launchers":
 			status = ServeLaunchers(context.Background(), channel)
-		case "agents":
-			status = ServeAgents(context.Background(), channel)
-		case "dirs":
-			if err := ServeDirs(channel, channel); err != nil {
-				status = 1
-			}
-		case "file":
-			if err := ServeFile(channel, channel); err != nil {
-				status = 1
-			}
+		case "agents", "dirs", "file":
+			// 有时限和并发上限，见 remoteread.go。
+			status = ServeRemoteRead(context.Background(), spec.Internal, channel, channel, channel.Stderr())
 		default:
 			command, err := executableCommand(spec, latest.HerdrBin)
 			if err != nil {

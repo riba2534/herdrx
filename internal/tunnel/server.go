@@ -1010,16 +1010,9 @@ func (s *PermanentTailcatServer) handleSession(ctx context.Context, newChan ssh.
 			}
 		case "launchers":
 			status = agent.ServeLaunchers(ctx, ch)
-		case "agents":
-			status = agent.ServeAgents(ctx, ch)
-		case "dirs":
-			if err := agent.ServeDirs(ch, ch); err != nil {
-				status = 1
-			}
-		case "file":
-			if err := agent.ServeFile(ch, ch); err != nil {
-				status = 1
-			}
+		case "agents", "dirs", "file":
+			// 有时限和并发上限，与旧版监听共用名额，见 agent/remoteread.go。
+			status = agent.ServeRemoteRead(ctx, spec.Internal, ch, ch, ch.Stderr())
 		default:
 			// 真实执行配置中指定的 HerdrBin 绝对路径！
 			base, bErr := agent.ExecutableCommand(spec, s.herdrBin)

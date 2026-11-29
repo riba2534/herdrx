@@ -27,3 +27,20 @@ func TestSSHDirectoriesPicksTheCommandForTheTransport(t *testing.T) {
 		t.Fatalf("unframed: %+v %v", result, err)
 	}
 }
+
+func TestSSHDirectoriesClassifiesExitStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		transport, status, reason string
+	}{
+		{"ssh", "127", dirlist.ReasonPythonUnavailable},
+		{"tailcat", "127", dirlist.ReasonReadFailed},
+		{"tailcat", "124", dirlist.ReasonTimeout},
+		{"ssh", "124", dirlist.ReasonReadFailed},
+		{"tailcat", "1", dirlist.ReasonReadFailed},
+	} {
+		result, err := launcherEndpoint(tc.transport, exited(t, tc.status)).Directories(context.Background(), dirlist.Request{})
+		if err != nil || !reflect.DeepEqual(result, dirlist.Unsupported(tc.reason)) {
+			t.Fatalf("%s exit %s: %+v %v", tc.transport, tc.status, result, err)
+		}
+	}
+}

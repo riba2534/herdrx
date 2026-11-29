@@ -47,6 +47,8 @@ func TestSSHFileClassifiesFailures(t *testing.T) {
 		{"old daemon refuses the name", "tailcat", refused(errors.New("ssh: command herdrx-file failed")), fileview.ReasonUnsupportedAgent},
 		{"ssh without python3", "ssh", exited(t, "127"), fileview.ReasonPythonUnavailable},
 		{"daemon exit 127 is not python", "tailcat", exited(t, "127"), fileview.ReasonReadFailed},
+		{"daemon gave up on the read", "tailcat", exited(t, "124"), fileview.ReasonTimeout},
+		{"ssh exit 124 is not the daemon", "ssh", exited(t, "124"), fileview.ReasonReadFailed},
 		{"ssh refused exec", "ssh", refused(errors.New("refused")), fileview.ReasonReadFailed},
 		{"other exit status", "ssh", exited(t, "1"), fileview.ReasonReadFailed},
 		{"not json", "ssh", replied(framed("not-json")), fileview.ReasonReadFailed},

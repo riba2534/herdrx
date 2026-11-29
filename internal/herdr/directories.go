@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/dirlist"
 )
 
@@ -95,8 +96,12 @@ func (e *SSHEndpoint) Directories(ctx context.Context, request dirlist.Request) 
 	case len(data) > dirlist.MaxResponse || readErr != nil:
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	case waitErr != nil:
-		if !tailcat && remoteExitStatus(waitErr) == 127 {
+		switch status := remoteExitStatus(waitErr); {
+		case !tailcat && status == 127:
 			return dirlist.Unsupported(dirlist.ReasonPythonUnavailable), nil
+		case tailcat && status == agent.ExitRemoteReadTimeout:
+			// The daemon gave up on a stuck read, or every read slot stayed busy.
+			return dirlist.Unsupported(dirlist.ReasonTimeout), nil
 		}
 		return dirlist.Unsupported(dirlist.ReasonReadFailed), nil
 	}

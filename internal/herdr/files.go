@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/riba2534/herdrx/internal/agent"
 	"github.com/riba2534/herdrx/internal/dirlist"
 	"github.com/riba2534/herdrx/internal/fileview"
 )
@@ -96,8 +97,12 @@ func (e *SSHEndpoint) File(ctx context.Context, request fileview.Request) (filev
 	case len(data) > fileview.MaxResponse || readErr != nil:
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	case waitErr != nil:
-		if !tailcat && remoteExitStatus(waitErr) == 127 {
+		switch status := remoteExitStatus(waitErr); {
+		case !tailcat && status == 127:
 			return fileview.Unsupported(fileview.ReasonPythonUnavailable), nil
+		case tailcat && status == agent.ExitRemoteReadTimeout:
+			// The daemon gave up on a stuck read, or every read slot stayed busy.
+			return fileview.Unsupported(fileview.ReasonTimeout), nil
 		}
 		return fileview.Unsupported(fileview.ReasonReadFailed), nil
 	}
