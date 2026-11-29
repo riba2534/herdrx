@@ -174,7 +174,7 @@ func (a *API) hibernatePane(ctx context.Context, host store.Host, paneID string)
 		return hibernateRefused(paneID, "", "no_session")
 	}
 	// 读会话记录可能要好几秒，不能占着锁。
-	if reply, refused := a.hibernationActivity(ctx, host.ID, endpoint, *pane, sessionID, time.Now()); refused {
+	if reply, refused := a.hibernationActivity(ctx, host.ID, endpoint, *pane, sessionID); refused {
 		return reply
 	}
 	ctx, cancel := context.WithTimeout(ctx, hibernationPaneBudget)
@@ -555,17 +555,8 @@ func paneGone(ctx context.Context, endpoint herdr.Endpoint, paneID string) bool 
 
 // settledShellPrompt 等 shell 画出提示符，返回那一行的哈希；等不到为空。Herdr 读屏不带光标，
 // 唤醒时靠最后一行和它相同确认 shell 输入行是空的。Claude 退出时留下的 `claude --resume <会话>` 不算。
+// 最后一行要连续 hibernationPromptSettle 不变才算画好。
 func settledShellPrompt(ctx context.Context, endpoint herdr.Endpoint, paneID, sessionID string) string {
-	return settledHash(ctx, endpoint, paneID, func(screen string) string {
-		if line := screenparse.LastLine(screen); !strings.Contains(line, sessionID) {
-			return line
-		}
-		return ""
-	})
-}
-
-// settledHash 等 pick 从画面取出的文字连续 hibernationPromptSettle 不变，返回它的哈希；取不到或等不到为空。
-func settledHash(ctx context.Context, endpoint herdr.Endpoint, paneID string, pick func(screen string) string) string {
 	var last string
 	var since time.Time
 	deadline := time.Now().Add(hibernationExitWait)
@@ -579,7 +570,10 @@ func settledHash(ctx context.Context, endpoint herdr.Endpoint, paneID string, pi
 		if err != nil {
 			continue
 		}
-		text := pick(screen)
+		text := screenparse.LastLine(screen)
+		if strings.Contains(text, sessionID) {
+			text = ""
+		}
 		if text == "" {
 			last = ""
 			continue

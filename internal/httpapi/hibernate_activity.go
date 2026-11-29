@@ -104,7 +104,8 @@ func (c *hibernationLogs) keep(key string, log *hibernationLog) {
 // hibernationActivity 在拿 pane 锁之前读会话记录：Claude 退出后会收不到其他会话的回信、或错过自己排的
 // 定时任务时不休眠，读不到记录时也不休眠（没有记录的会话 --resume 不回来）。refused 为 false 表示继续核对。
 // 读记录可能要好几秒，不能占着锁。
-func (a *API) hibernationActivity(ctx context.Context, hostID string, endpoint herdr.Endpoint, pane herdr.Pane, sessionID string, now time.Time) (reply hibernateReply, refused bool) {
+func (a *API) hibernationActivity(ctx context.Context, hostID string, endpoint herdr.Endpoint, pane herdr.Pane, sessionID string) (reply hibernateReply, refused bool) {
+	now := time.Now()
 	reader, ok := herdr.AsClaudeLogEndpoint(endpoint)
 	if !ok {
 		return hibernateRefused(pane.ID, sessionID, "log_unsupported"), true

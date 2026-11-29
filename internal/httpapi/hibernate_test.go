@@ -1029,7 +1029,7 @@ func TestDismissKeepsARowWhosePaneIsStillThere(t *testing.T) {
 	}
 }
 
-// The automatic hibernation is gone with its settings: the routes answer as any unknown path.
+// Hibernation has no settings or keep-awake routes: those paths answer as any unknown path.
 func TestTheHibernationSettingsRoutesAreGone(t *testing.T) {
 	f := newHibernateFixture(t, claudeScreen(t, "idle-accept-edits"))
 	for _, call := range []struct{ method, suffix string }{
