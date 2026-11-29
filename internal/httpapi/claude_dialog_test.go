@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,14 +89,6 @@ func TestDialogAnswerPressesTheRightKeysForClaudeDialogs(t *testing.T) {
 		{"plan-dialog", 3, `["3"]`},
 		{"trust", 2, `["Down","Enter"]`},
 		{"trust", 1, `["Enter"]`},
-		// 带预览的提问框里数字键只移动光标，一律从光标处用方向键移过去再回车；不编号的“Chat about
-		// this”在最后一项下面，光标在它上面时往上一格回到最后一项。
-		{"question-preview", 2, `["Down","Enter"]`},
-		{"question-preview", 4, `["Down","Down","Down","Enter"]`},
-		{"question-preview-chat", 1, `["Up","Up","Up","Enter"]`},
-		{"question-preview-chat", 4, `["Enter"]`},
-		{"question-preview-last", 4, `["Enter"]`},
-		{"question-preview-single", 5, `["Down","Down","Down","Down","Enter"]`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.screen+"/"+strconv.Itoa(tc.option), func(t *testing.T) {
@@ -104,6 +98,205 @@ func TestDialogAnswerPressesTheRightKeysForClaudeDialogs(t *testing.T) {
 				t.Fatalf("keys=%s want %s", got, tc.keys)
 			}
 		})
+	}
+}
+
+// previewTUI 按 Claude Code 2.1.311 带预览的提问框模拟按键，画面取自真实夹具（纯文本），只挪光标：
+// ↑/↓ 在选项和不编号的“Chat about this”之间移动（第 1 项上 ↑、Chat 上 ↓ 不动），数字键只移动光标，
+// 回车选中光标所在的一项，画面换成 after。光标在 Chat 上时最后一项的 ❯ 还留着；ghost 让光标停在
+// 最后一项时也画成这样，模拟单看画面分不清光标在哪的情形。
+type previewTUI struct {
+	lines  []string
+	rows   map[int]int // 选项编号 → 行号
+	chat   int         // “Chat about this”所在行
+	count  int         // 选项个数，Chat 是 count+1
+	cursor int
+	ghost  bool
+	chosen int
+	after  string
+}
+
+var (
+	previewRowPattern  = regexp.MustCompile(`^(?:❯ |  )(\d+)\.`)
+	previewChatPattern = regexp.MustCompile(`^(?:❯ |  )Chat about this$`)
+)
+
+func newPreviewTUI(t *testing.T, name string) *previewTUI {
+	t.Helper()
+	tui := &previewTUI{lines: strings.Split(screenparse.Plain(claudeScreen(t, name)), "\n"), rows: map[int]int{}, chat: -1, after: idleScreen}
+	// 选项在“Chat about this”上方那条横线和再往上一条横线之间。
+	rules := 0
+	for i := len(tui.lines) - 1; i >= 0 && rules < 2; i-- {
+		line := strings.TrimRight(tui.lines[i], " ")
+		switch {
+		case previewChatPattern.MatchString(line):
+			tui.chat = i
+		case tui.chat >= 0 && strings.HasPrefix(line, "────"):
+			rules++
+		case tui.chat >= 0 && rules == 1:
+			if match := previewRowPattern.FindStringSubmatch(line); match != nil {
+				index, _ := strconv.Atoi(match[1])
+				tui.rows[index] = i
+				tui.count = max(tui.count, index)
+				if strings.HasPrefix(line, "❯") && tui.cursor == 0 {
+					tui.cursor = index
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(tui.lines[tui.chat], "❯") {
+		tui.cursor = tui.count + 1
+	}
+	if tui.chat < 0 || tui.count < 2 || tui.cursor == 0 {
+		t.Fatalf("%s: chat=%d count=%d cursor=%d", name, tui.chat, tui.count, tui.cursor)
+	}
+	return tui
+}
+
+func (p *previewTUI) press(keys []string, _ string) string {
+	for _, key := range keys {
+		switch {
+		case p.chosen != 0:
+		case key == "Up" && p.cursor > 1:
+			p.cursor--
+		case key == "Down" && p.cursor <= p.count:
+			p.cursor++
+		case key == "Enter":
+			p.chosen = p.cursor
+		default:
+			if index, err := strconv.Atoi(key); err == nil && index >= 1 && index <= p.count {
+				p.cursor = index
+			}
+		}
+	}
+	return p.screen()
+}
+
+func (p *previewTUI) screen() string {
+	if p.chosen != 0 {
+		return p.after
+	}
+	onChat := p.cursor == p.count+1 || (p.ghost && p.cursor == p.count)
+	mark := func(line string, on bool) string {
+		rest := strings.TrimPrefix(strings.TrimPrefix(line, "❯ "), "  ")
+		if on {
+			return "❯ " + rest
+		}
+		return "  " + rest
+	}
+	lines := slices.Clone(p.lines)
+	for index, row := range p.rows {
+		lines[row] = mark(lines[row], index == p.cursor || (index == p.count && onChat))
+	}
+	lines[p.chat] = mark(lines[p.chat], onChat)
+	return strings.Join(lines, "\n")
+}
+
+func newPreviewFixture(t *testing.T, tui *previewTUI) *promptFixture {
+	t.Helper()
+	f := newPromptFixture(t, tui.screen())
+	f.endpoint.tui = tui.press
+	return f
+}
+
+// 带预览的提问框里数字键只移动光标：从光标处一格一格用方向键移过去，每格都读屏核对，到位后才回车。
+// 光标在 Chat 上时最后一项也带 ❯，分不清光标在哪：先往上移一格核对落在最后一项，再接着移。
+func TestPreviewAnswerMovesOneVerifiedStepAtATime(t *testing.T) {
+	cases := []struct {
+		screen string
+		option int
+		keys   string
+	}{
+		{"question-preview", 1, `["Enter"]`},
+		{"question-preview", 2, `["Down"],["Enter"]`},
+		{"question-preview", 4, `["Down"],["Down"],["Down"],["Enter"]`},
+		{"question-preview-chat", 1, `["Up"],["Up"],["Up"],["Enter"]`},
+		{"question-preview-chat", 3, `["Up"],["Enter"]`},
+		{"question-preview-chat", 4, `["Up"],["Down"],["Enter"]`},
+		{"question-preview-last", 4, `["Enter"]`},
+		{"question-preview-last", 1, `["Up"],["Up"],["Up"],["Enter"]`},
+		{"question-preview-single", 5, `["Down"],["Down"],["Down"],["Down"],["Enter"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.screen+"/"+strconv.Itoa(tc.option), func(t *testing.T) {
+			tui := newPreviewTUI(t, tc.screen)
+			f := newPreviewFixture(t, tui)
+			if result := f.answer(t, f.dialog(t)["fingerprint"], tc.option, 200); result["ok"] != true {
+				t.Fatalf("result=%v", result)
+			}
+			if got := strings.Join(keysSent(f), ","); got != tc.keys {
+				t.Fatalf("keys=%s want %s", got, tc.keys)
+			}
+			f.locked(func() {
+				if tui.chosen != tc.option {
+					t.Fatalf("chose %d, want %d", tui.chosen, tc.option)
+				}
+			})
+		})
+	}
+}
+
+// 画面上最后一项和 Chat 同时带 ❯、光标其实在最后一项：往上一格落到了倒数第二项，和预期不符，停下不回车。
+func TestPreviewAnswerStopsWhenTheCursorWasNotWhereItLooked(t *testing.T) {
+	for _, option := range []int{1, 3, 4} {
+		t.Run(strconv.Itoa(option), func(t *testing.T) {
+			tui := newPreviewTUI(t, "question-preview-chat")
+			tui.cursor, tui.ghost = tui.count, true
+			f := newPreviewFixture(t, tui)
+			result := f.answer(t, f.dialog(t)["fingerprint"], option, 409)
+			if result["code"] != "answer_partial" || !strings.Contains(result["error"].(string), "没有按回车") {
+				t.Fatalf("result=%v", result)
+			}
+			if got := strings.Join(keysSent(f), ","); got != `["Up"]` {
+				t.Fatalf("keys=%s", got)
+			}
+			f.locked(func() {
+				if tui.chosen != 0 {
+					t.Fatalf("chose %d", tui.chosen)
+				}
+			})
+		})
+	}
+}
+
+// 移到半路终端里有人也按了方向键、或者换了一题：这一格核对不上就停，剩下的不按，不回车。
+func TestPreviewAnswerStopsWhenTheScreenDisagrees(t *testing.T) {
+	t.Run("cursor", func(t *testing.T) {
+		tui := newPreviewTUI(t, "question-preview")
+		f := newPreviewFixture(t, tui)
+		f.endpoint.tui = func(keys []string, text string) string {
+			tui.press([]string{"Down"}, "")
+			return tui.press(keys, text)
+		}
+		if result := f.answer(t, f.dialog(t)["fingerprint"], 4, 409); result["code"] != "answer_partial" {
+			t.Fatalf("result=%v", result)
+		}
+		if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+			t.Fatalf("keys=%s", got)
+		}
+	})
+	t.Run("question", func(t *testing.T) {
+		f := newPreviewFixture(t, newPreviewTUI(t, "question-preview"))
+		other := newPreviewTUI(t, "question-preview-last")
+		f.endpoint.tui = func(keys []string, text string) string { return other.press(keys, text) }
+		if result := f.answer(t, f.dialog(t)["fingerprint"], 3, 409); result["code"] != "answer_partial" {
+			t.Fatalf("result=%v", result)
+		}
+		if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+			t.Fatalf("keys=%s", got)
+		}
+	})
+}
+
+// 移光标的按键报错：结果不确定，不重按，也不回车。
+func TestPreviewAnswerKeyFailureIsNotRetried(t *testing.T) {
+	f := newPreviewFixture(t, newPreviewTUI(t, "question-preview"))
+	f.endpoint.keysErr = errors.New("timeout")
+	if result := f.answer(t, f.dialog(t)["fingerprint"], 3, 502); result["code"] != "answer_unknown" {
+		t.Fatalf("result=%v", result)
+	}
+	if got := strings.Join(keysSent(f), ","); got != `["Down"]` {
+		t.Fatalf("keys=%s", got)
 	}
 }
 

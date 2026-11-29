@@ -25,6 +25,9 @@ type multiTUI struct {
 	cursor  int // 第几行，同 multiCursor
 	after   string
 	left    string // 怎么离开的：action 或 chat
+	// pages 大于 0 时标签行上有这么多道一字不差的题（带 ANSI 高亮第 page 道），动作行上回车翻到下一道，
+	// 最后一道才离开。
+	pages, page int
 }
 
 func newMultiTUI(action string, checked ...int) *multiTUI {
@@ -54,6 +57,8 @@ func (m *multiTUI) press(keys []string, text string) string {
 			m.cursor--
 		case key == "Down":
 			m.cursor = min(m.cursor+1, free+2)
+		case key == "Enter" && m.cursor == free+1 && m.page+1 < m.pages:
+			m.page, m.checked, m.free, m.cursor = m.page+1, map[int]bool{}, "", 1
 		case key == "Enter" && m.cursor == free+1:
 			m.left = "action"
 		case key == "Enter" && m.cursor == free+2:
@@ -89,7 +94,19 @@ func (m *multiTUI) screen() string {
 		}
 		return prefix + strconv.Itoa(index) + ". " + box + " " + label
 	}
-	rows := []string{promptRule, "←  ☐ 检查项  ✔ Submit  →", "", "这次要跑哪些检查？", ""}
+	tabs := "←  ☐ 检查项  ✔ Submit  →"
+	if m.pages > 0 {
+		tabs = "← "
+		for page := range m.pages {
+			if page == m.page {
+				tabs += "\x1b[48;2;177;185;249m ☐ 检查项 \x1b[0m"
+			} else {
+				tabs += " ☐ 检查项 "
+			}
+		}
+		tabs += " ✔ Submit  →"
+	}
+	rows := []string{promptRule, tabs, "", "这次要跑哪些检查？", ""}
 	for i, label := range m.labels {
 		rows = append(rows, row(i+1, label), "         "+label+" 的说明")
 	}
@@ -160,6 +177,25 @@ func TestMultiAnswerTogglesWithDigitsAndAdvances(t *testing.T) {
 	}
 }
 
+// 相邻两题一字不差：按「Next」后标签行的高亮挪到下一题，指纹跟着变，算翻过去了。
+func TestMultiAnswerAdvancesToAnIdenticalNextPage(t *testing.T) {
+	tui := newMultiTUI("Next")
+	tui.pages = 2
+	f := newMultiFixture(t, tui)
+	first := f.dialog(t)["fingerprint"]
+	if result := f.multi(t, f.multiBody(t, []int{1}, "", "advance"), 200); result["ok"] != true {
+		t.Fatalf("result=%v", result)
+	}
+	f.locked(func() {
+		if tui.page != 1 || tui.left != "" || tui.checked[1] {
+			t.Fatalf("tui=%+v", tui)
+		}
+	})
+	if second := f.dialog(t)["fingerprint"]; second == first {
+		t.Fatalf("both pages have fingerprint %v", first)
+	}
+}
+
 // 光标在自由项或动作行上时数字不切换勾选：先 ↑ 到最后一个真实选项。
 func TestMultiAnswerMovesOffTheFreeOptionFirst(t *testing.T) {
 	for cursor, keys := range map[int]string{
@@ -207,6 +243,29 @@ func TestMultiAnswerTypesIntoTheEmptyFreeOption(t *testing.T) {
 	if strings.Contains(string(entries[0].Details), "smoke") {
 		t.Fatalf("the audit must not keep the text: %s", entries[0].Details)
 	}
+}
+
+// 自由项里打的字一行放不下（按画面宽度估算，中文字算两列）：一个键都不按，说明最多能打多少；
+// 正好放得下的照常打。
+func TestMultiAnswerRefusesFreeTextWiderThanTheLine(t *testing.T) {
+	tui := newMultiTUI("Submit")
+	f := newMultiFixture(t, tui)
+	for _, text := range []string{strings.Repeat("a", 30), strings.Repeat("冒", 15)} {
+		result := f.multi(t, f.multiBody(t, []int{1, 5}, text, "advance"), 400)
+		if result["code"] != "free_text_too_long" || !strings.Contains(result["error"].(string), "最多约 29 个英文字符") {
+			t.Fatalf("%s: result=%v", text, result)
+		}
+	}
+	if len(keysSent(f)) != 0 || len(f.endpoint.callsOf("pane.send_input")) != 0 {
+		t.Fatalf("keys=%q", keysSent(f))
+	}
+	fits := strings.Repeat("冒", 14) + "a"
+	f.multi(t, f.multiBody(t, []int{1, 5}, fits, "advance"), 200)
+	f.locked(func() {
+		if tui.free != fits || tui.left != "action" {
+			t.Fatalf("tui=%+v", tui)
+		}
+	})
 }
 
 // 终端里已经填了字：只能用编号勾或不勾，不能改字。

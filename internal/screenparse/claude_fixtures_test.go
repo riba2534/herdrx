@@ -105,10 +105,14 @@ func TestParseDialogClaudeFixtures(t *testing.T) {
 			if !reflect.DeepEqual(dialog.Options, tc.options) {
 				t.Fatalf("options=%+v", dialog.Options)
 			}
-			// 提问框夹具的末两项都是自由填写项和“Chat about this”；打过字的自由填写项照样认。
+			// 提问框夹具的末两项都是自由填写项和“Chat about this”。打过字的自由填写项标签换成了打的字，
+			// 和没有说明的真实选项分不开，不给编号（光标在它上面时照样放行发送）。
 			free, chat := 0, 0
 			if tc.kind == KindQuestion {
-				free, chat = len(tc.options)-1, len(tc.options)
+				chat = len(tc.options)
+				if freeTextPattern.MatchString(tc.options[chat-2].Label) {
+					free = chat - 1
+				}
 			}
 			if dialog.FreeIndex != free || dialog.ChatIndex != chat {
 				t.Fatalf("free index=%d chat index=%d", dialog.FreeIndex, dialog.ChatIndex)
@@ -217,6 +221,16 @@ func TestClaudePreviewQuestion(t *testing.T) {
 	// 光标移动换掉了预览框的内容，指纹不变。
 	if first, chat := ParseDialog(fixture(t, "question-preview-first")), ParseDialog(fixture(t, "question-preview-chat")); first == nil || chat == nil || first.Fingerprint != chat.Fingerprint {
 		t.Fatal("moving the cursor changed the fingerprint")
+	}
+	// 最后一项和 Chat 同时带 ❯：按光标在 Chat 上算，但标出分不清；只有 Chat 带 ❯ 时是确定的。
+	for name, unsure := range map[string]bool{"question-preview-chat": true, "question-preview-first": false, "question-preview-last": false} {
+		if dialog := ParseDialog(fixture(t, name)); dialog == nil || dialog.CursorUnsure != unsure {
+			t.Fatalf("%s: %+v", name, dialog)
+		}
+	}
+	lone := strings.Replace(Plain(fixture(t, "question-preview-chat")), "❯ 3. 三栏", "  3. 三栏", 1)
+	if dialog := ParseDialog(lone); dialog == nil || dialog.CursorUnsure || dialog.Selected() != 3 {
+		t.Fatalf("only Chat marked: %+v", dialog)
 	}
 	// 按 n 写备注时方向键不移动光标、数字会打进备注：不出卡片，发送照样拦。
 	notes := fixture(t, "question-preview-notes")
@@ -429,8 +443,9 @@ func TestClaudeMultiSelectQuestion(t *testing.T) {
 			if !LooksLikeDialog(text) || HasDraft(text) || HasInputBox(text) {
 				t.Fatal("the send guard disagrees with the parser")
 			}
+			// 纯文本认不出高亮的是第几题，指纹里少这一项（见 TestMultiSelectFingerprintFollowsTheHighlightedTab）。
 			plain := ParseDialog(Plain(text))
-			if plain == nil || plain.Fingerprint != dialog.Fingerprint || !slices.Equal(plain.Checked, dialog.Checked) || plain.FreeInput != dialog.FreeInput || *plain.Action != *dialog.Action || plain.Header != "" {
+			if plain == nil || plain.Fingerprint == dialog.Fingerprint || !slices.Equal(plain.Checked, dialog.Checked) || plain.FreeInput != dialog.FreeInput || *plain.Action != *dialog.Action || plain.Header != "" {
 				t.Fatalf("plain text parsed differently: %+v", plain)
 			}
 			fingerprints[tc.name] = dialog.Fingerprint
@@ -468,6 +483,33 @@ func TestClaudeMultiSelectQuestion(t *testing.T) {
 	}
 }
 
+// 相邻两题题目和选项一字不差时，标签行里高亮的是第几题让指纹不同：翻到下一题要认得出来。
+func TestMultiSelectFingerprintFollowsTheHighlightedTab(t *testing.T) {
+	const highlight, reset = "\x1b[38;2;0;0;0m\x1b[48;2;177;185;249m", "\x1b[0m"
+	lines := strings.Split(fixture(t, "question-multiselect-second"), "\n")
+	tabs := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "✔ Submit  →") })
+	if tabs < 0 {
+		t.Fatal("tab line not on the screen")
+	}
+	page := func(line string) *Dialog {
+		edited := slices.Clone(lines)
+		edited[tabs] = line
+		return ParseDialog(strings.Join(edited, "\n"))
+	}
+	first := page("← " + highlight + " ☐ 平台 " + reset + " ☐ 平台  ✔ Submit  →")
+	second := page("←  ☒ 平台 " + highlight + " ☐ 平台 " + reset + " ✔ Submit  →")
+	if first == nil || second == nil || first.Action == nil || second.Action == nil || first.Header != "平台" || second.Header != "平台" {
+		t.Fatalf("first=%+v second=%+v", first, second)
+	}
+	if !reflect.DeepEqual(first.Lines, []string{"←  ☐ 平台  ☐ 平台  ✔ Submit  →"}) || first.Title != second.Title || first.Fingerprint == second.Fingerprint {
+		t.Fatalf("pages share a fingerprint: first=%+v second=%+v", first, second)
+	}
+	// 同一页里移动光标、勾选不换指纹。
+	if again := page("← " + highlight + " ☐ 平台 " + reset + " ☒ 平台  ✔ Submit  →"); again == nil || again.Fingerprint != first.Fingerprint {
+		t.Fatalf("again=%+v", again)
+	}
+}
+
 // 布局对不上的多选页不当成 Claude 多选题：自由项带说明、光标不止一处。
 func TestClaudeMultiSelectQuestionNeedsTheLayout(t *testing.T) {
 	text := Plain(fixture(t, "question-multiselect-on-submit"))
@@ -481,6 +523,40 @@ func TestClaudeMultiSelectQuestionNeedsTheLayout(t *testing.T) {
 		if dialog := ParseDialog(strings.Replace(text, edit[0], edit[1], 1)); dialog != nil && dialog.Action != nil {
 			t.Fatalf("%s: dialog=%+v", name, dialog)
 		}
+	}
+}
+
+// 自由项的占位文字和单选题一样按 freeTextPattern 认：带句号、省略号或写成“Other”都算没打字。
+func TestClaudeMultiSelectPlaceholderVariants(t *testing.T) {
+	text := Plain(fixture(t, "question-multiselect-free-cursor"))
+	if !strings.Contains(text, "❯ 5. [ ] Type something\n") {
+		t.Fatal("placeholder not on the screen")
+	}
+	for _, label := range []string{"Type something.", "Type something…", "type something else", "Other"} {
+		dialog := ParseDialog(strings.Replace(text, "❯ 5. [ ] Type something\n", "❯ 5. [✔] "+label+"\n", 1))
+		if dialog == nil || dialog.Action == nil || dialog.FreeInput != "" || slices.Contains(dialog.Checked, 5) {
+			t.Fatalf("%s: %+v", label, dialog)
+		}
+	}
+	if dialog := ParseDialog(strings.Replace(text, "❯ 5. [ ] Type something\n", "❯ 5. [✔] Other projects\n", 1)); dialog == nil || dialog.FreeInput != "Other projects" || !slices.Contains(dialog.Checked, 5) {
+		t.Fatalf("typed text: %+v", dialog)
+	}
+}
+
+// 自由项里还能打多少列：画面宽度减去编号和勾选框，再留一列光标、一列余量；中文字和 emoji 占两列。
+func TestClaudeMultiSelectFreeTextRoom(t *testing.T) {
+	for _, name := range []string{"question-multiselect", "question-multiselect-free-cursor", "question-multiselect-typed"} {
+		dialog := ParseDialog(fixture(t, name))
+		if dialog == nil || dialog.FreeTextRoom() != 119-len("  5. [ ] ")-2 {
+			t.Fatalf("%s: room=%d", name, dialog.FreeTextRoom())
+		}
+	}
+	dialog := ParseDialog(fixture(t, "question-multiselect"))
+	if !dialog.FreeTextFits(strings.Repeat("a", 108)) || dialog.FreeTextFits(strings.Repeat("a", 109)) || !dialog.FreeTextFits(strings.Repeat("冒", 54)) || dialog.FreeTextFits(strings.Repeat("冒", 54)+"a") {
+		t.Fatal("the room is counted in cells")
+	}
+	if single := ParseDialog(fixture(t, "question-multi")); single == nil || single.FreeTextRoom() != 0 {
+		t.Fatalf("a single-select question has no multi-select free item: %+v", single)
 	}
 }
 

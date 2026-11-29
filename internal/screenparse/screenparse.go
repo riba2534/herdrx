@@ -58,12 +58,18 @@ type Dialog struct {
 	Checked   []int   `json:"checked,omitempty"`
 	FreeInput string  `json:"free_text,omitempty"`
 	Action    *Action `json:"action,omitempty"`
+	// freeColumn 是多选题自由项的字从第几列开始（编号、勾选框之后），width 是画面宽度；见 FreeTextRoom。
+	freeColumn, width int
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
 	// 标签的那一项），键入的文字进入对话框自己的输入框。
 	FreeText bool `json:"-"`
 	// Preview：带预览的提问框，数字键只移动光标，回车才选中。
 	Preview bool `json:"-"`
-	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。
+	// CursorUnsure：带预览的提问框里最后一项和“Chat about this”同时带 ❯（光标移到 Chat 上时最后一项的
+	// ❯ 还留着）。Selected 按光标在 Chat 上算，但单看这一屏分不清，作答前要先移一格核对。
+	CursorUnsure bool `json:"-"`
+	// 提问框里自由填写项和“Chat about this”的编号，与光标位置无关；没有时为 0。单选题的自由填写项要求
+	// 标签还是“Type something.”之类的占位文字，打了字、标签被换掉后为 0。
 	FreeIndex int `json:"free_index,omitempty"`
 	ChatIndex int `json:"chat_index,omitempty"`
 }
@@ -82,6 +88,21 @@ func (d *Dialog) Selected() int {
 		}
 	}
 	return -1
+}
+
+// FreeTextRoom 是 Claude 多选题的自由项里还能打多少列字（中日韩全角字、emoji 占两列）：打的字原地
+// 替换占位文字，放不下时 Ink 把它折到下一行，自由项下面多出一行像是说明，读屏就认不出这一页了。
+// 末尾留一列给输入光标，再留一列余量。不是 Claude 多选题时为 0。
+func (d *Dialog) FreeTextRoom() int {
+	if d.freeColumn == 0 {
+		return 0
+	}
+	return max(0, d.width-d.freeColumn-2)
+}
+
+// FreeTextFits：text 打进自由项后还在一行里。
+func (d *Dialog) FreeTextFits(text string) bool {
+	return cells(text) <= d.FreeTextRoom()
 }
 
 // Find 按 Index 找选项位置，没有时为 -1。
@@ -226,7 +247,11 @@ func ParseDialog(ansi string) *Dialog {
 			dialog.pinPlan(region)
 		}
 		if dialog != nil && dialog.Kind == KindQuestion {
-			dialog.Header = lines.questionHeader(len(region), dialog.Lines)
+			var tab int
+			dialog.Header, tab = lines.questionHeader(len(region), dialog.Lines)
+			if dialog.Action != nil && tab >= 0 {
+				dialog.pinTab(tab)
+			}
 		}
 		return dialog
 	}
@@ -280,30 +305,50 @@ func screenLines(ansi string) screenView {
 // tabLine：提问框顶上的标签行，多题时是 `←  ☒ 测试框架  ☐ 类型注解  ✔ Submit  →`，单题时只有 `☐ 输出格式`。
 var tabLine = regexp.MustCompile(`^(?:←\s*)?[☐☒✔]\s`)
 
-// questionHeader 取标签行里带背景色的那一项作为这一题的 header：从选项区往上找第一行属于说明
-// 的标签行。高亮的是“✔ Submit”、或画面没有颜色（纯文本）时为空。
-func (lines screenView) questionHeader(end int, context []string) string {
+// questionHeader 取标签行里带背景色的那一项作为这一题的 header，tab 是这一项在标签行里排第几（从 0 起）：
+// 从选项区往上找第一行属于说明的标签行。高亮的是“✔ Submit”、或画面没有颜色（纯文本）时 header 为空；
+// 认不出高亮时 tab 为 -1。
+func (lines screenView) questionHeader(end int, context []string) (header string, tab int) {
 	for i := end - 1; i >= 0; i-- {
 		text := strings.TrimSpace(lines.plain[i])
 		if !tabLine.MatchString(text) || !slices.Contains(context, text) {
 			continue
 		}
 		runs, _ := styleRuns(lines.raw[i], sgrState{})
-		var highlighted strings.Builder
+		var before, highlighted strings.Builder
 		for _, run := range runs {
 			if run.background {
 				highlighted.WriteString(run.text)
-			} else if highlighted.Len() > 0 {
+				continue
+			}
+			if highlighted.Len() > 0 {
 				break
 			}
+			before.WriteString(run.text)
 		}
-		header := strings.TrimSpace(highlighted.String())
+		header = strings.TrimSpace(highlighted.String())
+		if header == "" {
+			return "", -1
+		}
+		for _, r := range before.String() {
+			if strings.ContainsRune("☐☒✔", r) {
+				tab++
+			}
+		}
 		if !strings.HasPrefix(header, "☐") && !strings.HasPrefix(header, "☒") {
-			return ""
+			return "", tab
 		}
-		return strings.TrimSpace(strings.TrimLeft(header, "☐☒"))
+		return strings.TrimSpace(strings.TrimLeft(header, "☐☒")), tab
 	}
-	return ""
+	return "", -1
+}
+
+// pinTab 让多选题的指纹也覆盖标签行里高亮的是第几题：相邻两题的题目和选项可能一字不差，翻页前后
+// 指纹不变，作答就会以为没翻过去。只有带 ANSI 的画面认得出高亮。
+func (d *Dialog) pinTab(tab int) {
+	hash := sha256.New()
+	hash.Write([]byte(d.Fingerprint + "\x00t" + strconv.Itoa(tab)))
+	d.Fingerprint = hex.EncodeToString(hash.Sum(nil))[:16]
 }
 
 // wholeLineDim：一行里所有可见字符都是 dim（Claude 底部状态行的画法）。
@@ -504,27 +549,35 @@ func parseNumbered(lines []string, requireEdge bool) *Dialog {
 // optionDetails 检查 option 下方这些行都属于它，并取出说明。属于它的是说明行（缩进比编号所在列
 // 更深）或折行的续行（缩进可以与编号列对齐，但上一行几乎占满画面宽度）；缩进不够又不像折行时
 // 无法确定，返回 false。选项文字的续行不算说明，说明的续行接回同一行，多行说明用换行连接。
-// 说明是单独一段文字，从第一行起就另起一行：按词折行只在说明内部的行之间判断。
+// 说明是单独一段文字，从第一行起就另起一行：按词折行只在说明内部的行之间判断，而且 Ink 折出来的
+// 续行和上一行对齐在同一列，缩进不同或不够深的行都不是它的续行。
 func optionDetails(option string, lines []string, numberColumn, width int) (string, bool) {
 	var parts []string
 	previous := option
 	for _, line := range lines {
 		filled := fillsWidth(previous, width)
 		text := strings.TrimSpace(line)
-		word := len(parts) > 0 && wordWrapped(previous, text, width)
+		deeper := indent(line) > numberColumn
+		word := len(parts) > 0 && deeper && indent(line) == indent(previous) && wordWrapped(previous, text, width)
 		previous = line
 		switch {
-		case !filled && !word && len(line)-len(strings.TrimLeft(line, " ")) <= numberColumn:
+		case !filled && !deeper:
 			return "", false
-		case !filled && !word:
-			parts = append(parts, text)
 		case filled && len(parts) > 0:
 			parts[len(parts)-1] = joinWrapped(parts[len(parts)-1], text)
+		case filled:
 		case word:
 			parts[len(parts)-1] += " " + text
+		default:
+			parts = append(parts, text)
 		}
 	}
 	return strings.Join(parts, "\n"), true
+}
+
+// indent 是一行开头的空格数。
+func indent(line string) int {
+	return len(line) - len(strings.TrimLeft(line, " "))
 }
 
 // fillsWidth：一行几乎占满画面宽度（以最宽的一行为准，按列计），下一行是它的折行续行。
@@ -563,9 +616,6 @@ var (
 	// 多选题自由项下方的动作行，缩进与选项标签对齐；光标在它上面时是 `❯    Submit`。
 	multiAction = regexp.MustCompile(`^\s*(❯)?\s*(Submit|Next)$`)
 )
-
-// 多选题自由项的占位文字；打了字时标签原地换成打的字。用户正好打了这几个字时当成没打。
-const multiFreePlaceholder = "Type something"
 
 // parseMultiQuestion 认 Claude 的多选题（Claude Code 2.1.311、2.1.331 实测）：选项区从底部往上依次是
 // 编号的“Chat about this”、一条分隔线、不编号的“Submit”/“Next”，再往上是从 1 起连续、带勾选框的
@@ -622,8 +672,10 @@ func parseMultiQuestion(lines []string) *Dialog {
 	if free.description != "" || cursors != 1 {
 		return nil
 	}
+	// 自由项的标签是占位文字（和单选题一样按 freeTextPattern 认，各版本的写法不完全一样）；打了字时
+	// 标签原地换成打的字。用户正好打了这几个字时当成没打。
 	input := free.label
-	if input == multiFreePlaceholder {
+	if freeTextPattern.MatchString(input) {
 		input = ""
 	}
 	free.checked = free.checked && input != ""
@@ -632,13 +684,14 @@ func parseMultiQuestion(lines []string) *Dialog {
 	dialog := build(lines, rows, true, false)
 	dialog.Kind, dialog.Multiple, dialog.FreeIndex, dialog.ChatIndex = KindQuestion, true, freeIndex, chatIndex
 	dialog.FreeInput, dialog.Action = input, &Action{Label: action[2], Selected: action[1] != ""}
+	dialog.freeColumn, dialog.width = cells(strings.TrimSuffix(lines[free.line], free.label)), width
 	for _, row := range rows {
 		if row.checked {
 			dialog.Checked = append(dialog.Checked, row.index)
 		}
 	}
 	// 指纹不含勾选、自由项里的字和光标：终端里勾一下不换掉卡片，由作答前的状态核对挡住。标签行里
-	// 这一题答过后 ☐ 变成 ☒，统一成一个符号。
+	// 这一题答过后 ☐ 变成 ☒，统一成一个符号；高亮的是第几题由 ParseDialog 补进指纹（见 pinTab）。
 	unify := strings.NewReplacer("☒", "☐")
 	hash := sha256.New()
 	hash.Write([]byte(unify.Replace(dialog.Title)))
@@ -815,7 +868,7 @@ func parsePreview(raw []string) (dialog *Dialog, preview bool) {
 	}
 	rows = append(rows, optionRow{line: chat, index: len(rows) + 1, label: "Chat about this", selected: chatSelected})
 	dialog = build(lines, rows, true, false)
-	dialog.Preview = true
+	dialog.Preview, dialog.CursorUnsure = true, chatSelected && selected == 1
 	return dialog, true
 }
 
@@ -868,7 +921,7 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 	}
 
 	// 终端折行的长句接回一行：上一行几乎占满画面宽度（以最宽的一行为准，按列计），或者下一行的
-	// 第一个词接在上一行后面放不下时，下一行是它的续行。
+	// 第一个词接在上一行后面放不下、两行缩进又相同时（Ink 折出来的续行和上一行对齐），下一行是它的续行。
 	width := 0
 	for _, line := range lines {
 		width = max(width, cells(line))
@@ -883,7 +936,7 @@ func build(lines []string, rows []optionRow, numbered, requireEdge bool) *Dialog
 			continue
 		case previous != "" && fillsWidth(previous, width):
 			context[len(context)-1] = joinWrapped(context[len(context)-1], text)
-		case previous != "" && wordWrapped(previous, text, width):
+		case previous != "" && indent(line) == indent(previous) && wordWrapped(previous, text, width):
 			context[len(context)-1] += " " + text
 		default:
 			context = append(context, text)
@@ -955,7 +1008,9 @@ func (d *Dialog) classify(plan bool) *Dialog {
 			break
 		}
 		d.FreeText = !d.Multiple && (freeLabel || (cursor == last-1 && d.Options[cursor].Description == ""))
-		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) || (!d.Multiple && free.Description == "") {
+		// 编号只认标签还是占位文字的那一项：没有说明的真实选项（或会话记录对不上时打过字的那一项）
+		// 标成自由项，卡片就会把选它当成填字。打过字的自由项由前端按会话记录认。
+		if free := d.Options[last-1]; freeTextPattern.MatchString(free.Label) {
 			d.FreeIndex = free.Index
 		}
 	case d.Numbered && last == 1 && d.Options[0].Label == "Submit answers" && d.Options[1].Label == "Cancel" && (d.Title == reviewHeading || slices.Contains(d.Lines, reviewHeading)):

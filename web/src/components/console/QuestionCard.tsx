@@ -54,6 +54,9 @@ export function QuestionCard({ dialog, questions, session, collapsed, onCollapse
         <MessageCircle size={14} aria-hidden="true"/>{questionOptionLabels.chat}<KeyBadge index={chat.index}/>
       </button>}
       <CardStatus session={session}/>
+      {session.stuck && !session.busy && openTerminal && <div className="console-card-note">
+        <button type="button" className="console-button" onClick={openTerminal.onOpen}><SquareTerminal size={14} aria-hidden="true"/>{openTerminal.label}</button>
+      </div>}
     </>}
   >
     {view.lines.length > 0 && <div className="console-card-lines">{view.lines.map((line, index) => <p key={index}>{line}</p>)}</div>}

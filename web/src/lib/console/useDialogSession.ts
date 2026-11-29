@@ -188,6 +188,8 @@ export function useDialogSession({ hostID, paneID, enabled }: { hostID: string; 
       setPhase(IDLE)
       const code = error instanceof APIError ? error.code : ''
       setNotice(answerErrors[code] || (error instanceof APIError ? error.message : '没有收到服务端的回应，请查看终端后再决定'))
+      // 带预览的提问框逐格移光标，停在半路时光标已经不在原处：和结果不确定一样，要到终端里看。
+      setStuck(!(error instanceof APIError) || code === 'answer_partial' || code === 'answer_unknown')
       if (code === 'dialog_changed' || code === 'dialog_gone') refresh()
     }
   }, [confirm, hostID, paneID, refresh, setPhase])

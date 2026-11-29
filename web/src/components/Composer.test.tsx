@@ -521,7 +521,7 @@ describe('Composer chat variant', () => {
   it('sends now with Ctrl/Cmd+Enter in a Claude session and hands an empty box to the queue', async () => {
     const prompt = mockPrompt()
     const onSendQueued = vi.fn()
-    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={onSendQueued}/>)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={onSendQueued} working/>)
     const box = screen.getByRole('textbox', { name: '对话输入内容' })
     // 空着或只有空白：交给排队条，也不让浏览器插入换行。
     expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
@@ -544,6 +544,23 @@ describe('Composer chat variant', () => {
     expect(onSendQueued).toHaveBeenCalledTimes(2)
   })
 
+  it('sends with Ctrl/Cmd+Enter as a plain send while Claude is idle, and now once it works', async () => {
+    const prompt = mockPrompt()
+    const view = render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}}/>)
+    const box = screen.getByRole('textbox', { name: '对话输入内容' })
+    fireEvent.change(box, { target: { value: '空闲时发' } })
+    expect(fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })).toBe(false)
+    await waitFor(() => expect(box).toHaveValue(''))
+    fireEvent.change(box, { target: { value: '还是空闲' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(box).toHaveValue(''))
+    view.rerender(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}} working/>)
+    fireEvent.change(box, { target: { value: '工作中发' } })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(prompt).toHaveBeenCalledTimes(3))
+    expect(sent(prompt).map((call) => [call.text, call.now])).toEqual([['空闲时发', undefined], ['还是空闲', undefined], ['工作中发', true]])
+  })
+
   it('hands nothing to the queue while the host is disconnected', () => {
     const prompt = mockPrompt()
     const onSendQueued = vi.fn()
@@ -559,7 +576,7 @@ describe('Composer chat variant', () => {
   it('keeps sending now after confirming on top of a draft typed at the computer', async () => {
     const prompt = mockPrompt()
     prompt.mockImplementationOnce(() => Promise.reject(new APIError(409, 'pane_draft', '电脑上的输入框里有未发送的内容')))
-    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}}/>)
+    render(<Composer hostID="host" paneID="p1" {...props} variant="chat" onSendQueued={() => {}} working/>)
     const box = screen.getByRole('textbox', { name: '对话输入内容' })
     fireEvent.change(box, { target: { value: '接着说' } })
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })

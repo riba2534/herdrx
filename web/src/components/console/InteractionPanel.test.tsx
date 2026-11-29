@@ -21,6 +21,8 @@ const options = (labels: string[], selected = 0) => labels.map((label, index) =>
 const q1: PaneDialog = { fingerprint: 'fp-q1', kind: 'question', title: '测试框架用 pytest 还是 unittest？', lines: ['←  ☐ 测试框架  ☐ 类型注解  ✔ Submit  →'], options: options(['pytest', 'unittest', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }
 const q1Free: PaneDialog = { ...q1, fingerprint: 'fp-q1-free', options: options(['pytest', 'unittest', 'Type something.', 'Chat about this'], 2) }
 const q2: PaneDialog = { fingerprint: 'fp-q2', kind: 'question', title: '要不要加类型注解？', lines: [], options: options(['要', '不要', 'Type something.', 'Chat about this']), free_index: 3, chat_index: 4 }
+// 与服务端读 question-multi-submit-v331-unanswered 夹具得到的一样。
+const reviewUnanswered: PaneDialog = { fingerprint: 'fp-review-unanswered', kind: 'review', title: 'Review your answers', lines: ['←  ☐ 颜色  ☒ 尺寸  ✔ Submit  →', '⚠ Some questions are unanswered', '● 选哪个尺寸？', '→ L'], options: options(['Submit answers', 'Cancel']) }
 const review: PaneDialog = { fingerprint: 'fp-review', kind: 'review', title: 'Ready to submit your answers?', lines: ['Review your answers', '● 测试框架用 pytest 还是 unittest？', '→ pytest', '● 要不要加类型注解？', '→ 要'], options: options(['Submit answers', 'Cancel']) }
 const planDialog: PaneDialog = { fingerprint: 'fp-plan', kind: 'plan', title: 'Would you like to proceed?', lines: [], options: options(['Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session', 'Yes, manually approve edits', 'Tell Claude what to change']) }
 const trust: PaneDialog = { fingerprint: 'fp-trust', kind: 'trust', title: 'Accessing workspace:', lines: ['/tmp/project', 'Quick safety check'], options: options(['No, exit', 'Yes, I trust this folder']) }
@@ -221,6 +223,22 @@ describe('InteractionPanel', () => {
     expect(answer).toHaveBeenCalledTimes(1)
   })
 
+  it('points to the terminal when the keys stopped halfway, without answering again', async () => {
+    shown = q1
+    const onOpen = vi.fn()
+    mount({ records: ask(), openTerminal: { label: '打开终端', onOpen } })
+    await settle()
+    expect(screen.queryByRole('button', { name: '打开终端' })).toBeNull()
+    answer.mockRejectedValueOnce(new APIError(409, 'answer_partial', '移动光标后终端画面和预期不一致，没有按回车，这一题还没有选。请打开终端查看光标位置后再选'))
+    fireEvent.click(screen.getByRole('button', { name: /^unittest/ }))
+    await settle()
+    expect(screen.getByRole('status')).toHaveTextContent('没有按回车')
+    fireEvent.click(screen.getByRole('button', { name: '打开终端' }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    await settle(RECEIPT_TIMEOUT_MS)
+    expect(answer).toHaveBeenCalledTimes(1)
+  })
+
   it('does not count a read that started before the key press, and rereads right after it', async () => {
     shown = q1
     mount({ records: ask() })
@@ -336,6 +354,23 @@ describe('InteractionPanel', () => {
     expect(answer).toHaveBeenCalledWith('host', 'p1', 'fp-review', 1)
     fireEvent.click(screen.getByRole('button', { name: /取消/ }))
     expect(answer).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns on the review page when some questions are unanswered', async () => {
+    shown = reviewUnanswered
+    mount({ records: ask() })
+    await settle()
+    const card = screen.getByRole('group', { name: '确认你的回答' })
+    expect(card).toHaveTextContent('还有题没答，仍要提交吗？')
+    expect(screen.getByRole('alert')).toHaveTextContent('还有 1 题没有回答：颜色')
+    expect(screen.getByText('⚠ Some questions are unanswered')).toBeInTheDocument()
+    expect(screen.getByText('选哪个尺寸？')).toBeInTheDocument()
+    expect(screen.getByText('L')).toBeInTheDocument()
+    // 都答过时没有提示。
+    shown = review
+    await settle(INTERACTION_POLL_MS)
+    expect(card).toHaveTextContent('提交这些回答吗？')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('falls back to the generic dialog card for other dialogs', async () => {

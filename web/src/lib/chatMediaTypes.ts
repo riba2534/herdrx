@@ -241,4 +241,6 @@ export type ChatMediaComposerProps = {
   skills?: SkillTarget
   /** 原样交给 Composer：Claude 会话里输入框空着按 Ctrl/Cmd+Enter 时调用，把已排队的消息立即发出去。 */
   onSendQueued?: () => void
+  /** 原样交给 Composer：Claude 正在工作，只有这时 Ctrl/Cmd+Enter 才立即发送。 */
+  working?: boolean
 }

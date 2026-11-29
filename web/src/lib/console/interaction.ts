@@ -122,13 +122,18 @@ export function optionRole(dialog: PaneDialog, index: number): OptionRole {
 }
 
 /**
- * 题目的选项：标签、编号、角色取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目
- * 选项逐一相同，补上对话记录里的说明。
+ * 题目的选项：标签、编号取自屏幕。`question` 只在 matchQuestion 对上时传入，此时前几项与题目选项逐一
+ * 相同，一律是普通选项，补上对话记录里的说明；紧随其后、不是 `Chat about this` 的一项是自由填写
+ * （电脑上打过字时标签原地变成那段文字，服务端不给它编号）。对不上时自由填写项和 `Chat about this`
+ * 按服务端读屏认出的编号。
  */
 export function questionOptions(dialog: PaneDialog, question?: AskQuestion): OptionView[] {
   return dialog.options.map((option, position) => {
-    const description = question?.options[position]?.description || option.description
-    return { index: option.index, label: option.label, ...(description ? { description } : {}), role: optionRole(dialog, option.index) }
+    const known = question?.options[position]
+    let role: OptionRole = 'answer'
+    if (!known) role = question && position === question.options.length && option.index !== dialog.chat_index ? 'free' : optionRole(dialog, option.index)
+    const description = known?.description || option.description
+    return { index: option.index, label: option.label, ...(description ? { description } : {}), role }
   })
 }
 
@@ -160,6 +165,37 @@ export function reviewAnswers(dialog: PaneDialog) {
     else if (value.startsWith('→') && pairs.length) pairs[pairs.length - 1].answer = value.replace(/^→\s*/, '')
   }
   return pairs
+}
+
+// 确认页的固定文案：标题（2.1.331 之前末尾还有一句问句）和有题没答时的提示。
+const REVIEW_CHROME = /^(?:review your answers|ready to submit your answers\?)$/i
+const UNANSWERED = /\bsome questions are unanswered\b/i
+
+export type ReviewNotes = {
+  /** 问答对以外的行，按屏幕原文，含 `⚠ Some questions are unanswered` 这类提示。 */
+  notes: string[]
+  /** 页签行里还没答的题（`☐ 颜色` 里的「颜色」）。 */
+  missing: string[]
+  /** 有题没答：Claude 给了提示，或页签行里还有没打勾的题。 */
+  unanswered: boolean
+}
+
+/** 多题确认页上问答对之外的内容：屏幕上的提示行，以及页签行里哪几题还没答。 */
+export function reviewNotes(dialog: PaneDialog): ReviewNotes {
+  const notes: string[] = []
+  const missing: string[] = []
+  for (const line of [dialog.title || '', ...dialog.lines]) {
+    const value = line.trim()
+    if (!value || REVIEW_CHROME.test(value) || /^[●•→]/.test(value)) continue
+    if (TAB_LINE.test(value)) {
+      for (const tab of value.replace(/^←\s*/, '').replace(/\s*→$/, '').split(/\s{2,}/)) {
+        if (tab.startsWith('☐')) missing.push(tab.slice(1).trim())
+      }
+      continue
+    }
+    notes.push(value)
+  }
+  return { notes, missing, unanswered: missing.length > 0 || notes.some((note) => UNANSWERED.test(note)) }
 }
 
 export function findOption(dialog: PaneDialog, pattern: RegExp): PaneDialogOption | undefined {
