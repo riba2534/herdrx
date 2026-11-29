@@ -432,6 +432,35 @@ describe('Web UI mode', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
   })
 
+  it('keeps a terminal made with Ctrl+B C in Shell out of the in-place terminals of Web UI', async () => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    call.mockImplementation(async (method: string) => method === 'tab.create' ? { tab: { tab_id: 't2', workspace_id: 'w1', label: '2', number: 2, pane_count: 1, agent_status: 'unknown', focused: false }, root_pane: pane('p3', 't2') } : {})
+    render(<WorkbenchPage hostID="host"/>)
+    await screen.findByTestId('terminal-pane-p1')
+    fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true })
+    fireEvent.keyDown(document.body, { key: 'c' })
+    await waitFor(() => expect(call).toHaveBeenCalledWith('tab.create', { workspace_id: 'w1', focus: false }))
+    publish({ ...snapshot, tabs: [...snapshot.tabs, { tab_id: 't2', workspace_id: 'w1', label: '2', number: 2, pane_count: 1, agent_status: 'unknown', focused: false }], panes: [...snapshot.panes, pane('p3', 't2', { cwd: '/srv/app' })], layouts: [...snapshot.layouts, layout('t2', ['p3'])] })
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p3')).toHaveAttribute('data-active', 'true'))
+    expect(sessionStorage.getItem('herdrx.ui-terminal-panes.host')).toBeNull()
+    // 回到 Web UI：同一个 pane 显示它的画面，不自动打开原地终端。
+    fireEvent.click(within(screen.getByRole('banner', { name: '主机导航' })).getByRole('radio', { name: /Web UI 模式/ }))
+    expect(await screen.findByRole('region', { name: '画面视图' })).toHaveTextContent('p3')
+    expect(screen.queryByTestId('terminal-pane-p3')).not.toBeInTheDocument()
+  })
+
+  it('shows the pane a terminal=1 link names in its terminal view in Shell, without an in-place terminal for Web UI', async () => {
+    localStorage.setItem(WORKBENCH_MODE_STORAGE_KEY, 'shell')
+    resetWorkbenchModeForTest()
+    writePaneViewMode('host', 'p1', 'chat')
+    window.history.replaceState(null, '', '/h/host?pane=p1&terminal=1')
+    render(<WorkbenchPage hostID="host"/>)
+    await waitFor(() => expect(screen.getByTestId('terminal-pane-p1')).toHaveAttribute('data-view-mode', 'terminal'))
+    expect(window.location.search).toBe('')
+    expect(sessionStorage.getItem('herdrx.ui-terminal-panes.host')).toBeNull()
+  })
+
   it('offers a new terminal and the terminal display settings from the phone session menu', async () => {
     phone()
     window.history.replaceState(null, '', '/h/host')

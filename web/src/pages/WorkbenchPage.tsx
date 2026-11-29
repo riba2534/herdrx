@@ -91,6 +91,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
   // 保留当前选中的 pane，不调用任何 Herdr 接口。
   const [mode, setMode] = useWorkbenchMode()
   const uiMode = mode === 'ui'
+  // 回调和接口返回后读当前模式，不用发起时闭包里的旧值。
+  const uiModeRef = useRef(uiMode)
+  uiModeRef.current = uiMode
   const [newSessionOpen, setNewSessionOpen] = useState(false)
   // 新建页面默认放进的工作区；空串是新建工作区。
   const [newSessionWorkspace, setNewSessionWorkspace] = useState('')
@@ -589,7 +592,9 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     setWorkspaceID(target.workspaceID)
     setTabID(target.tabID)
     setPaneID(target.paneID)
-    if (terminal) openInPlaceTerminal(target.paneID)
+    // terminal=1：Web UI 原地打开终端；Shell 里把这个 pane 切到终端视图。
+    if (terminal && uiModeRef.current) openInPlaceTerminal(target.paneID)
+    else if (terminal && paneModeFor(target.paneID) !== 'terminal') setPaneMode(target.paneID, 'terminal')
   }, () => setNotice({ tone: 'warn', text: '该 Agent 所在的 pane 已关闭' }))
   // 任务列表的「新建」带 ?new=1 进来：打开新建页面后去掉参数，刷新不会再打开。新建页面属于 Web UI 模式。
   useEffect(() => {
@@ -759,8 +764,10 @@ export function WorkbenchPage({ hostID }: { hostID: string }) {
     }
   }
 
+  // 原地终端属于 Web UI：Shell 里新建的 pane 本来就在分屏里显示终端，不记进列表，切回 Web UI 也不会自动打开。
+  // 新建要等接口返回，按那时的模式判断。
   const openInPlaceTerminal = (targetPaneID?: string) => {
-    if (!targetPaneID) return
+    if (!targetPaneID || !uiModeRef.current) return
     setNewSessionOpen(false)
     setUiTerminalOpen(targetPaneID, true)
   }
