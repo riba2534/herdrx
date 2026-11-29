@@ -375,9 +375,10 @@ try {
             assert.equal(g.terminals.length, 1)
             assert.equal(g.titlebars.length, 0, 'desktop terminal reserves a titlebar row')
             const [pane] = g.panes, [header] = g.header
-            assert.ok(pane.y - header.bottom >= 0 && pane.y - header.bottom <= 1.5, `terminal starts ${pane.y - header.bottom}px below the session header`)
+            // Firefox 的布局坐标有十万分之一像素级的浮点误差，下限放宽 0.01px。
+            assert.ok(pane.y - header.bottom >= -0.01 && pane.y - header.bottom <= 1.5, `terminal starts ${pane.y - header.bottom}px below the session header`)
             const floor = g.dock[0]?.y ?? g.main.bottom
-            assert.ok(floor - pane.bottom >= 0 && floor - pane.bottom <= 1.5, `terminal stops ${floor - pane.bottom}px above the main area bottom`)
+            assert.ok(floor - pane.bottom >= -0.01 && floor - pane.bottom <= 1.5, `terminal stops ${floor - pane.bottom}px above the main area bottom`)
             assert.ok(Math.abs(g.terminals[0].y - g.bodies[0].y) <= 1, 'terminal has a gap inside its body')
             assert.ok(g.terminals[0].height >= pane.height - 2, 'desktop pane reserves unexpected vertical space')
             await assertOverlayStable(f.page, f.page.locator('.session-header').getByRole('button', { name: '终端工具', exact: true }))

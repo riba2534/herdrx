@@ -209,7 +209,7 @@ try {
         assert.deepEqual(f.prompts[0], { pane: 'p1', text: '/review-notes draft.md', submit: true })
         await expect(box).toHaveValue('')
 
-        // 弹层开着时 Esc 只收起它；再按一次才是中断，证明这里的判定不是空的。
+        // 弹层开着时 Esc 只收起它；输入框还有草稿时再按也不中断，清空后再按才是中断，证明这里的判定不是空的。
         await box.pressSequentially('/')
         await expect(listbox(chat)).toBeVisible()
         await box.press('Escape')
@@ -219,9 +219,18 @@ try {
         await f.page.waitForTimeout(300)
         assert.equal(f.dialogs + interrupts(f), 0, '收起补全的 Esc 被当成了中断')
         await box.press('Escape')
+        await f.page.waitForTimeout(300)
+        assert.equal(interrupts(f), 0, '输入框有草稿时 Esc 被当成了中断')
+        await box.press('Backspace')
+        await expect(box).toHaveValue('')
+        await box.press('Escape')
         await expect.poll(() => interrupts(f)).toBe(1)
 
         // 收起后接着输入会重新打开，Tab 同样填入。
+        await box.pressSequentially('/')
+        await expect(listbox(chat)).toBeVisible()
+        await box.press('Escape')
+        await expect(listbox(chat)).toHaveCount(0)
         await box.pressSequentially('c')
         await expect.poll(() => optionNames(chat)).toEqual(['/code-review'])
         await box.press('Tab')

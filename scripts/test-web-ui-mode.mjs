@@ -890,11 +890,11 @@ async function phone(browser, name) {
     await card.getByRole('button', { name: '打开终端' }).click()
     await expect(page.locator('.console-terminal .xterm-rows')).toContainText('Shell terminal')
   })
-  // 旧受控端列不出启动器：退回可编辑的 claude，并提示升级受控端。
+  // 旧受控端列不出启动器：退回可编辑的 claude，并提示在远程主机执行 herdrx update 升级。
   await withFixture(browser, options, { launchers: { supported: false, reason: 'unsupported_agent', launchers: [] }, path: `/h/${HOST}?new=1` }, async ({ page, sessions }) => {
     const page2 = composer(page)
     await expect(page2.getByRole('textbox', { name: '启动器' })).toHaveValue('claude')
-    await expect(page2.getByText(/升级受控端/)).toBeVisible()
+    await expect(page2.getByText(/在远程主机执行 herdrx update 升级/)).toBeVisible()
     await expectFits(page, `${name} phone fallback new session`)
     await screenshot(page, `${name}-phone-390-new-session-fallback`)
     await page2.getByRole('button', { name: '新建会话', exact: true }).click()
