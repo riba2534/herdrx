@@ -4,11 +4,14 @@
 // session or Agent session log.
 //
 // The copy is a read-only stand-in for the first transcript screen: it is written to
-// IndexedDB from the live transcript, shown on the next visit until the first read
-// settles, never turns a pending question into an answerable card, belongs to one login
-// session, and is cleared on sign-out. While the host is disconnected the conversation stays
-// readable under the reconnect banner; the header and composer stay locked through reconnect
-// attempts until the host is ready again.
+// IndexedDB from the live transcript with only the user and assistant text (tool calls keep
+// their name, nothing else), shown on the next visit until the first read settles, never
+// turns a pending question into an answerable card, belongs to one login session, and is
+// cleared on sign-out even when no chat view was opened since the page loaded. Copies saved
+// in the first format, which kept tool input and output, are wiped when the store is
+// upgraded. While the host is disconnected the conversation stays readable under the
+// reconnect banner; the header and composer stay locked through reconnect attempts until
+// the host is ready again.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, mkdir } from 'node:fs/promises'
@@ -22,8 +25,24 @@ const host = { id: 'chat-test', name: '离线副本测试', transport: 'ssh' }
 const SESSION = 'aaaa1111-2222-4333-8444-555555555555'
 const OTHER_SESSION = 'cccc3333-4444-4555-8666-777777777777'
 const text = (id, role, body) => ({ id, role, at: '2026-11-24T05:00:00.000Z', blocks: [{ type: 'text', text: body }] })
+// 最后一轮里 Claude 跑了命令、写了文件：思考、工具输入和工具结果都带着这个「机密」，副本里一样都不能有。
+const SECRET = 'sk-offline-copy-secret'
+const TOOLS = [
+  { id: 'tools', role: 'assistant', at: '2026-11-24T05:00:00.000Z', blocks: [
+    { type: 'thinking', text: `先看 .env：${SECRET}` },
+    { type: 'text', text: '我先看看配置。' },
+    { type: 'tool-call', call_id: 'toolu_b1', name: 'Bash', input: { command: `cat .env # ${SECRET}`, description: '查看环境变量' } },
+    { type: 'tool-call', call_id: 'toolu_w1', name: 'Write', input: { file_path: '/workspace/example/.env', content: `TOKEN=${SECRET}` } },
+  ] },
+  { id: 'tool-results', role: 'tool', at: '2026-11-24T05:00:00.000Z', blocks: [
+    { type: 'tool-result', call_id: 'toolu_b1', output: `TOKEN=${SECRET}`, is_error: false },
+    { type: 'tool-result', call_id: 'toolu_w1', output: 'File created', is_error: false },
+  ] },
+]
 // 足够长，对话区能滚动；最后一条是还没回答的提问。
-const HISTORY = Array.from({ length: 30 }, (_, i) => text(`h${i}`, i % 2 ? 'assistant' : 'user', `历史第 ${i} 条，`.repeat(8)))
+const TEXT = Array.from({ length: 30 }, (_, i) => text(`h${i}`, i % 2 ? 'assistant' : 'user', `历史第 ${i} 条，`.repeat(8)))
+const HISTORY = [...TEXT.slice(0, -1), ...TOOLS, TEXT.at(-1)]
+const leaks = (value) => [SECRET, 'toolu_', 'File created', '环境变量', 'thinking'].filter((needle) => JSON.stringify(value).includes(needle))
 const QUESTION = { question: '要怎么处理？', header: '处理', multiSelect: false, options: [{ label: '甲', description: '' }, { label: '乙', description: '' }] }
 const ASK = { id: 'ask', role: 'assistant', at: '2026-11-24T05:00:02.000Z', blocks: [{ type: 'tool-call', call_id: 'toolu_q1', name: 'AskUserQuestion', input: { questions: [QUESTION] } }] }
 const FRESH = text('fresh', 'assistant', '刚读到的新回答')
@@ -57,6 +76,8 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const path = url.pathname
   if (path.startsWith('/api/')) requests.push({ method: req.method, path })
+  // 同源的空白页：在应用打开库之前先放进旧版本的副本。
+  if (path === '/blank.html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>blank</title>'); return }
   if (/^\/api\/hosts\/chat-test\/panes\/p1\/transcript$/.test(path)) {
     if (transcriptMode === 'drop') { req.socket.destroy(); return }
     if (transcriptMode === 'hang') { held.push(() => sendJSON(res, 200, transcriptPage(url))); return }
@@ -95,7 +116,7 @@ function release() {
   for (const respond of held.splice(0)) respond()
 }
 
-async function fixture(browser, options, { noIndexedDB = false } = {}) {
+async function fixture(browser, options, { noIndexedDB = false, before } = {}) {
   login = 'chat-session'; signedIn = true; liveSession = SESSION; fresh = false
   setTranscript('ok')
   requests.length = 0
@@ -126,6 +147,7 @@ async function fixture(browser, options, { noIndexedDB = false } = {}) {
       else if (message.t === 'call' || message.t === 'screen.watch') socket.send(JSON.stringify({ t: 'result', id: message.id, result: {} }))
     })
   })
+  if (before) await before(page)
   await page.goto(`${base}/h/chat-test?pane=p1`)
   // disconnect 断开工作台连接并拒绝重连；hold 之后接通但停在连接中，release 才补发 snapshot。
   const disconnect = () => { ws.down = true; for (const socket of sockets.splice(0)) socket.close() }
@@ -205,7 +227,7 @@ const launchArgs = ['--disable-gpu', '--disable-software-rasterizer', '--rendere
 const engines = process.env.HERDRX_TEST_ENGINES?.split(',') || ['chromium']
 try {
   for (const name of engines) {
-    const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: true, args: launchArgs })
+    const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: true, args: name === 'chromium' ? launchArgs : [] })
     try {
       for (const [label, options] of [['desktop', desktop], ['phone', phoneFor(name)]]) {
         // 写入、刷新后先显示副本、读失败、换了会话。
@@ -226,8 +248,13 @@ try {
           const [{ key, value }] = await storedCopies(page)
           assert.equal(key, `chat-session/chat-test/${SESSION}`)
           assert.deepEqual(Object.keys(value).sort(), ['agent', 'cwd', 'host', 'login', 'paneID', 'records', 'savedAt', 'schema', 'sessionID'])
-          assert.deepEqual({ ...value, savedAt: 'x', records: value.records.length }, { schema: 1, login: 'chat-session', host: 'chat-test', sessionID: SESSION, paneID: 'p1', agent: 'claude', cwd: '/workspace/example', savedAt: 'x', records: HISTORY.length + 1 })
+          assert.deepEqual({ ...value, savedAt: 'x', records: value.records.length }, { schema: 2, login: 'chat-session', host: 'chat-test', sessionID: SESSION, paneID: 'p1', agent: 'claude', cwd: '/workspace/example', savedAt: 'x', records: HISTORY.length - 1 })
           assert.ok(!JSON.stringify(value).includes('candidate-'), `${name}: the copy kept a candidate id`)
+          // 只存文本：工具结果、提问整条不存，工具调用只剩名字，思考、命令、文件内容和输出都不在。
+          assert.deepEqual(value.records.map((record) => record.id), HISTORY.filter((record) => record.role !== 'tool').map((record) => record.id))
+          const tools = value.records.find((record) => record.id === 'tools')
+          assert.deepEqual(JSON.parse(JSON.stringify(tools.blocks)), [{ type: 'text', text: '我先看看配置。' }, { type: 'tool-call', call_id: '', name: 'Bash' }, { type: 'tool-call', call_id: '', name: 'Write' }])
+          assert.deepEqual(leaks(value), [], `${name}: the copy kept tool input or output`)
 
           // 刷新，首屏一直不回：先显示副本，待答提问不出卡片、不读屏。
           setTranscript('hang')
@@ -237,6 +264,13 @@ try {
           await expect(chat.getByText('历史第 29 条').first()).toBeVisible()
           await expect(chat.getByText('正在读取会话记录')).toHaveCount(0)
           await expect.poll(() => held.length).toBeGreaterThan(0)
+          // 工作组照样收起、计数，展开每一行也看不到命令、文件内容和输出。
+          const work = chat.getByRole('region', { name: '工作过程' })
+          await work.getByRole('button', { name: /^已工作.*运行 1 条命令和创建 1 个文件/ }).click()
+          for (const row of await work.getByRole('button', { name: /（未完成）$/ }).all()) await row.click()
+          await expect(work.getByText('运行命令')).toBeVisible()
+          await expect(work.getByText('我先看看配置。')).toBeVisible()
+          assert.deepEqual(leaks(await chat.innerText()), [], `${name} ${label}: the offline copy shows tool content`)
           assert.ok(await noOverflow(page), `${name} ${label}: the offline copy overflows horizontally`)
           await screenshot(page, `${name}-${label}-copy`)
           await page.waitForTimeout(1000)
@@ -356,6 +390,53 @@ try {
           assert.deepEqual(errors, [])
         })
       }
+
+      // 刷新到主机页、不进对话直接退出登录：这次页面没读写过副本，库照样清空。
+      await withFixture(browser, desktop, {}, async ({ page, errors, warnings }) => {
+        await expect(page.getByRole('group', { name: /^Claude 在/ })).toBeVisible()
+        await hideAndShow(page)
+        await expect.poll(async () => (await storedCopies(page)).length).toBe(1)
+        await page.goto(`${base}/`)
+        const signOut = page.getByRole('button', { name: '退出', exact: true })
+        await expect(signOut).toBeVisible()
+        assert.equal(await page.getByRole('region', { name: '对话视图' }).count(), 0, `${name}: the host page opened a chat view`)
+        assert.equal((await storedCopies(page)).length, 1, `${name}: the copy was dropped before sign-out`)
+        await signOut.click()
+        await page.getByRole('alertdialog', { name: '退出登录' }).getByRole('button', { name: '退出登录' }).click()
+        await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible()
+        await expect.poll(async () => (await storedCopies(page)).length).toBe(0)
+        assert.deepEqual(copyWarnings(warnings), [])
+        assert.deepEqual(errors, [])
+      })
+
+      // 旧版本存下的副本（格式 1，原样带着工具输入和输出）：升级时整库清掉，没打开过的 pane 的也不留。
+      await withFixture(browser, desktop, { before: async (page) => {
+        setTranscript('hang')
+        await page.goto(`${base}/blank.html`)
+        const old = (paneID, sessionID) => ({ key: `chat-session/chat-test/${sessionID}`, value: { schema: 1, login: 'chat-session', host: 'chat-test', sessionID, paneID, agent: 'claude', cwd: '/workspace/example', savedAt: new Date().toISOString(), records: [...HISTORY, ASK] } })
+        await page.evaluate((entries) => new Promise((resolve, reject) => {
+          const open = indexedDB.open('herdrx-chat-copy', 1)
+          open.onupgradeneeded = () => {
+            const store = open.result.createObjectStore('copies')
+            store.createIndex('pane', ['login', 'host', 'paneID'])
+            store.createIndex('savedAt', 'savedAt')
+            for (const { key, value } of entries) store.put(value, key)
+          }
+          open.onsuccess = () => { open.result.close(); resolve() }
+          open.onerror = () => reject(open.error)
+        }), [old('p1', SESSION), old('p9', OTHER_SESSION)])
+        assert.equal((await storedCopies(page)).length, 2)
+      } }, async ({ page, errors, warnings }) => {
+        const chat = page.getByRole('region', { name: '对话视图' })
+        await expect(chat.getByText('正在读取会话记录')).toBeVisible()
+        await expect.poll(async () => (await page.evaluate(() => indexedDB.databases())).find((db) => db.name === 'herdrx-chat-copy')?.version).toBe(2)
+        assert.deepEqual(await storedCopies(page), [], `${name}: copies in the first format survived the upgrade`)
+        await expect(chat.getByRole('note').filter({ hasText: '离线副本' })).toHaveCount(0)
+        release()
+        await expect(chat.getByText('历史第 29 条').first()).toBeVisible()
+        assert.deepEqual(copyWarnings(warnings), [])
+        assert.deepEqual(errors, [])
+      })
 
       // 换了登录会话：看不到也不留着上一个登录的副本。
       await withFixture(browser, desktop, {}, async ({ page, errors }) => {
