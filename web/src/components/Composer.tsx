@@ -87,7 +87,9 @@ function InputModeMenu({ directInput, onDirectInput, onLocalInput }: {
       {directInput ? <SquareTerminal size={18} aria-hidden="true"/> : <Keyboard size={18} aria-hidden="true"/>}
       <ChevronUp size={10} aria-hidden="true"/>
     </button>
-    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown}>
+    {/* 按下菜单项时不挪焦点：WebKit 点按钮不给按钮焦点，焦点从菜单项掉到 body 会触发上面的 onBlur，
+        菜单在 click 之前就关掉了。外部点击照旧由 pointerdown 监听关闭。 */}
+    {open && <div id={menuID} ref={menuRef} className="composer-mode-menu" role="menu" aria-label="输入方式" data-ui-overlay="composer-mode" onKeyDown={menuKeyDown} onMouseDown={(event) => event.preventDefault()}>
       <button type="button" role="menuitemradio" aria-checked={!directInput} onClick={() => { setOpen(false); onLocalInput() }}>
         <Keyboard size={18} aria-hidden="true"/><span>本地输入<small>编辑后整段发送</small></span>
       </button>

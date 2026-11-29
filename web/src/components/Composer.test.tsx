@@ -92,6 +92,19 @@ describe('Composer', () => {
     expect(prompt).not.toHaveBeenCalled()
   })
 
+  it('picks a menu item on WebKit, where pressing a button does not focus it', () => {
+    const onDirectInput = vi.fn()
+    render(<Composer hostID="host" paneID="p1" {...props} compact onDirectInput={onDirectInput}/>)
+    fireEvent.click(screen.getByRole('button', { name: '输入方式：本地输入' }))
+    expect(screen.getByRole('menuitemradio', { name: /^本地输入/ })).toHaveFocus()
+    const direct = screen.getByRole('menuitemradio', { name: /^直接输入终端/ })
+    // WebKit：没被拦下的 mousedown 让当前焦点掉到 body，被按下的按钮也拿不到焦点。
+    if (fireEvent.mouseDown(direct)) act(() => (document.activeElement as HTMLElement).blur())
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.click(direct)
+    expect(onDirectInput).toHaveBeenCalledOnce()
+  })
+
   it('dismisses the compact mode menu with Escape, outside taps, and focus leaving the menu', () => {
     render(<Composer hostID="host" paneID="p1" {...props} compact/>)
     const trigger = screen.getByRole('button', { name: '输入方式：本地输入' })
