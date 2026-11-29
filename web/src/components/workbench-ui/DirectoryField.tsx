@@ -48,6 +48,7 @@ function completionQuery(value: string) {
 
 const UNSUPPORTED: Record<string, string> = {
   unsupported_agent: '这台主机的受控端版本较旧，列不出目录；在远程主机执行 herdrx update 升级后即可浏览。',
+  revoked: '这台主机的受控端已不再接受当前连接（授权被撤销、已重新配对或配对未完成），请到主机页重新接入。',
   python_unavailable: '远程主机上没有 python3，列不出目录。',
   timeout: '列目录超时，请稍后重试。',
   read_failed: '列目录失败，请稍后重试。',

@@ -252,7 +252,7 @@ export type LaunchersResult = {
   /** false when this host cannot list launchers (an older Tailcat CLI, no zsh, a timeout). */
   supported: boolean
   /** Machine-readable reason when supported is false or the list is partial. */
-  reason?: 'unsupported_agent' | 'shell_unavailable' | 'timeout' | 'read_failed'
+  reason?: 'unsupported_agent' | 'revoked' | 'shell_unavailable' | 'timeout' | 'read_failed'
 }
 
 // POST /api/hosts/{id}/sessions: open a workspace (or a tab in an existing one)
@@ -267,7 +267,7 @@ export type DirectoryEntry = { name: string; /** A symlink to a directory. */ li
 export type DirectoryListing = {
   /** false when this host cannot list directories (an older Tailcat CLI, no python3, a timeout). */
   supported: boolean
-  reason?: 'unsupported_agent' | 'python_unavailable' | 'timeout' | 'read_failed'
+  reason?: 'unsupported_agent' | 'revoked' | 'python_unavailable' | 'timeout' | 'read_failed'
   /** The listed directory with symlinks resolved; empty when error is set. */
   path: string
   /** The remote home directory, for expanding ~. */
@@ -282,7 +282,7 @@ export type DirectoryListing = {
 export type FileContent = {
   /** false when this host cannot read files (an older Tailcat CLI, no python3, a timeout). */
   supported: boolean
-  reason?: 'unsupported_agent' | 'python_unavailable' | 'timeout' | 'read_failed'
+  reason?: 'unsupported_agent' | 'revoked' | 'python_unavailable' | 'timeout' | 'read_failed'
   /** The file with symlinks resolved; empty when error is set. */
   path: string
   size: number
@@ -298,7 +298,7 @@ export type HostAgentsResult = {
   agents: HostAgent[]
   /** false when this host cannot check (an older Tailcat CLI, no shell, a timeout). */
   supported: boolean
-  reason?: 'unsupported_agent' | 'shell_unavailable' | 'timeout' | 'read_failed'
+  reason?: 'unsupported_agent' | 'revoked' | 'shell_unavailable' | 'timeout' | 'read_failed'
 }
 export type StartSessionInput = {
   /** Client-generated id; repeating it within 10 minutes returns the first result. */
