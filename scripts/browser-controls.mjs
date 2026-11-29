@@ -57,8 +57,3 @@ export function enterShellMode(context) {
 export function terminalURL(base, hostID, paneID) {
   return `${base}/h/${encodeURIComponent(hostID)}?pane=${encodeURIComponent(paneID)}&terminal=1`
 }
-
-// 手机没有侧栏：按地址切到别的会话或主机，走同页前进后退的路径，页面不重新加载。
-export function navigateInApp(page, path) {
-  return page.evaluate((url) => { history.pushState(null, '', url); dispatchEvent(new PopStateEvent('popstate')) }, path)
-}
