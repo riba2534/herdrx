@@ -14,7 +14,7 @@ import { InteractionPanel } from './InteractionPanel'
  * 只重渲染这一小块，不带着整条对话流和输入框一起重渲染。只对 Claude pane 读屏。
  * 没有展开的卡片时标上 `data-dock`：空闲的模式胶囊停到下面输入区的工具行里，不单独占一行。
  */
-export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, hibernation, hibernationMode, onActiveChange, openTerminal, sendQueuedRef }: {
+export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, client, records, hibernation, hibernationMode, onActiveChange, openTerminal, sendQueuedRef, selected = true }: {
   hostID: string
   pane: Pane
   client: WorkbenchClient
@@ -26,6 +26,8 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
   openTerminal: OpenTerminal
   /** 状态栏在有排队、没被锁住时填入立即发送，输入框空着按 Ctrl/Cmd+Enter 时调用。 */
   sendQueuedRef: RefObject<(() => void) | null>
+  /** 这个 pane 是否选中：Shell 分屏时只有选中的 pane 接 Esc 和卡片的数字键。Web UI 里始终选中。 */
+  selected?: boolean
 }) {
   const live = useConsoleLive({ hostID, paneID: pane.pane_id, client, enabled: pane.agent === 'claude' })
   const controls = useConsoleControls({ client, hostID, paneID: pane.pane_id, mode: live.mode })
@@ -39,7 +41,7 @@ export const ConsoleControls = memo(function ConsoleControls({ hostID, pane, cli
   }, [onActiveChange])
   const locked = hibernation ? '已休眠，唤醒后才能切换模式' : dialog ? '终端正弹着对话框，先处理它再切换模式、中断或立即发送' : undefined
   return <div className="chat-console-controls" data-dock={!expanded || undefined}>
-    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode} onSendNow={controls.sendNow} sendQueuedRef={sendQueuedRef}/>
-    <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} openTerminal={openTerminal}/>
+    <ConsoleStatusBar live={status} working={pane.agent_status === 'working'} locked={locked} onInterrupt={controls.interrupt} onCycleMode={controls.cycleMode} onSendNow={controls.sendNow} sendQueuedRef={sendQueuedRef} selected={selected}/>
+    <InteractionPanel hostID={hostID} pane={pane} records={records} live={live} onActiveChange={report} onDialogChange={setDialog} openTerminal={openTerminal} selected={selected}/>
   </div>
 })

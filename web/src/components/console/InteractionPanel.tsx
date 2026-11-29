@@ -12,6 +12,7 @@ import { InteractionCardShell } from './InteractionCardShell'
 import { MultiQuestionCard } from './MultiQuestionCard'
 import { PlanCard } from './PlanCard'
 import { MultiSelectNotice, QuestionCard } from './QuestionCard'
+import { ShortcutScope } from './shortcuts'
 import './console.css'
 import './InteractionPanel.css'
 
@@ -28,6 +29,8 @@ export type InteractionPanelProps = {
   openTerminal?: OpenTerminal
   /** 有卡片（展开或收起）或读屏认出对话框时为 true：这时不能往终端按 Esc、Shift+Tab。 */
   onDialogChange?: (present: boolean) => void
+  /** 这个 pane 是否选中：Shell 分屏时只有选中 pane 的卡片接数字键。不传时算选中。 */
+  selected?: boolean
 }
 
 /** 连续这么多次读不到对话框、pane 又不是 blocked，就收起卡片、停止读屏（Claude 被杀等拿不到结果的情况）。 */
@@ -49,7 +52,7 @@ export function InteractionPanel(props: InteractionPanelProps) {
   return <InteractionPanelBody key={`${props.hostID}\n${props.pane.pane_id}`} {...props}/>
 }
 
-function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, openTerminal, onDialogChange }: InteractionPanelProps) {
+function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, openTerminal, onDialogChange, selected = true }: InteractionPanelProps) {
   const paneID = pane.pane_id
   const pending = useMemo(() => findPendingInteraction(records), [records])
   const blocked = pane.agent_status === 'blocked'
@@ -161,6 +164,6 @@ function InteractionPanelBody({ hostID, pane, records, live, onActiveChange, ope
 
   if (!card && !orphan) return null
   return <div className="console-interaction">
-    {card || <p className="console-interaction-notice" role="status">{orphan}</p>}
+    <ShortcutScope.Provider value={selected}>{card || <p className="console-interaction-notice" role="status">{orphan}</p>}</ShortcutScope.Provider>
   </div>
 }
