@@ -64,11 +64,14 @@ type startSessionInput struct {
 	} `json:"target"`
 	Label             string `json:"label"`
 	BypassPermissions bool   `json:"bypass_permissions"` // 只对 Claude：追加 --dangerously-skip-permissions
+	// 只对 Claude，免授权时忽略：追加 --allow-dangerously-skip-permissions，免授权进 Shift+Tab
+	// 循环但不开启。不勾（alias 里也没带）时循环里没有免授权，对话视图和终端都切不过去。
+	AllowBypassLater bool `json:"allow_bypass_later"`
 }
 
 // fingerprint 是请求里决定「建什么、启动什么」的部分。字段都不含控制字符，NUL 分隔没有歧义。
 func (input startSessionInput) fingerprint() string {
-	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent, strconv.FormatBool(input.BypassPermissions)}, "\x00")
+	return strings.Join([]string{input.CWD, input.Launcher, input.Target.Kind, input.Target.WorkspaceID, input.Label, input.Agent, strconv.FormatBool(input.BypassPermissions), strconv.FormatBool(input.AllowBypassLater)}, "\x00")
 }
 
 // sessionAgentName 是 Agent 在提示里的名字；不能新建的返回空。
@@ -190,6 +193,8 @@ func validateStartSession(input startSessionInput) *sessionReply {
 		return sessionError(http.StatusBadRequest, "invalid_agent", "不支持新建这种 Agent，请刷新页面后重新选择")
 	case input.BypassPermissions && !input.claude():
 		return sessionError(http.StatusBadRequest, "invalid_bypass", "只有 Claude 会话能以免授权模式启动，请关闭免授权后重试")
+	case input.AllowBypassLater && !input.claude():
+		return sessionError(http.StatusBadRequest, "invalid_bypass", "只有 Claude 会话能允许之后切到免授权，请取消「之后允许切到免授权」后重试")
 	case utf8.RuneCountInString(input.Label) > sessionLabelMaxRune || hasControl(input.Label):
 		return sessionError(http.StatusBadRequest, "invalid_label", "名称不能超过 64 个字符，也不能包含换行或控制字符")
 	}
@@ -331,9 +336,10 @@ func (a *API) runSessionStart(ctx context.Context, request *http.Request, host s
 	line := input.Launcher
 	if input.claude() {
 		result.SessionID = uuid.NewV4().String()
-		if input.BypassPermissions {
+		switch {
+		case input.BypassPermissions:
 			line += " --dangerously-skip-permissions"
-		} else {
+		case input.AllowBypassLater:
 			line += " --allow-dangerously-skip-permissions" // 免授权进 Shift+Tab 循环但不开启，对话视图可以事后切过去
 		}
 		line += " --session-id " + result.SessionID
@@ -370,8 +376,11 @@ func (a *API) auditSessionStart(ctx context.Context, request *http.Request, host
 	if !input.claude() {
 		details["agent"] = input.Agent
 	}
-	if input.BypassPermissions {
+	switch {
+	case input.BypassPermissions:
 		details["bypass_permissions"] = true
+	case input.AllowBypassLater:
+		details["allow_bypass_later"] = true // 免授权时它被忽略，不记
 	}
 	if paneID != "" {
 		details["pane_id"] = paneID

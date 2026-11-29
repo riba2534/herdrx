@@ -52,7 +52,7 @@ function cwdSuggestions(hostID: string, snapshot: Snapshot | null, workspaceID: 
 // 列表不可用或为空时，服务端接受任何合法的名字：可以手填 alias 名，或直接用 claude。
 const TYPE_A_NAME = '可以在上面填写 zsh 里的 alias 名，或直接用 claude。'
 const fallbackHints: Record<string, string> = {
-  unsupported_agent: `这台主机的受控端版本较旧，列不出 zsh 里的 Claude 启动器；升级受控端后重新打开新建页面即可从列表选择。现在${TYPE_A_NAME}`,
+  unsupported_agent: `这台主机的受控端版本较旧，列不出 zsh 里的 Claude 启动器；在远程主机执行 herdrx update 升级后重新打开新建页面即可从列表选择。现在${TYPE_A_NAME}`,
   shell_unavailable: `远程主机上没有找到 zsh，读不到 alias。${TYPE_A_NAME}`,
   timeout: `读取 zsh alias 超时（.zshrc 加载较慢）；可以点「重新读取」。也${TYPE_A_NAME}`,
   read_failed: `读取 zsh alias 失败；可以点「重新读取」。也${TYPE_A_NAME}`,
@@ -207,6 +207,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const [command, setCommand] = useState(() => storedLauncher(hostID, 'codex') || 'codex')
   const [label, setLabel] = useState('')
   const [bypass, setBypass] = useState(false)
+  // 和免授权一样只在这次新建里有效，不跨会话记住。
+  const [allowLater, setAllowLater] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -230,6 +232,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
   const list = launchers.phase === 'ready' ? launchers.result.launchers : []
   // 启动器的 alias 已带免授权时不再追加。
   const bypassBuiltIn = Boolean(list.find((item) => item.name === launcher)?.bypass)
+  // 已经以免授权启动时用不着「之后允许切到免授权」。
+  const offerAllowLater = !bypassBuiltIn && !bypass
   // 选中的工作区在别处被关掉了：退回新工作区，不向服务端提交一个已不存在的位置。
   const effectiveTarget = workspaces.some((item) => item.workspace_id === target) ? target : NEW_WORKSPACE
 
@@ -252,6 +256,7 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
       target: effectiveTarget ? { kind: 'tab' as const, workspace_id: effectiveTarget } : { kind: 'workspace' as const },
       label: label.trim() || undefined,
       bypass_permissions: claude && bypass && !bypassBuiltIn ? true : undefined,
+      allow_bypass_later: claude && allowLater && offerAllowLater ? true : undefined,
     }
     const body = JSON.stringify(input)
     setBusy(true)
@@ -340,7 +345,8 @@ export function NewSessionComposer({ hostID, hosts = [], onHostChange, snapshot,
                 : <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={launcher} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => chooseLauncher(event.target.value)}/>}
             {errors.launcher && <span className="field-error" id={`${ids.launcher}-error`} role="alert">{errors.launcher}</span>}
             {hint && !list.length && <span className="console-help" id={`${ids.launcher}-hint`}>{hint}</span>}
-            {launchers.phase !== 'loading' && !bypassBuiltIn && <label className="setting-toggle"><Input type="checkbox" checked={bypass} onChange={(event) => setBypass(event.target.checked)}/><span><strong>免授权</strong><small>直接以免授权启动：Claude 执行命令、修改文件前不再询问。不勾也可以之后在对话里用模式按钮切过去。</small></span></label>}
+            {launchers.phase !== 'loading' && !bypassBuiltIn && <label className="setting-toggle"><Input type="checkbox" checked={bypass} onChange={(event) => setBypass(event.target.checked)}/><span><strong>免授权</strong><small>直接以免授权启动：Claude 执行命令、修改文件前不再询问。</small></span></label>}
+            {launchers.phase !== 'loading' && offerAllowLater && <label className="setting-toggle"><Input type="checkbox" checked={allowLater} onChange={(event) => setAllowLater(event.target.checked)}/><span><strong>之后允许切到免授权</strong><small>勾选后可以在对话视图的模式胶囊或 Shift+Tab 里切到免授权；不勾时这个会话不能切到免授权。</small></span></label>}
           </div> : <div className="console-field new-session-wide">
             <label className="console-label" htmlFor={ids.launcher}>启动命令</label>
             <input id={ids.launcher} className={`input console-input${errors.launcher ? ' input-error' : ''}`} value={command} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-invalid={Boolean(errors.launcher)} aria-describedby={errors.launcher ? `${ids.launcher}-error` : `${ids.launcher}-hint`} onChange={(event) => { setCommand(event.target.value); clearError('launcher') }}/>

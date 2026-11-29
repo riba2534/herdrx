@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DirectoryListing, LaunchersResult, Snapshot, StartSessionInput } from '../../types'
 import { api, APIError } from '../../lib/api'
@@ -51,6 +51,9 @@ function chooseLocation(text: string) {
   fireEvent.click(within(document.querySelector('[data-ui-overlay="select"]') as HTMLElement).getByText(text))
 }
 const sentInput = (call = 0) => vi.mocked(api.startSession).mock.calls[call][1] as StartSessionInput
+// 两个复选框的名字都含「免授权」，按开头区分。
+const bypassBox = () => screen.queryByRole('checkbox', { name: /^免授权/ })
+const allowLaterBox = () => screen.queryByRole('checkbox', { name: /^之后允许切到免授权/ })
 
 beforeEach(() => {
   localStorage.clear()
@@ -182,14 +185,12 @@ describe('NewSessionComposer', () => {
     expect(api.startSession).not.toHaveBeenCalled()
   })
 
-  it('falls back to an editable claude launcher on an old controlled host and asks for an upgrade', async () => {
+  it('falls back to an editable claude launcher on an old controlled host and says how to upgrade', async () => {
     vi.mocked(api.launchers).mockResolvedValue({ supported: false, reason: 'unsupported_agent', launchers: [] })
     open()
     const field = await screen.findByLabelText('启动器')
     expect(field).toHaveValue('claude')
-    expect(screen.getByText(/升级受控端/)).toBeInTheDocument()
-    // herdrx update 装的是上游发布版，会换掉自建受控端。
-    expect(screen.queryByText(/herdrx update/)).not.toBeInTheDocument()
+    expect(screen.getByText(/herdrx update/)).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: '启动器' })).not.toBeInTheDocument()
     submit()
     await waitFor(() => expect(sentInput().launcher).toBe('claude'))
@@ -209,7 +210,7 @@ describe('NewSessionComposer', () => {
     vi.mocked(api.launchers).mockResolvedValue({ supported: false, reason: 'shell_unavailable', launchers: [] })
     open()
     await screen.findByLabelText('启动器')
-    fireEvent.click(screen.getByRole('checkbox', { name: /免授权/ }))
+    fireEvent.click(bypassBox()!)
     submit()
     await waitFor(() => expect(sentInput()).toMatchObject({ launcher: 'claude', bypass_permissions: true }))
   })
@@ -217,12 +218,90 @@ describe('NewSessionComposer', () => {
   it('hides bypass for a bypass alias and leaves it out of the request', async () => {
     open()
     fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /免授权/ }))
+    fireEvent.click(bypassBox()!)
     fireEvent.click(screen.getByRole('radio', { name: /xcc/ }))
-    expect(screen.queryByRole('checkbox', { name: /免授权/ })).not.toBeInTheDocument()
+    expect(bypassBox()).toBeNull()
     submit()
     await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
     expect(sentInput().bypass_permissions).toBeUndefined()
+  })
+
+  it('offers switching to bypass later, unticked, and sends it only when ticked', async () => {
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    const later = allowLaterBox()!
+    expect(later).not.toBeChecked()
+    expect(screen.getByText('勾选后可以在对话视图的模式胶囊或 Shift+Tab 里切到免授权；不勾时这个会话不能切到免授权。')).toBeInTheDocument()
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput().allow_bypass_later).toBeUndefined()
+    fireEvent.click(later)
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(2))
+    expect(sentInput(1)).toMatchObject({ launcher: 'ccplain', allow_bypass_later: true })
+    expect(sentInput(1).bypass_permissions).toBeUndefined()
+    // 请求体变了：换新编号，免得被第一次的结果顶回来。
+    expect(sentInput(1).request_id).not.toBe(sentInput(0).request_id)
+  })
+
+  it('also offers it when the host cannot list launchers', async () => {
+    vi.mocked(api.launchers).mockResolvedValue({ supported: false, reason: 'shell_unavailable', launchers: [] })
+    open()
+    await screen.findByLabelText('启动器')
+    fireEvent.click(allowLaterBox()!)
+    submit()
+    await waitFor(() => expect(sentInput()).toMatchObject({ launcher: 'claude', allow_bypass_later: true }))
+  })
+
+  it('hides switching to bypass later while bypass is ticked and leaves it out of the request', async () => {
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    fireEvent.click(allowLaterBox()!)
+    fireEvent.click(bypassBox()!)
+    expect(allowLaterBox()).toBeNull()
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput()).toMatchObject({ launcher: 'ccplain', bypass_permissions: true })
+    expect(sentInput().allow_bypass_later).toBeUndefined()
+  })
+
+  it('hides switching to bypass later for a bypass alias and leaves it out of the request', async () => {
+    open()
+    expect(await screen.findByRole('radio', { name: /xcc/ })).toHaveAttribute('aria-checked', 'true')
+    expect(allowLaterBox()).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: /ccplain/ }))
+    fireEvent.click(allowLaterBox()!)
+    fireEvent.click(screen.getByRole('radio', { name: /xcc/ }))
+    expect(allowLaterBox()).toBeNull()
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput().allow_bypass_later).toBeUndefined()
+  })
+
+  it('offers switching to bypass later only for Claude Code', async () => {
+    vi.mocked(api.startSession).mockResolvedValue({ ...result, session_id: '', launcher: 'codex', agent: 'codex' })
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    fireEvent.click(allowLaterBox()!)
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+    expect(allowLaterBox()).toBeNull()
+    submit()
+    await waitFor(() => expect(api.startSession).toHaveBeenCalledTimes(1))
+    expect(sentInput()).toMatchObject({ launcher: 'codex', agent: 'codex' })
+    expect(sentInput().allow_bypass_later).toBeUndefined()
+  })
+
+  it('does not remember switching to bypass later for the next session', async () => {
+    const view = open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    fireEvent.click(allowLaterBox()!)
+    submit()
+    await waitFor(() => expect(view.onStarted).toHaveBeenCalledTimes(1))
+    expect(sentInput()).toMatchObject({ allow_bypass_later: true })
+    cleanup()
+    open()
+    fireEvent.click(await screen.findByRole('radio', { name: /ccplain/ }))
+    expect(allowLaterBox()).not.toBeChecked()
   })
 
   it('trims the directory before validating and sending it', async () => {
@@ -463,8 +542,7 @@ describe('NewSessionComposer', () => {
     await screen.findByRole('radio', { name: /xcc/ })
     fireEvent.click(screen.getByRole('button', { name: '浏览' }))
     const dialog = await screen.findByRole('dialog', { name: '选择目录' })
-    expect(await within(dialog).findByText(/升级受控端/)).toBeInTheDocument()
-    expect(within(dialog).queryByText(/herdrx update/)).not.toBeInTheDocument()
+    expect(await within(dialog).findByText(/受控端版本较旧，列不出目录/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '选择此目录' })).toBeDisabled()
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
     expect(cwdField()).toHaveValue('/srv/app')
