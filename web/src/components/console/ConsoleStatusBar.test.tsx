@@ -68,6 +68,37 @@ describe('ConsoleStatusBar', () => {
     expect(onInterrupt).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves Esc to a focused input with a draft, and to open overlays and completion lists', async () => {
+    const onInterrupt = vi.fn(noop)
+    render(<><textarea aria-label="对话输入内容"/><input aria-label="搜索"/><ConsoleStatusBar live={live()} working onInterrupt={onInterrupt} onCycleMode={noop} onSendNow={noop}/></>)
+    const composer = screen.getByRole('textbox', { name: '对话输入内容' })
+    const search = screen.getByRole('textbox', { name: '搜索' })
+    composer.focus()
+    fireEvent.change(composer, { target: { value: '还没发的草稿' } })
+    fireEvent.keyDown(composer, { key: 'Escape' })
+    search.focus()
+    fireEvent.change(search, { target: { value: 'x' } })
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(onInterrupt).not.toHaveBeenCalled()
+    for (const attribute of [['role', 'listbox'], ['role', 'alertdialog'], ['data-ui-overlay', 'select']]) {
+      const layer = document.createElement('div')
+      layer.setAttribute(attribute[0], attribute[1])
+      document.body.append(layer)
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      layer.remove()
+    }
+    expect(onInterrupt).not.toHaveBeenCalled()
+    // 输入框空着、或焦点不在输入框里：中断。
+    fireEvent.change(composer, { target: { value: '' } })
+    composer.focus()
+    await act(async () => { fireEvent.keyDown(composer, { key: 'Escape' }) })
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+    fireEvent.change(composer, { target: { value: '草稿' } })
+    composer.blur()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onInterrupt).toHaveBeenCalledTimes(2)
+  })
+
   it('interrupts once per click and explains a failure without retrying', async () => {
     let finish: () => void = () => {}
     const onInterrupt = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))

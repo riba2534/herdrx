@@ -37,6 +37,17 @@ export function formatConsoleTokens(tokens: number) {
   return `${short(tokens / 1_000_000)}M`
 }
 
+/** 打开着的弹窗、菜单、补全列表和下拉层：有它们时 Esc 归它们。 */
+const OPEN_LAYERS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-ui-overlay]'
+const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'])
+
+/** 焦点在有内容的输入框里（输入框里有草稿）。 */
+function editingText(element: Element | null) {
+  if (element instanceof HTMLTextAreaElement) return element.value !== ''
+  if (element instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(element.type) && element.value !== ''
+  return element instanceof HTMLElement && element.isContentEditable && Boolean(element.textContent)
+}
+
 /** 按钮动作：进行中禁用、失败时给出说明；不自动重试。 */
 function useAction(run: () => Promise<void>, fallback: string) {
   const [pending, setPending] = useState(false)
@@ -107,7 +118,8 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
   const cycle = useAction(onCycleMode, '切换模式没有完成，请到终端里按 Shift+Tab')
   const send = useAction(onSendNow, '立即发送没有完成，请到终端里按 Ctrl+Enter')
   const error = interrupt.error || cycle.error || send.error
-  // Esc 中断这一轮：只在运行中、没有弹窗和菜单时接管，其余时候 Esc 照常关闭弹层。
+  // Esc 中断这一轮：只在运行中、没有打开的弹窗、菜单和补全列表、焦点也不在有内容的输入框里时接管；
+  // 其余时候 Esc 照常关闭弹层或留给输入框，免得想收起东西时把 Claude 停了。
   const interruptRef = useRef(interrupt.trigger)
   interruptRef.current = interrupt.trigger
   const escapable = active && !locked
@@ -116,7 +128,7 @@ export function ConsoleStatusBar({ live, working, locked, onInterrupt, onCycleMo
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (document.querySelector(OPEN_LAYERS) || editingText(document.activeElement)) return
       event.preventDefault()
       void interruptRef.current()
     }
