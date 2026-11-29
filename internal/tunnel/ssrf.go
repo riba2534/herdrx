@@ -30,6 +30,13 @@ func NewSSRFValidator() *SSRFValidator {
 	}
 }
 
+// NewSSRFValidatorWithLookup 用指定的解析函数代替系统 DNS，供其他包的测试注入解析结果。
+func NewSSRFValidatorWithLookup(lookup func(context.Context, string) ([]netip.Addr, error)) *SSRFValidator {
+	v := NewSSRFValidator()
+	v.lookupIP = lookup
+	return v
+}
+
 // AllowPrivateEndpoint 在受限测试或私有网络部署中显式放行受信任的端点（如测试自建本地 DERP）
 func (v *SSRFValidator) AllowPrivateEndpoint(ap netip.AddrPort) {
 	v.mu.Lock()
@@ -174,6 +181,13 @@ func (v *SSRFValidator) ValidateDialAddr(raw string) (string, error) {
 			}
 			if err := v.validateDERPNode(node); err != nil {
 				return "", err
+			}
+			// Same rule as the workbench relay offer: a fake-IP DNS proxy's
+			// synthetic address is not where the relay is.
+			for _, raw := range []string{node.IPv4, node.IPv6} {
+				if ip, err := netip.ParseAddr(raw); err == nil && syntheticDNSPrefix.Contains(ip.Unmap()) {
+					return "", fmt.Errorf("DERP host %s resolves to %s in 198.18.0.0/15, a fake-IP DNS proxy's synthetic address rather than the relay's real IP; exclude %s from the proxy's fake-IP mode on the workbench host and reconnect", node.HostName, ip, node.HostName)
+				}
 			}
 		}
 	}

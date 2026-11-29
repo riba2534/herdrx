@@ -38,6 +38,10 @@ type Factory struct {
 	dialSlots chan struct{}
 	closed    bool
 	dial      func(context.Context, store.Host) (herdr.Endpoint, error)
+	// Tests replace the address validation and the Tailcat dial; nil uses
+	// tunnel.DefaultSSRFValidator and dialTailcatSSH.
+	ssrf        *tunnel.SSRFValidator
+	dialTailcat func(context.Context, string, key.NodePrivate) (*tailcat.Client, net.Conn, error)
 	// Wake answers wake requests a Tailcat daemon relays over a connection
 	// dialed here; hostID is the dialed host, never anything the request names.
 	Wake func(ctx context.Context, hostID string, request agent.WakeRequest) agent.WakeReply
@@ -151,12 +155,19 @@ func (f *Factory) openUncached(ctx context.Context, host store.Host) (herdr.Endp
 		if targetAddr == "" {
 			targetAddr = host.TailcatAddr
 		}
-		if validated, err := tunnel.DefaultSSRFValidator.ValidateDialAddr(targetAddr); err == nil {
+		validator, dialTailcat := f.ssrf, f.dialTailcat
+		if validator == nil {
+			validator = tunnel.DefaultSSRFValidator
+		}
+		if dialTailcat == nil {
+			dialTailcat = dialTailcatSSH
+		}
+		if validated, err := validator.ValidateDialAddr(targetAddr); err == nil {
 			targetAddr = validated
 		} else {
 			return nil, fmt.Errorf("validate tailcat dial address: %w", err)
 		}
-		client, connection, err := dialTailcatSSH(ctx, targetAddr, tailcatSecret.NodePrivate)
+		client, connection, err := dialTailcat(ctx, targetAddr, tailcatSecret.NodePrivate)
 		if err != nil {
 			return nil, err
 		}

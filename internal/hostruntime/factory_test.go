@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agiledragon/gomonkey/v2"
 	"github.com/riba2534/herdrx/internal/config"
 	"github.com/riba2534/herdrx/internal/herdr"
 	"github.com/riba2534/herdrx/internal/secure"
 	"github.com/riba2534/herdrx/internal/store"
+	"github.com/riba2534/herdrx/internal/tunnel"
 	"github.com/tailscale/tailcat"
 	"io"
 	"net"
 	"net/netip"
-	"reflect"
 	"slices"
 	"sync/atomic"
 	"tailscale.com/tailcfg"
@@ -191,22 +190,22 @@ func TestTailcatDialRevalidatesTheSignedAddress(t *testing.T) {
 	}
 	answers := []string{"203.0.113.20", "203.0.113.30"}
 	lookups := 0
-	patches := gomonkey.ApplyMethodFunc(reflect.TypeOf(net.DefaultResolver), "LookupNetIP", func(context.Context, string, string) ([]netip.Addr, error) {
-		answer := answers[min(lookups, len(answers)-1)]
-		lookups++
-		return []netip.Addr{netip.MustParseAddr(answer)}, nil
-	})
-	defer patches.Reset()
 	var dialed []string
-	patches.ApplyFunc(dialTailcatSSH, func(_ context.Context, address string, _ key.NodePrivate) (*tailcat.Client, net.Conn, error) {
-		ci, err := tailcat.ParseAddr(tailcat.Addr(address))
-		if err != nil {
-			return nil, nil, err
-		}
-		dialed = append(dialed, ci.Region[0].Nodes[0].IPv4)
-		return nil, nil, errors.New("dial stopped by test")
-	})
-	f := &Factory{Store: db, Vault: vault}
+	f := &Factory{Store: db, Vault: vault,
+		ssrf: tunnel.NewSSRFValidatorWithLookup(func(context.Context, string) ([]netip.Addr, error) {
+			answer := answers[min(lookups, len(answers)-1)]
+			lookups++
+			return []netip.Addr{netip.MustParseAddr(answer)}, nil
+		}),
+		dialTailcat: func(_ context.Context, address string, _ key.NodePrivate) (*tailcat.Client, net.Conn, error) {
+			ci, err := tailcat.ParseAddr(tailcat.Addr(address))
+			if err != nil {
+				return nil, nil, err
+			}
+			dialed = append(dialed, ci.Region[0].Nodes[0].IPv4)
+			return nil, nil, errors.New("dial stopped by test")
+		},
+	}
 	defer f.Close()
 	for range answers {
 		if _, err := f.openUncached(ctx, host); err == nil {
