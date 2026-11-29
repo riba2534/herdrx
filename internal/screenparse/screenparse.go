@@ -58,6 +58,8 @@ type Dialog struct {
 	Checked   []int   `json:"checked,omitempty"`
 	FreeInput string  `json:"free_text,omitempty"`
 	Action    *Action `json:"action,omitempty"`
+	// freeColumn 是多选题自由项的字从第几列开始（编号、勾选框之后），width 是画面宽度；见 FreeTextRoom。
+	freeColumn, width int
 	// FreeText：光标停在“Type something”之类的自由输入项上（含已经打了字、文字原地替换了
 	// 标签的那一项），键入的文字进入对话框自己的输入框。
 	FreeText bool `json:"-"`
@@ -86,6 +88,21 @@ func (d *Dialog) Selected() int {
 		}
 	}
 	return -1
+}
+
+// FreeTextRoom 是 Claude 多选题的自由项里还能打多少列字（中日韩全角字、emoji 占两列）：打的字原地
+// 替换占位文字，放不下时 Ink 把它折到下一行，自由项下面多出一行像是说明，读屏就认不出这一页了。
+// 末尾留一列给输入光标，再留一列余量。不是 Claude 多选题时为 0。
+func (d *Dialog) FreeTextRoom() int {
+	if d.freeColumn == 0 {
+		return 0
+	}
+	return max(0, d.width-d.freeColumn-2)
+}
+
+// FreeTextFits：text 打进自由项后还在一行里。
+func (d *Dialog) FreeTextFits(text string) bool {
+	return cells(text) <= d.FreeTextRoom()
 }
 
 // Find 按 Index 找选项位置，没有时为 -1。
@@ -667,6 +684,7 @@ func parseMultiQuestion(lines []string) *Dialog {
 	dialog := build(lines, rows, true, false)
 	dialog.Kind, dialog.Multiple, dialog.FreeIndex, dialog.ChatIndex = KindQuestion, true, freeIndex, chatIndex
 	dialog.FreeInput, dialog.Action = input, &Action{Label: action[2], Selected: action[1] != ""}
+	dialog.freeColumn, dialog.width = cells(strings.TrimSuffix(lines[free.line], free.label)), width
 	for _, row := range rows {
 		if row.checked {
 			dialog.Checked = append(dialog.Checked, row.index)

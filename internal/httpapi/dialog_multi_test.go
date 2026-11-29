@@ -245,6 +245,29 @@ func TestMultiAnswerTypesIntoTheEmptyFreeOption(t *testing.T) {
 	}
 }
 
+// 自由项里打的字一行放不下（按画面宽度估算，中文字算两列）：一个键都不按，说明最多能打多少；
+// 正好放得下的照常打。
+func TestMultiAnswerRefusesFreeTextWiderThanTheLine(t *testing.T) {
+	tui := newMultiTUI("Submit")
+	f := newMultiFixture(t, tui)
+	for _, text := range []string{strings.Repeat("a", 30), strings.Repeat("冒", 15)} {
+		result := f.multi(t, f.multiBody(t, []int{1, 5}, text, "advance"), 400)
+		if result["code"] != "free_text_too_long" || !strings.Contains(result["error"].(string), "最多约 29 个英文字符") {
+			t.Fatalf("%s: result=%v", text, result)
+		}
+	}
+	if len(keysSent(f)) != 0 || len(f.endpoint.callsOf("pane.send_input")) != 0 {
+		t.Fatalf("keys=%q", keysSent(f))
+	}
+	fits := strings.Repeat("冒", 14) + "a"
+	f.multi(t, f.multiBody(t, []int{1, 5}, fits, "advance"), 200)
+	f.locked(func() {
+		if tui.free != fits || tui.left != "action" {
+			t.Fatalf("tui=%+v", tui)
+		}
+	})
+}
+
 // 终端里已经填了字：只能用编号勾或不勾，不能改字。
 func TestMultiAnswerKeepsTextAlreadyInTheTerminal(t *testing.T) {
 	tui := newMultiTUI("Submit", 5)

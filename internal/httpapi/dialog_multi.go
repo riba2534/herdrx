@@ -189,6 +189,10 @@ func (a *API) answerPaneMultiDialog(writer http.ResponseWriter, request *http.Re
 	case dialog.FreeInput == "" && slices.Contains(input.Checked, dialog.FreeIndex) != typing:
 		writeError(writer, http.StatusBadRequest, "invalid_request", "自己填写的一项有字才算勾上，请刷新卡片后重新提交")
 		return
+	case typing && !dialog.FreeTextFits(input.FreeText):
+		// 打进去才发现折了行就核对不了，还得到终端里删字：按画面宽度先估算，放不下一个键都不按。
+		writeError(writer, http.StatusBadRequest, "free_text_too_long", "自己填写的内容太长，终端里这一行放不下（最多约 "+strconv.Itoa(dialog.FreeTextRoom())+" 个英文字符，中文字算两个），这次什么都没有按。请改短后重新提交，或到终端里填写")
+		return
 	}
 	var toggles []int
 	for index := 1; index <= dialog.FreeIndex; index++ {

@@ -543,6 +543,23 @@ func TestClaudeMultiSelectPlaceholderVariants(t *testing.T) {
 	}
 }
 
+// 自由项里还能打多少列：画面宽度减去编号和勾选框，再留一列光标、一列余量；中文字和 emoji 占两列。
+func TestClaudeMultiSelectFreeTextRoom(t *testing.T) {
+	for _, name := range []string{"question-multiselect", "question-multiselect-free-cursor", "question-multiselect-typed"} {
+		dialog := ParseDialog(fixture(t, name))
+		if dialog == nil || dialog.FreeTextRoom() != 119-len("  5. [ ] ")-2 {
+			t.Fatalf("%s: room=%d", name, dialog.FreeTextRoom())
+		}
+	}
+	dialog := ParseDialog(fixture(t, "question-multiselect"))
+	if !dialog.FreeTextFits(strings.Repeat("a", 108)) || dialog.FreeTextFits(strings.Repeat("a", 109)) || !dialog.FreeTextFits(strings.Repeat("冒", 54)) || dialog.FreeTextFits(strings.Repeat("冒", 54)+"a") {
+		t.Fatal("the room is counted in cells")
+	}
+	if single := ParseDialog(fixture(t, "question-multi")); single == nil || single.FreeTextRoom() != 0 {
+		t.Fatalf("a single-select question has no multi-select free item: %+v", single)
+	}
+}
+
 // 多选题的末项不是自由输入：卡片和发送都不接。
 func TestClaudeMultiSelectQuestionIsNotFreeText(t *testing.T) {
 	multi := ParseDialog(screen(rule, " ☐ Toppings", "", "Which toppings?", "", "  1. [ ] Cheese", "  2. [x] Basil", "❯ 3. [ ] Type something.", rule, "  4. Chat about this", "", "Enter to select · Space to toggle · Esc to cancel"))
