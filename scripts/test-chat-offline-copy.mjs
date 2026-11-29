@@ -126,7 +126,10 @@ async function fixture(browser, options, { noIndexedDB = false, before } = {}) {
   page.setDefaultTimeout(10_000)
   const errors = [], warnings = [], sockets = []
   const ws = { down: false, hold: false, held: null, attempts: 0 }
-  page.on('pageerror', (error) => errors.push(error.message))
+  // WebKit 把页面重载打断的同源 API 请求报成 pageerror「… due to access control checks」，不是跨域问题
+  // （见 test-pwa.mjs、test-workbench-display.mjs）；只放过这一种，别的错误照样算失败。
+  const webkit = browser.browserType().name() === 'webkit'
+  page.on('pageerror', (error) => { if (!(webkit && /\/api\/\S+ due to access control checks\.?$/.test(error.message))) errors.push(error.message) })
   page.on('console', (message) => { if (message.type() === 'warning' || message.type() === 'warn') warnings.push(message.text()) })
   await context.routeWebSocket('**/api/hosts/*/ws', (socket) => {
     ws.attempts++
