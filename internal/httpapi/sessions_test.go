@@ -51,7 +51,7 @@ func TestStartSessionOpensAWorkspaceAndTypesOneLine(t *testing.T) {
 		t.Fatalf("reads = %+v", reads)
 	}
 	sends := f.endpoint.callsOf("pane.send_input")
-	if len(sends) != 1 || sends[0].params["pane_id"] != "w9:p1" || sends[0].params["text"] != "xcc --allow-dangerously-skip-permissions --session-id "+sessionID {
+	if len(sends) != 1 || sends[0].params["pane_id"] != "w9:p1" || sends[0].params["text"] != "xcc --session-id "+sessionID {
 		t.Fatalf("sends = %+v", sends)
 	}
 	if keys, _ := sends[0].params["keys"].([]string); len(keys) != 1 || keys[0] != "Enter" {
@@ -161,6 +161,73 @@ func TestStartSessionBypassAddsTheFlagForClaudeOnly(t *testing.T) {
 	if rejected := f.start(t, codex, 400); rejected["code"] != "invalid_bypass" || len(f.endpoint.callsOf("workspace.create")) != 1 {
 		t.Fatalf("codex = %v", rejected)
 	}
+}
+
+// Bypass stays out of the Shift+Tab cycle unless the start asks for it: only
+// allow_bypass_later adds --allow-dangerously-skip-permissions, and bypass
+// itself overrides it.
+func TestStartSessionAllowsBypassLaterOnlyWhenAsked(t *testing.T) {
+	cases := []struct {
+		name                string
+		bypass, allowLater  bool
+		flag                string
+		audited, notAudited []string
+	}{
+		{"neither", false, false, "", nil, []string{"bypass_permissions", "allow_bypass_later"}},
+		{"allow later", false, true, " --allow-dangerously-skip-permissions", []string{`"allow_bypass_later":true`}, []string{"bypass_permissions"}},
+		{"bypass", true, false, " --dangerously-skip-permissions", []string{`"bypass_permissions":true`}, []string{"allow_bypass_later"}},
+		{"bypass ignores allow later", true, true, " --dangerously-skip-permissions", []string{`"bypass_permissions":true`}, []string{"allow_bypass_later"}},
+	}
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSessionFixture(t)
+			body := sessionBody("request-later-"+strconv.Itoa(index), "xcc", newWorkspace)
+			body["bypass_permissions"] = tc.bypass
+			body["allow_bypass_later"] = tc.allowLater
+			result := f.start(t, body, 200)
+			sessionID, _ := result["session_id"].(string)
+			if sends := f.endpoint.callsOf("pane.send_input"); len(sends) != 1 || sends[0].params["text"] != "xcc"+tc.flag+" --session-id "+sessionID {
+				t.Fatalf("sends = %+v", sends)
+			}
+			if launch, err := f.db.AgentLaunch(context.Background(), "session-host", sessionID); err != nil || launch.Bypass != tc.bypass {
+				t.Fatalf("launch = %+v, %v", launch, err)
+			}
+			entries, err := f.db.ListAudit(context.Background(), store.AuditFilter{Action: "session.start"})
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("audit = %+v %v", entries, err)
+			}
+			details := string(entries[0].Details)
+			for _, expected := range tc.audited {
+				if !strings.Contains(details, expected) {
+					t.Fatalf("audit lost %s: %s", expected, details)
+				}
+			}
+			for _, unexpected := range tc.notAudited {
+				if strings.Contains(details, unexpected) {
+					t.Fatalf("audit has %s: %s", unexpected, details)
+				}
+			}
+			// The same id with the option flipped is another request.
+			body["allow_bypass_later"] = !tc.allowLater
+			if mismatch := f.start(t, body, 409); mismatch["code"] != "request_mismatch" || len(f.endpoint.callsOf("workspace.create")) != 1 {
+				t.Fatalf("mismatch = %v", mismatch)
+			}
+		})
+	}
+	t.Run("not for another agent", func(t *testing.T) {
+		f := newSessionFixture(t)
+		codex := sessionBody("request-later-codex", "codex", newWorkspace)
+		codex["agent"] = "codex"
+		codex["allow_bypass_later"] = true
+		if rejected := f.start(t, codex, 400); rejected["code"] != "invalid_bypass" || !strings.Contains(rejected["error"].(string), "之后允许切到免授权") || len(f.endpoint.calls) != 0 {
+			t.Fatalf("codex = %v, calls = %+v", rejected, f.endpoint.calls)
+		}
+		// Nothing was created, so the same id runs once the option is off.
+		codex["allow_bypass_later"] = false
+		if result := f.start(t, codex, 200); result["agent"] != "codex" || f.endpoint.callsOf("pane.send_input")[0].params["text"] != "codex" {
+			t.Fatalf("result = %v", result)
+		}
+	})
 }
 
 func TestStartSessionValidatesEveryField(t *testing.T) {
